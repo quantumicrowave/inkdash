@@ -1,5 +1,5 @@
 name: Highlights
-description: "One highlight, large. Daily Review in the morning, favourites the rest of the day; changes every hour."
+description: "One of your favourite highlights, large; changes every hour. (Daily Review has its own template.)"
 grid: [1, 1]
 style: {padding: 36}
 side_buttons: {left: random, right: next}
@@ -11,6 +11,3 @@ widgets:
       limit: "${limit}"
       source: favorites
       rotate_minutes: 60
-      rules:
-        - {from: "06:00", to: "11:00", source: review}
-        - {days: [sat, sun], source: random}

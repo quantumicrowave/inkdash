@@ -4,8 +4,11 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
-- Readwise: Reader is no longer used anywhere. Current book, reading sessions and the streak come only from the Readwise Books API, highlights from the Readwise highlights API. A Books API problem now shows as an error instead of quietly switching to Reader data.
-- Reading sessions show words and words per minute whenever the position moved: the Books API has no reading-speed figure, so it's estimated from how far you got times the edition's word count, or its page count at 275 words a page (marked ≈) when the word count is missing.
+- Readwise Reader no longer supplies books or reading data: the streak and reading sessions come only from the Readwise Books API, highlights from the highlights API. A Books API problem shows as an error instead of quietly switching to Reader. Reader is used for one thing: the word count of a book whose Books edition has none.
+- Reading sessions show words read and words per minute: how far the position moved times the book's word count (the Books edition's, else the same book in Reader, else its pages at 275 words, marked ≈), over the session's reading time. The Books API has no such figure itself.
+- Templates: Highlights shows only your favourites (Daily Review keeps its own template). Current book is gone for now.
+- Reading: the streak calendar is smaller and sits at the bottom; spare room goes under the session.
+- Web UI: the mockup's front buttons switch the preview again (without changing the settings below); the Button 1-4 tabs change both. The corner menu stays in the top-right corner and inside the screen on phones.
 - X4: sleeping from the menu (long POWER) no longer leaves the menu on screen; the dashboard comes back with the moon. Waking with POWER only wakes: holding it while waking no longer opens the menu, so a long press never looks like "it went to settings".
 
 ## [1.7.1] - 2026-12-17

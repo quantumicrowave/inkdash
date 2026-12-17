@@ -444,8 +444,9 @@ class ReadingSession(Widget):
     side_buttons = "earlier / later reading sessions"
     title = "Last reading session"
     description = ("Your most recent Readwise Books session: the book, when and how long you read, how far you got, "
-                   "words and words per minute (estimated: how far you got times the edition's word count, or its "
-                   "pages at 275 words each; the Books API has no reading-speed figure), "
+                   "words and words per minute (how far you got times the book's word count: the edition's in "
+                   "Readwise Books, else the same book's in Readwise Reader, else its pages at 275 words each; "
+                   "the Books API has no reading-speed figure), "
                    "and a recap made of the passages you highlighted during that session. (The Books API doesn't "
                    "expose the in-app AI recap, so your highlights stand in for it; with none, the book's own "
                    "summary is shown.) Side buttons step back through earlier sessions.")
@@ -501,7 +502,8 @@ class ReadingSession(Widget):
                     latest = max(book_hl, key=lambda h: h.get("at") or "")["text"]
         except Exception:
             pass
-        words = bookwise.session_words(sess, book)
+        total, origin = (await bookwise.word_counts(ctx, {int(sess["book_id"]): book})).get(int(sess["book_id"]), (0, ""))
+        words = bookwise.session_words(sess, book, total)
         minutes = (sess.get("total_time_seconds") or 0) / 60
         cover = await cover_bytes(ctx, product.get("cover_thumbnail_url") or product.get("cover_url"))
         return {
@@ -515,7 +517,7 @@ class ReadingSession(Widget):
             "highlights": hl, "latest_highlight": latest, "cover": cover, "index": i,
             "words": words, "wpm": round(words / minutes) if words and minutes >= 1 else None,
             # no word count for this edition: estimated from its pages
-            "approx": not ((book.get("product") or {}).get("word_count")),
+            "approx": origin == "pages",
         }
 
     def draw(self, c, data, ctx):
@@ -754,15 +756,18 @@ class ReadingStreak(Widget):
             c.text((0, y + 21), goal_txt, size=14, max_width=c.w)
 
     def _heatmap(self, c, today, weeks, level, shades, streak, week_txt):
-        head = 34
-        c.icon("fire" if streak else "fire-off", (0, head / 2), size=30, anchor="lm")
-        c.text((36, head / 2), f"{streak}-day streak", size=22, weight="bold", anchor="lm")
-        c.text((c.w, head / 2), week_txt, size=14, anchor="rm", max_width=c.w - 230)
-        top, months_h = head + 12, 18
-        gh = c.h - top - months_h
+        head, months_h = 34, 16
+        gh = c.h - head - 12 - months_h
         cell = max(5, min(gh / 8.2, 30))  # 7 cells + 6 gaps of 0.2 cell
         gap = max(2, round(cell * 0.2))
         weeks = min(weeks, int((c.w - 24 + gap) // (cell + gap)))
+        # sit at the bottom: any spare height goes above, under whatever is on top
+        grid_h = 7 * cell + 6 * gap
+        y_head = c.h - months_h - grid_h - 12 - head
+        c.icon("fire" if streak else "fire-off", (0, y_head + head / 2), size=30, anchor="lm")
+        c.text((36, y_head + head / 2), f"{streak}-day streak", size=22, weight="bold", anchor="lm")
+        c.text((c.w, y_head + head / 2), week_txt, size=14, anchor="rm", max_width=c.w - 230)
+        top = y_head + head + 12
         x0 = 24 + (c.w - 24 - (weeks * (cell + gap) - gap)) / 2  # centred, room for M/W/F
         week_start = today - timedelta(days=today.weekday())
         start = week_start - timedelta(weeks=weeks - 1)

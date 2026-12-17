@@ -8,6 +8,7 @@ book's word count.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 
@@ -104,21 +105,68 @@ async def year_summary(ctx) -> dict:
 
 
 WORDS_PER_PAGE = 275  # a typical printed page, for editions without a word count
+READER_API = "https://readwise.io/api/v3"
 
 
-def book_words(book: dict | None) -> tuple[int, bool]:
-    """(words in the edition, whether that is estimated from its page count)."""
-    product = (book or {}).get("product") or {}
-    if product.get("word_count"):
-        return int(product["word_count"]), False
-    pages = product.get("page_count") or (book or {}).get("manual_total_pages")
-    return (int(pages) * WORDS_PER_PAGE, True) if pages else (0, False)
+def _norm(title: str) -> str:
+    t = re.sub(r"[^a-z0-9 ]", " ", (title or "").lower().split(":")[0])
+    return " ".join(t.split())
 
 
-def session_words(s: dict, book: dict | None) -> int:
-    """Words read in one session: how far the position moved times the edition's length.
-    The Books API has no words-read figure of its own."""
-    words, _ = book_words(book)
+async def reader_word_counts(ctx) -> dict[str, int]:
+    """Normalised title -> word count of the books (EPUB/PDF) in Readwise Reader. Only
+    used for that number: the Books API often has no word count for an edition, and
+    Reader counts the actual file. Nothing else from Reader is shown."""
+    st = ctx.state("reader_words")
+    if st.get("at", 0) > time.time() - 6 * 3600:
+        return st.get("titles", {})
+    titles: dict[str, int] = {}
+    for cat in ("epub", "pdf"):
+        cursor = None
+        for _ in range(10):
+            params = {"category": cat}
+            if cursor:
+                params["pageCursor"] = cursor
+            r = await ctx.http.json(f"{READER_API}/list/", params=params, headers=_auth(ctx))
+            for d in r.get("results", []):
+                if d.get("word_count") and d.get("title") and not d.get("parent_id"):
+                    titles.setdefault(_norm(d["title"]), int(d["word_count"]))
+            cursor = r.get("nextPageCursor")
+            if not cursor:
+                break
+    st["titles"], st["at"] = titles, time.time()
+    st.save()
+    return titles
+
+
+async def word_counts(ctx, books: dict) -> dict[int, tuple[int, str]]:
+    """Book id -> (words in it, where that came from: books | reader | pages)."""
+    try:
+        reader = await reader_word_counts(ctx)
+    except Exception:
+        reader = {}
+    out = {}
+    for bid, b in books.items():
+        product = b.get("product") or {}
+        title = _norm(b.get("title") or product.get("title") or "")
+        if product.get("word_count"):
+            out[bid] = (int(product["word_count"]), "books")
+        elif title and title in reader:
+            out[bid] = (reader[title], "reader")
+        else:
+            pages = product.get("page_count") or b.get("manual_total_pages")
+            out[bid] = (int(pages) * WORDS_PER_PAGE, "pages") if pages else (0, "")
+    return out
+
+
+def session_words(s: dict, book: dict | None, words: int | None = None) -> int:
+    """Words read in one session: how far the position moved times the book's length
+    (`words`, else the edition's own count or pages). The Books API has no words-read
+    figure of its own."""
+    if words is None:
+        product = (book or {}).get("product") or {}
+        pages = product.get("page_count") or (book or {}).get("manual_total_pages")
+        words = product.get("word_count") or (pages * WORDS_PER_PAGE if pages else 0)
     product = (book or {}).get("product") or {}
     fmt = s.get("format")
     if s.get("percent_at_end") is not None and s.get("percent_at_start") is not None:
@@ -147,8 +195,10 @@ async def daily_series(ctx) -> dict[str, dict[str, int]]:
         st = await sync_sessions(ctx)
         sessions = list(st.get("sessions", {}).values())
         books = await books_by_ids(ctx, {s["book_id"] for s in sessions}, ttl=6 * 3600)
+        counts = await word_counts(ctx, books)
         for s in sessions:
-            w = session_words(s, books.get(int(s["book_id"])) if s.get("book_id") is not None else None)
+            bid = int(s["book_id"]) if s.get("book_id") is not None else None
+            w = session_words(s, books.get(bid), counts.get(bid, (None, ""))[0] if bid is not None else None)
             if w and s.get("local_date"):
                 words[s["local_date"]] = words.get(s["local_date"], 0) + w
     except Exception:

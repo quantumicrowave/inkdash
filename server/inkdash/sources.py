@@ -311,7 +311,7 @@ register_source({
     "secrets": [{"name": "readwise_token", "label": "Access token",
                  "help": "From https://readwise.io/access_token"}],
     "widgets": ["readwise_highlight", "reading_session", "readwise_book", "reading_streak"],
-    "templates": ["highlights", "review", "reading", "book"],
+    "templates": ["highlights", "review", "reading"],
 })
 register_source({
     "id": "home_assistant", "origin": "builtin", "name": "Home Assistant", "icon": "home-assistant",
