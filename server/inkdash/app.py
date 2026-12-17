@@ -288,6 +288,7 @@ def _record_telemetry(request: Request, q: dict, slot: int, page: int, did: str 
     sd = q.get("sd", "")
     if "/" in sd and all(x.isdigit() for x in sd.split("/", 1)):
         dev["sd_used_mb"], dev["sd_total_mb"] = (int(x) for x in sd.split("/", 1))
+    dev.pop("battery_empty", None)  # it's syncing again
     hist = dev.setdefault("battery_history", [])
     if "battery" in dev and (not hist or time.time() - hist[-1][0] > 600):
         hist.append([int(time.time()), dev["battery"]])
@@ -411,7 +412,7 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     # 1.8+: the X4 moves through the plan below on its own, without WiFi, and connects
     # again at `sync`
     sync_at, plan = _offline_plan(now, manifest)
-    extra |= {"sync": sync_at, "hold": hold}
+    extra |= {"sync": sync_at, "every": sync.sync_hours(cfg) * 3600, "hold": hold}
     dev = state("device")
     old_fw = str(request.query_params.get("fw", "")).startswith("1.7")
     dev["next_wake"] = time.time() + extra["sleep"] if old_fw else sync_at
@@ -514,6 +515,22 @@ async def device_settings_get():
                 "refresh": d.get("refresh_minutes", 30), "sync": d.get("sync_hours", 3),
                 "quiet": d.get("quiet_hours") or "off",
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
+
+
+@app.post("/api/device/battery-empty")
+async def device_battery_empty(request: Request):
+    """The X4's last word before it stops syncing on a flat battery."""
+    q = dict(request.query_params)
+    dev = state("device")
+    if q.get("bat", "").isdigit():
+        dev["battery"] = int(q["bat"])
+    if q.get("mv", "").isdigit():
+        dev["mv"] = int(q["mv"])
+    dev["battery_empty"] = time.time()
+    dev["next_wake"] = 0
+    dev.save()
+    log.warning("the X4's battery is empty (%s%%): it stops syncing until it is charged", q.get("bat", "?"))
+    return PlainTextResponse("ok\n")
 
 
 @app.post("/api/device/log")

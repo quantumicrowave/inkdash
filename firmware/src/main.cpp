@@ -113,6 +113,7 @@ struct RtcState {
   uint32_t holdS;       // how long a dashboard picked on the X4 stays before the plan takes over
   uint32_t clockSetAt;  // epoch when the server last set the clock
   float clockRate;      // real seconds per second of the X4's sleep clock (measured between syncs)
+  uint32_t syncEveryS;  // the sync interval (Settings): failed syncs retry sooner, never later
 };
 static constexpr uint32_t RTC_MAGIC = 0x1D4A5D09;
 RTC_DATA_ATTR RtcState st;
@@ -961,6 +962,8 @@ static SyncResult syncNow(bool progress) {
         }
       } else if (!strncmp(line, "sync=", 5)) {
         st.nextSyncAt = strtoul(line + 5, nullptr, 10);
+      } else if (!strncmp(line, "every=", 6)) {
+        st.syncEveryS = strtoul(line + 6, nullptr, 10);
       } else if (!strncmp(line, "hold=", 5)) {
         st.holdS = strtoul(line + 5, nullptr, 10);
       } else if (!strncmp(line, "show=", 5)) {
@@ -1838,7 +1841,7 @@ static void scheduledRefresh() {
     // try again sooner than a full interval: 15 min, 30, 60, ... (the plan carries on meanwhile)
     st.failures = min<uint8_t>(st.failures + 1, 6);
     const uint32_t now = nowEpoch();
-    if (now) st.nextSyncAt = now + min<uint32_t>(900u << (st.failures - 1), 6 * 3600);
+    if (now) st.nextSyncAt = now + min<uint32_t>(900u << (st.failures - 1), st.syncEveryS ? st.syncEveryS : 3 * 3600);
     return;
   }
   if (mode == EInkDisplay::FULL_REFRESH) st.sinceFull = 0;
@@ -1955,6 +1958,25 @@ static void interactive(bool wokeByPower) {
   }
 }
 
+// One last short connection before going dark, so the web UI says the battery is empty
+// instead of the X4 just going quiet: the log, with the battery level. Skipped if WiFi
+// doesn't come up quickly; it's not worth the last of the battery.
+static void sayGoodbye(uint16_t bat) {
+  if (serverUrl.isEmpty() || !hasStoredWifi() || !wifiConnect(true)) return;
+  WiFiClient* client = makeClient();
+  HTTPClient http;
+  http.setTimeout(8000);
+  if (http.begin(*client, serverUrl + "/api/device/battery-empty?bat=" + bat + "&mv=" + batteryMv())) {
+    http.addHeader("Authorization", "Bearer " + deviceToken);
+    http.POST("");
+    http.end();
+  }
+  uploadLog(http, *client);
+  delete client;
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+
 // ---- entry ----------------------------------------------------------------------
 void setup() {
   BoardConfig::holdPowerRails();
@@ -1992,6 +2014,7 @@ void setup() {
     if (!st.lowBattery) {
       drawLowBattery();
       appendLog(String("battery low (") + bat + "%): sleeping, no syncs until it is charged");
+      sayGoodbye(bat);
     }
     st.lowBattery = true;
     goToSleep(LOW_BATTERY_CHECK_S);

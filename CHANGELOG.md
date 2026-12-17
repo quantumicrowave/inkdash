@@ -4,6 +4,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [1.8.0] - 2026-12-17
 
+- When the battery runs flat, the X4 makes one last short connection before it stops syncing, and the web UI says "battery empty, charge it" instead of the X4 just going quiet.
+- A failed sync is retried after 15 minutes, then 30, 60 and so on, never waiting longer than the sync interval.
 - The X4 chip in the web UI says when the X4 last synced and when it syncs next (changes made here reach it then, or at once with Sync now).
 - The X4 measures how far its sleep clock drifts between syncs (it runs on the chip's RC oscillator) and corrects both the time and its sleep lengths, so highlights and artworks change on time even late in a long sync interval. The wake log shows the measured rate.
 - X4 corner: icons only, no words. Moon asleep, eye awake, a WiFi icon while connected, "!" when what you pressed for isn't on the card (or the button is empty). Being offline is how it normally works now, so it is no longer flagged.
