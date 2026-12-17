@@ -181,6 +181,9 @@
   .lib-group { margin-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   .vtable td, .vtable th { border: none; padding: 3px 4px 3px 0; }
   .vtable input { min-width: 120px; }
+  .res-card.failed { opacity: .55; }
+  .res-card.loading img { opacity: .4; }
+  .res-err { height: 130px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--chip); color: var(--muted); font-size: 13px; }
   .upload-drop { margin-top: 12px; padding: 22px; border: 2px dashed var(--line); border-radius: 12px; }
   .art-side { display: flex; flex-direction: column; gap: 8px; }
   .side-h { font-weight: 700; font-size: 15px; }
@@ -255,8 +258,8 @@
     <nav class="tabs" id="tabs">
       <button data-tab="dashboards" class="active">Dashboards</button>
       <button data-tab="sources">Data sources</button>
-      <button data-tab="devtab">Device</button>
       <button data-tab="settings">Settings</button>
+      <button data-tab="devtab">Device</button>
     </nav>
 
     <!-- ============================================== dashboards -->
@@ -1177,28 +1180,44 @@ $("#col-new").onclick = async () => {
 $("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = await askText("Rename collection", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
 $("#col-delete").onclick = async () => { if (!S.col || !(await ask(`Delete the collection “${S.collections[S.col].name || S.col}”?`, { ok: "Delete", danger: true }))) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
 function renderArtSources() {
-  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artMode === "res" && S.artSrc === k ? "on" : ""}">${l}${S.artCache?.[k] ? ` <span class="muted">(${esc(short(S.artCache[k].q, 14))})</span>` : ""}</button>`).join("");
+  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artMode === "res" && S.artSrc === k ? "on" : ""}">${l}</button>`).join("");
   $$("[data-asrc]").forEach(b => b.onclick = () => openArtSource(b.dataset.asrc));
 }
 // A source opens on the right with its search box on top, showing its last search.
-function openArtSource(src) {
-  S.artSrc = src; S.artMode = "res"; S.artCache ||= {};
+async function openArtSource(src) {
+  S.artSrc = src; S.artMode = "res";
   renderCollections(); renderArtSources();
   const label = ART_SOURCES.find(x => x[0] === src)[1];
   $("#res-title").textContent = label;
   $("#art-search-row").hidden = src === "upload"; $("#art-upload-row").hidden = src !== "upload";
   $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows each one's licence.", met: "The Met's API refuses some servers; if it does, try another source." }[src] || "";
-  const cached = S.artCache[src];
-  $("#art-q").value = cached?.q || "";
-  showArtResults(cached?.results || null);
-  if (src !== "upload") setTimeout(() => $("#art-q").focus(), 30);
+  $("#art-q").value = ""; showArtResults(null);
+  if (src !== "upload") {
+    // the last search on this source, kept by the server (nothing is fetched from the museum)
+    const last = await json(`/api/art/last?source=${src}`).catch(() => ({}));
+    if (S.artSrc !== src || $("#art-q").value.trim()) return;  // moved on, or already typing
+    $("#art-q").value = last.q || ""; showArtResults(last.results || null);
+    $("#art-q").focus();
+  }
 }
 function showArtResults(results) {
   if (!results) { $("#art-results").innerHTML = ""; return; }
-  $("#art-results").innerHTML = results.map((a, i) => `<div class="card" style="padding:10px"><img loading="lazy" data-res="${i}" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
+  $("#art-results").innerHTML = results.map((a, i) => `<div class="card res-card loading" data-card="${i}" style="padding:10px"><img loading="lazy" data-res="${i}" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
+    <div class="res-err" hidden>Image unavailable</div>
     <div style="margin-top:6px"><b>${esc(short(a.title, 60))}</b></div><div class="help">${esc(short([a.artist, a.date].filter(Boolean).join(", "), 70))}</div>
-    <button class="small" data-res="${i}" style="margin-top:6px;width:100%">Preview and add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
-  $$("[data-res]").forEach(b => b.onclick = () => openArtEditor({ ref: results[+b.dataset.res].ref, name: [results[+b.dataset.res].title, results[+b.dataset.res].artist].filter(Boolean).join(", ") }, null));
+    <button class="small" data-res="${i}" style="margin-top:6px;width:100%" disabled>Preview and add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
+  // only artworks whose image actually loads can be previewed and added
+  $$("#art-results img[data-res]").forEach(im => {
+    const card = im.closest("[data-card]");
+    im.onload = () => { card.classList.remove("loading"); card.querySelector("button").disabled = false; };
+    im.onerror = async () => {
+      card.classList.remove("loading"); card.classList.add("failed"); im.hidden = true;
+      const r = await fetch(im.src).catch(() => null), j = r ? await r.json().catch(() => ({})) : {};
+      const err = card.querySelector(".res-err"); err.hidden = false;
+      if (j.error) { err.title = j.error; $("#art-src-note").textContent = j.error + "."; }
+    };
+  });
+  $$("[data-res]").forEach(b => b.onclick = () => b.closest("[data-card]").matches(".failed, .loading") ? null : openArtEditor({ ref: results[+b.dataset.res].ref, name: [results[+b.dataset.res].title, results[+b.dataset.res].artist].filter(Boolean).join(", ") }, null));
 }
 $("#art-go").onclick = async () => {
   const q = $("#art-q").value.trim(); if (!q) return;
@@ -1206,9 +1225,7 @@ $("#art-go").onclick = async () => {
   $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
   try {
     const r = await json(`/api/art/search?source=${src}&q=${encodeURIComponent(q)}`);
-    S.artCache[src] = { q, results: r.results };
     if (S.artSrc === src) showArtResults(r.results);
-    renderArtSources();
   } catch (e) { $("#art-results").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 };
 $("#art-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-go").click(); });
@@ -1232,10 +1249,13 @@ function openArtEditor(item, index) {
   $("#ae-title").textContent = index === null ? "New artwork" + (it.name ? ": " + it.name : "") : (it.title || it.name || it.ref);
   $("#ae-save").textContent = index === null ? `Add to ${S.collections[S.col]?.name || "collection"}` : "Save";
   $("#ae-save").disabled = !S.col;
+  // clear the previous artwork at once, so it never flashes up while the new one loads
+  $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src"); $("#crop-box").hidden = true;
+  $("#ae-status").textContent = "loading…";
   $("#ae-src").src = `/api/art/source.jpg?ref=${encodeURIComponent(it.ref)}`;
   $("#ae-src").onload = drawCrop;
   $("#modal").classList.add("open");
-  aePreview();
+  aePreview(true);
 }
 function aeCollect() {
   const it = S.edit.item;
@@ -1246,16 +1266,20 @@ function aeCollect() {
   return it;
 }
 let aeTimer = null;
-function aePreview() {
+let aeSeq = 0;
+function aePreview(now) {
   clearTimeout(aeTimer);
+  const seq = ++aeSeq, edit = S.edit;
   aeTimer = setTimeout(async () => {
     $("#ae-status").textContent = "rendering…";
     try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item: aeCollect() }) });
-          $("#ae-preview").src = URL.createObjectURL(await r.blob()); $("#ae-status").textContent = ""; }
-    catch (e) { $("#ae-status").textContent = e.message; }
-  }, 350);
+          const url = URL.createObjectURL(await r.blob());
+          if (seq !== aeSeq || edit !== S.edit) return;  // a newer render, or another artwork, came first
+          $("#ae-preview").src = url; $("#ae-status").textContent = ""; }
+    catch (e) { if (seq === aeSeq) $("#ae-status").textContent = e.message; }
+  }, now === true ? 0 : 350);
 }
-$$("#modal select, #modal input").forEach(el => el.addEventListener("input", aePreview));
+$$("#modal select, #modal input").forEach(el => el.addEventListener("input", () => aePreview()));
 $("#ae-cancel").onclick = () => $("#modal").classList.remove("open");
 $("#ae-save").onclick = async () => {
   const it = aeCollect(), items = S.collections[S.col].items;

@@ -2,6 +2,15 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- Readwise: chapter and section headings (highlights carrying the `.h1`–`.h6` heading tags, which Readwise Books adds for chapters) no longer show up as highlights, in rotating highlights, the Daily Review or a session's latest highlight.
+- Art fetching is gentler on the museums: images are kept on disk once fetched, search thumbnails are small, requests to one host go one at a time with a pause between them (the Art Institute allows about 60 a minute), and after a refusal inkdash leaves that host alone for 20 minutes instead of asking again.
+- Art searches are kept on the server for a week; opening a source shows its last search without asking the museum again, and the source list no longer shows the query.
+- Search results whose image doesn't load can't be previewed or added; the page says why.
+- The artwork editor clears the previous artwork when it opens, and a late render of it can no longer replace the new one.
+- Tabs: Settings comes before Device.
+
 ## [1.5.0] - 2026-12-17
 
 ### Web UI

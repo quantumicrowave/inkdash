@@ -128,6 +128,11 @@ async def config_error(_, exc: ConfigError):
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
+@app.exception_handler(artlib.HostPaused)
+async def host_paused(_, exc):
+    return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+
+
 @app.exception_handler(httpx.HTTPError)
 async def upstream_error(_, exc: httpx.HTTPError):
     """A museum, API or image host refused or failed: say which, instead of a bare 500."""
@@ -954,11 +959,36 @@ async def put_art_collections(request: Request):
 
 
 @app.get("/api/art/search")
-async def art_search(q: str, source: str = "aic"):
-    try:
-        return {"results": await artlib.search(http, source, q)}
-    except Exception as e:
-        return JSONResponse({"error": f"{source} search failed: {e}"}, status_code=502)
+async def art_search(q: str, source: str = "aic", fresh: bool = False):
+    """Searches are kept on the server (a week, the last 40), so going back to a source or
+    repeating a search doesn't ask the museum again."""
+    st = state("art_searches")
+    key = f"{source}|{q.strip().lower()}"
+    hist = st.setdefault("queries", {})
+    hit = hist.get(key)
+    if hit and not fresh and time.time() - hit["at"] < 7 * 86400:
+        results = hit["results"]
+    else:
+        try:
+            results = await artlib.search(http, source, q)
+        except artlib.HostPaused as e:
+            return JSONResponse({"error": str(e)}, status_code=503)
+        except Exception as e:
+            return JSONResponse({"error": f"{source} search failed: {e}"}, status_code=502)
+        hist[key] = {"q": q.strip(), "results": results, "at": time.time()}
+        for k in sorted(hist, key=lambda k: hist[k]["at"])[:-40]:
+            hist.pop(k)
+    st.setdefault("last", {})[source] = key
+    st.save()
+    return {"q": q.strip(), "results": results}
+
+
+@app.get("/api/art/last")
+async def art_last(source: str):
+    """The last search made on a source, from the server's cache (nothing is fetched)."""
+    st = state("art_searches")
+    hit = (st.get("queries") or {}).get((st.get("last") or {}).get(source, ""))
+    return {"q": hit["q"], "results": hit["results"]} if hit else {"q": "", "results": None}
 
 
 @app.get("/api/art/thumb")

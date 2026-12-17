@@ -11,6 +11,7 @@ import json
 import hashlib
 import io
 import random
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 
@@ -76,10 +77,23 @@ async def sync_mirror(ctx, budget: float = 12.0) -> dict:
         return st
 
 
+_HEADING = re.compile(r"^\.?h[1-6]$", re.I)
+
+
+def is_heading(h: dict) -> bool:
+    """Readwise's .h1-.h6 action tags turn a "highlight" into a chapter or section
+    heading (Readwise Books adds them for chapters); they aren't passages to show."""
+    tags = [t if isinstance(t, str) else (t or {}).get("name", "") for t in h.get("tags") or []]
+    note = (h.get("note") or "").strip()
+    return any(_HEADING.match(str(t).strip()) for t in tags) or bool(re.match(r"^\.h[1-6]\b", note, re.I))
+
+
 def all_highlights(st: dict) -> list[dict]:
     out = []
     for bid, b in st.get("books", {}).items():
         for hid, h in b.get("h", {}).items():
+            if is_heading(h):
+                continue
             out.append(h | {"id": hid, "book_id": bid, "title": b.get("title"), "author": b.get("author"),
                             "cover": b.get("cover"), "category": b.get("category")})
     return out
@@ -172,7 +186,8 @@ class ReadwiseHighlight(Widget):
             try:
                 r = await ctx.http.json(f"{API}/v2/review/", headers=_auth(ctx), ttl=3600)
                 items = [{"text": h.get("text", ""), "note": h.get("note") or "", "title": h.get("title"),
-                          "author": h.get("author"), "cover": h.get("image_url")} for h in r.get("highlights", [])]
+                          "author": h.get("author"), "cover": h.get("image_url")} for h in r.get("highlights", [])
+                         if not is_heading(h)]
                 if items:
                     return src, items
             except Exception as e:

@@ -29,7 +29,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from .canvas import font as get_font
-from .config import ART_DIR
+from .config import ART_DIR, DATA_DIR
 
 AIC_API = "https://api.artic.edu/api/v1"
 MET_API = "https://collectionapi.metmuseum.org/public/collection/v1"
@@ -42,7 +42,7 @@ MUSEUMS = {"aic": "Art Institute of Chicago", "met": "The Metropolitan Museum of
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 
 # Every request identifies itself honestly as inkdash; AIC and Wikimedia ask for that.
-UA = "inkdash/1.3 (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
+UA = "inkdash/1.5 (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
 AIC_HEADERS = {"AIC-User-Agent": UA}
 IMAGE_HEADERS = {"User-Agent": UA}
 WMC_HEADERS = {"User-Agent": UA}
@@ -56,8 +56,77 @@ DEFAULT_ADJUST = {"brightness": 1.05, "contrast": 1.1, "gamma": 1.0, "sharpness"
 
 
 # ---- sources -----------------------------------------------------------------------
+# ---- polite fetching -----------------------------------------------------------------
+# Museums allow a modest rate (the Art Institute: about 60 requests a minute per address)
+# and block addresses that go over it. So every image is fetched once and kept on disk,
+# requests to one host go one or two at a time with a gap, and after a refusal (403/429)
+# inkdash leaves that host alone for a while instead of asking again.
+IMAGE_CACHE = DATA_DIR / "art-cache"
+HOST_GAP = {"www.artic.edu": 1.1, "api.artic.edu": 1.1}  # seconds between requests
+HOST_PAUSE = 20 * 60  # after a refusal
+_host_locks: dict[str, asyncio.Semaphore] = {}
+_host_last: dict[str, float] = {}
+BLOCKED: dict[str, float] = {}  # host -> time it may be asked again
+
+
+class HostPaused(Exception):
+    pass
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return urlparse(url).hostname or ""
+
+
+async def polite(url: str, call):
+    """Run call() for a request to url's host, paced and paused as above."""
+    import time
+
+    host = _host(url)
+    until = BLOCKED.get(host, 0)
+    if until > time.time():
+        mins = max(1, round((until - time.time()) / 60))
+        raise HostPaused(f"{host} refused recent requests; inkdash waits {mins} more min before asking again")
+    sem = _host_locks.setdefault(host, asyncio.Semaphore(1 if host in HOST_GAP else 3))
+    async with sem:
+        gap = HOST_GAP.get(host, 0.2)
+        wait = _host_last.get(host, 0) + gap - time.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        try:
+            return await call()
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            if code in (403, 429):
+                BLOCKED[host] = time.time() + HOST_PAUSE
+            raise
+        finally:
+            _host_last[host] = time.time()
+
+
 async def fetch_image(http, url: str) -> bytes:
-    return await http.bytes(url, headers=IMAGE_HEADERS, ttl=30 * 86400)
+    key = IMAGE_CACHE / (hashlib.sha1(url.encode()).hexdigest() + ".img")
+    if key.exists():
+        return key.read_bytes()
+    data = await polite(url, lambda: http.bytes(url, headers=IMAGE_HEADERS, ttl=3600))
+    IMAGE_CACHE.mkdir(parents=True, exist_ok=True)
+    key.write_bytes(data)
+    _trim_cache()
+    return data
+
+
+async def _json(http, url: str, **kw):
+    return await polite(url, lambda: http.json(url, **kw))
+
+
+def _trim_cache(limit: int = 400 * 1024 * 1024) -> None:
+    files = sorted(IMAGE_CACHE.glob("*.img"), key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in files)
+    while files and total > limit:
+        p = files.pop(0)
+        total -= p.stat().st_size
+        p.unlink(missing_ok=True)
 
 
 def _strip_html(s: str) -> str:
@@ -90,7 +159,7 @@ async def resolve(http, ref: str) -> dict:
     """Metadata incl. an image URL or local file for a reference."""
     kind, _, key = ref.partition(":")
     if kind == "aic":
-        r = await http.json(f"{AIC_API}/artworks/{key}", params={
+        r = await _json(http, f"{AIC_API}/artworks/{key}", params={
             "fields": "id,title,artist_title,artist_display,date_display,image_id"}, headers=AIC_HEADERS,
             ttl=30 * 86400)
         d = r["data"]
@@ -100,14 +169,14 @@ async def resolve(http, ref: str) -> dict:
                 "artist": d.get("artist_title") or (d.get("artist_display") or "").split("\n")[0],
                 "image": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/843,/0/default.jpg"}
     if kind == "met":
-        d = await http.json(f"{MET_API}/objects/{key}", ttl=30 * 86400)
+        d = await _json(http, f"{MET_API}/objects/{key}", ttl=30 * 86400)
         img = d.get("primaryImage") or d.get("primaryImageSmall")
         if not img:
             raise ValueError(f"Met {key} has no public image")
         return {"title": d.get("title"), "artist": d.get("artistDisplayName"), "date": d.get("objectDate"),
                 "museum": MUSEUMS["met"], "image": d.get("primaryImageSmall") or img}
     if kind == "cma":
-        d = (await http.json(f"{CMA_API}/{key}", ttl=30 * 86400))["data"]
+        d = (await _json(http, f"{CMA_API}/{key}", ttl=30 * 86400))["data"]
         img = ((d.get("images") or {}).get("web") or {}).get("url")
         if not img:
             raise ValueError(f"Cleveland {key} has no open-access image")
@@ -116,7 +185,7 @@ async def resolve(http, ref: str) -> dict:
         return {"title": d.get("title"), "artist": artist, "date": d.get("creation_date"),
                 "museum": MUSEUMS["cma"], "image": img}
     if kind == "wmc":
-        r = await http.json(WMC_API, params={"action": "query", "titles": f"File:{key}"} | WMC_PROPS,
+        r = await _json(http, WMC_API, params={"action": "query", "titles": f"File:{key}"} | WMC_PROPS,
                             headers=WMC_HEADERS, ttl=30 * 86400)
         page = next(iter((r.get("query") or {}).get("pages", {}).values()), {})
         meta = _wmc_meta(page)
@@ -155,17 +224,17 @@ def check_image(raw: bytes) -> None:
 async def search(http, source: str, q: str) -> list[dict]:
     out = []
     if source == "aic":
-        r = await http.json(f"{AIC_API}/artworks/search", params={
+        r = await _json(http, f"{AIC_API}/artworks/search", params={
             "q": q, "query[term][is_public_domain]": "true", "limit": 40,
             "fields": "id,title,artist_title,date_display,image_id"}, headers=AIC_HEADERS, ttl=3600)
         for d in r.get("data", []):
             if d.get("image_id"):
                 out.append({"ref": f"aic:{d['id']}", "title": d.get("title"), "artist": d.get("artist_title"),
                             "date": d.get("date_display"), "museum": MUSEUMS["aic"],
-                            "thumb": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/843,/0/default.jpg"})
+                            "thumb": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/200,/0/default.jpg"})
     elif source == "met":
         try:
-            r = await http.json(MET_SEARCH, params={"q": q, "hasImages": "true", "limit": 40}, ttl=3600)
+            r = await _json(http, MET_SEARCH, params={"q": q, "hasImages": "true", "limit": 40}, ttl=3600)
         except Exception as e:
             if "403" in str(e):
                 raise ValueError("the Met's API refused requests from this server (403). Its bot protection blocks "
@@ -175,7 +244,7 @@ async def search(http, source: str, q: str) -> list[dict]:
 
         async def one(i):
             try:
-                d = await http.json(f"{MET_API}/objects/{i}", ttl=86400)
+                d = await _json(http, f"{MET_API}/objects/{i}", ttl=86400)
                 if d.get("isPublicDomain") and d.get("primaryImageSmall"):
                     return {"ref": f"met:{i}", "title": d.get("title"), "artist": d.get("artistDisplayName"),
                             "date": d.get("objectDate"), "museum": MUSEUMS["met"], "thumb": d["primaryImageSmall"]}
@@ -184,7 +253,7 @@ async def search(http, source: str, q: str) -> list[dict]:
 
         out = [x for x in await asyncio.gather(*[one(i) for i in (r.get("objectIDs") or [])[:30]]) if x]
     elif source == "cma":
-        r = await http.json(CMA_API + "/", params={"q": q, "has_image": 1, "cc0": 1, "limit": 40,
+        r = await _json(http, CMA_API + "/", params={"q": q, "has_image": 1, "cc0": 1, "limit": 40,
                                                    "fields": "id,title,creators,creation_date,images"}, ttl=3600)
         for d in r.get("data", []):
             web = ((d.get("images") or {}).get("web") or {}).get("url")
@@ -194,7 +263,7 @@ async def search(http, source: str, q: str) -> list[dict]:
                             "artist": (creators[0].get("description") or "").split(" (")[0] if creators else "",
                             "museum": MUSEUMS["cma"], "thumb": web})
     elif source == "wmc":
-        r = await http.json(WMC_API, params={"action": "query", "generator": "search", "gsrnamespace": 6,
+        r = await _json(http, WMC_API, params={"action": "query", "generator": "search", "gsrnamespace": 6,
                                              "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": 40} | WMC_PROPS,
                             headers=WMC_HEADERS, ttl=3600)
         pages = sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
