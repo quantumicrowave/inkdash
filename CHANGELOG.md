@@ -2,6 +2,10 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- Web UI: on phones the preview no longer has a white band under the dashboard (the mockup's screen was stretched to the height of its front buttons).
+
 ## [1.8.0] - 2026-12-17
 
 - When the battery runs flat, the X4 makes one last short connection before it stops syncing, and the web UI says "battery empty, charge it" instead of the X4 just going quiet.
