@@ -47,10 +47,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' firmware/src/main.cpp)
+          BIN="inkdash-x4-$V.bin"
+          cp firmware/.pio/build/x4/firmware.bin "$BIN"
           if gh release view "firmware-v$V" >/dev/null 2>&1; then
-            echo "firmware-v$V already released"
+            # finish a release a failed run left behind (a draft, or one without the .bin)
+            if [ "$(gh release view "firmware-v$V" --json isDraft,assets --jq '.isDraft or (.assets | length == 0)')" = "true" ]; then
+              gh release upload "firmware-v$V" "$BIN" --clobber
+              gh release edit "firmware-v$V" --draft=false --latest
+            else
+              echo "firmware-v$V already released"
+            fi
           else
-            cp firmware/.pio/build/x4/firmware.bin "inkdash-x4-$V.bin"
-            gh release create "firmware-v$V" "inkdash-x4-$V.bin" --title "X4 firmware $V" \
-              --notes "Flash over USB (web flasher, Custom .bin at 0x10000), or let the inkdash server offer it over WiFi (Device tab)."
+            gh release create "firmware-v$V" "$BIN" --title "X4 firmware $V" \
+              --notes "Flash over USB (web flasher, Custom .bin at 0x10000), or let the inkdash server offer it over WiFi (Device tab, or Check for updates in the X4's menu)."
           fi
