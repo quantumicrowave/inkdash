@@ -1,0 +1,12 @@
+collections:
+  favourites:
+    name: Favourites
+    items:
+      - {ref: "met:437980"}     # Van Gogh, Cypresses
+      - {ref: "met:436535"}     # Van Gogh, Wheat Field with Cypresses
+      - {ref: "met:438817"}
+      - {ref: "met:45434"}      # Hokusai, The Great Wave
+      - {ref: "cma:135382"}     # Monet, The Red Kerchief
+      - {ref: "aic:27992"}      # Seurat, A Sunday on La Grande Jatte
+      - {ref: "aic:16568"}      # Monet, Water Lilies
+      - {ref: "aic:20684"}

@@ -220,7 +220,55 @@ class HATemplate(Widget):
                    valign="middle", align=self.opts["align"])
 
 
-async def entity_state(ctx, entity_id: str) -> str | None:
-    """Used by the server for presence checks."""
-    st = await ha_request(ctx, f"/api/states/{entity_id}", ttl=30)
-    return st.get("state") if st else None
+@register
+class HAClimate(Widget):
+    name = "ha_climate"
+    title = "Rooms (temperature + humidity)"
+    description = ("One compact line per room: name, temperature large, humidity small. Any extra entity "
+                   "(e.g. a window sensor) can be added per room as `extra`.")
+    options = {
+        "rooms": {"default": [], "type": "list",
+                  "help": "List of {name, temperature: sensor.x, humidity: sensor.y, extra: sensor.z, icon}"},
+    }
+    secrets = ["home_assistant_url", "home_assistant_token"]
+    ttl = 120
+
+    async def fetch(self, ctx):
+        states = await ha_request(ctx, "/api/states", ttl=20)
+        by_id = {s["entity_id"]: s for s in states}
+        out = []
+        for r in self.opts["rooms"] or []:
+            row = {"name": r.get("name", ""), "icon": r.get("icon", "home-thermometer-outline")}
+            for k in ("temperature", "humidity", "extra"):
+                if r.get(k):
+                    st = by_id.get(r[k])
+                    row[k] = format_state(st, {"entity": r[k]}) if st else "—"
+                    if k == "extra" and st:
+                        row["extra_icon"] = pick_icon(st, {})
+            out.append(row)
+        return out
+
+    def draw(self, c, data, ctx):
+        if not data:
+            c.error("No rooms", "Add `rooms:` with temperature/humidity entities to this widget's options.")
+            return
+        n = len(data)
+        lh = min(c.h / n, 78)
+        for i, r in enumerate(data):
+            y = i * lh
+            mid = y + lh / 2
+            if i:
+                c.hline(y, 0, c.w, dotted=True)
+            name_size = max(12, min(18, lh * 0.24))
+            c.text((0, mid - lh * 0.16), r["name"], size=name_size, weight="medium", anchor="ls", max_width=c.w * 0.5)
+            sub = []
+            if r.get("humidity"):
+                sub.append(f"{r['humidity']} humidity")
+            if r.get("extra"):
+                sub.append(r["extra"])
+            if sub:
+                c.text((0, mid + lh * 0.2), " · ".join(sub), size=max(11, name_size * 0.8), anchor="ls",
+                       fill=85 if c.gray4 else 0, max_width=c.w * 0.55)
+            if r.get("temperature"):
+                size = c.fit_size(r["temperature"], c.w * 0.45, min(lh * 0.62, 48), 14, weight="bold")
+                c.text((c.w, mid), r["temperature"], size=size, weight="bold", anchor="rm")

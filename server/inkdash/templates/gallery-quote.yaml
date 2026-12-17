@@ -1,0 +1,13 @@
+name: Art and a quote
+description: "Today's artwork beside one favourite highlight."
+tags: [art, quotes]
+refresh: full
+grid: [12, 1]
+style: {padding: 16, gap: 18}
+widgets:
+  - type: art
+    area: [0, 0, 7, 1]
+    options: {collection: favourites, caption: false}
+  - type: readwise_highlight
+    area: [7, 0, 5, 1]
+    options: {source: favorites, show_cover: false, rotate_minutes: 180}

@@ -1,0 +1,11 @@
+name: Reading
+description: "Your last Readwise Books session with the passages you highlighted, plus a month calendar and streak."
+tags: [reading]
+grid: [12, 8]
+style: {padding: 16, gap: 18}
+widgets:
+  - type: reading_session
+    area: [0, 0, 8, 8]
+  - type: reading_streak
+    area: [8, 0, 4, 8]
+    options: {weeks: 5, metric: minutes}

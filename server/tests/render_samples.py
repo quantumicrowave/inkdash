@@ -22,7 +22,7 @@ NOW = datetime.now().replace(minute=0, second=0, microsecond=0)
 
 
 def meteo():
-    times = [NOW.replace(hour=0) + timedelta(hours=i) for i in range(48)]
+    times = [NOW.replace(hour=0) + timedelta(hours=i) for i in range(72)]
     temp = [9 + 7 * math.sin((t.hour - 9) / 24 * 2 * math.pi) for t in times]
     prob = [0 if t.hour < 13 else 70 if t.hour < 18 else 20 for t in times]
     code = [2 if p < 30 else 61 for p in prob]
@@ -32,11 +32,13 @@ def meteo():
         "hourly": {"time": [t.isoformat(timespec="minutes") for t in times], "temperature_2m": temp,
                    "apparent_temperature": [v - 2 for v in temp], "precipitation_probability": prob,
                    "precipitation": [0.6 if p > 50 else 0 for p in prob], "weather_code": code,
-                   "wind_speed_10m": [14] * 48, "uv_index": [2] * 48,
+                   "wind_speed_10m": [14] * 72, "uv_index": [2] * 72,
                    "is_day": [1 if 8 <= t.hour < 18 else 0 for t in times]},
-        "daily": {"weather_code": [61, 3], "temperature_2m_max": [16.2, 14], "temperature_2m_min": [5.1, 4],
-                  "precipitation_probability_max": [70, 20], "precipitation_sum": [3.1, 0],
-                  "sunrise": ["", ""], "sunset": ["", ""], "uv_index_max": [2, 2], "wind_speed_10m_max": [20, 15]},
+        "daily": {"time": [(NOW + timedelta(days=i)).date().isoformat() for i in range(3)],
+                  "weather_code": [61, 3, 71], "temperature_2m_max": [16.2, 14, 9], "temperature_2m_min": [5.1, 4, -1],
+                  "precipitation_probability_max": [70, 20, 60], "precipitation_sum": [3.1, 0, 2],
+                  "sunrise": ["2026-12-17T08:31"] * 3, "sunset": ["2026-12-17T17:52"] * 3, "uv_index_max": [2, 2, 1],
+                  "wind_speed_10m_max": [20, 15, 10]},
     }
 
 
@@ -45,7 +47,10 @@ HA_STATES = [
      "attributes": {"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom"}},
     {"entity_id": "sensor.bedroom_humidity", "state": "48",
      "attributes": {"unit_of_measurement": "%", "device_class": "humidity"}},
-    {"entity_id": "sensor.bedroom_co2", "state": "612", "attributes": {"unit_of_measurement": "ppm"}},
+    {"entity_id": "sensor.living_room_temperature", "state": "21.9",
+     "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}},
+    {"entity_id": "sensor.living_room_humidity", "state": "44.2",
+     "attributes": {"unit_of_measurement": "%", "device_class": "humidity"}},
 ]
 
 EXPORT = {"count": 2, "nextPageCursor": None, "results": [
@@ -53,6 +58,8 @@ EXPORT = {"count": 2, "nextPageCursor": None, "results": [
      "cover_image_url": "cover://1", "highlights": [
         {"id": 11, "text": "The best time to plant a tree was twenty years ago. The second-best time is now.",
          "is_favorite": True, "highlighted_at": (NOW - timedelta(days=1)).isoformat() + "Z", "tags": []},
+        {"id": 13, "text": "If you think you are seeing a tree, you are not yet seeing the forest.",
+         "is_favorite": False, "highlighted_at": (NOW + timedelta(minutes=10)).isoformat() + "Z", "tags": []},
         {"id": 12, "text": "What you make from a tree should be at least as miraculous as what you cut down.",
          "note": "Use this in the talk.", "is_favorite": True,
          "highlighted_at": (NOW - timedelta(days=2)).isoformat() + "Z", "tags": []}]},
@@ -69,6 +76,20 @@ READER = {"results": [{"id": "a", "title": "The Left Hand of Darkness", "author"
                        "reading_progress": 0.62, "word_count": 96000, "image_url": "cover://2",
                        "last_opened_at": (NOW - timedelta(hours=20)).isoformat() + "Z",
                        "updated_at": (NOW - timedelta(hours=20)).isoformat() + "Z"}], "nextPageCursor": None}
+
+
+def fake_art():
+    import io
+    im = Image.new("RGB", (900, 720))
+    d = ImageDraw.Draw(im)
+    for y in range(720):
+        d.line((0, y, 900, y), fill=(40 + y // 6, 90 + y // 8, 160 - y // 8))
+    for i in range(14):
+        d.ellipse((60 + i * 55, 120 + (i % 4) * 90, 160 + i * 55, 520 + (i % 3) * 40), fill=(20 + i * 8, 70, 30))
+    d.ellipse((620, 60, 760, 200), fill=(250, 230, 120))
+    b = io.BytesIO()
+    im.save(b, "JPEG")
+    return b.getvalue()
 
 
 def fake_cover(seed):
@@ -98,6 +119,8 @@ def books_api(url, params):
             if i % 7 in (3,):
                 continue
             d = (NOW - timedelta(days=i))
+            if i == 0:
+                d = NOW
             step = 0.002 + 0.006 * abs(math.sin(i))
             out.append({"id": 1000 + i, "book_id": 7, "format": "ebook", "local_date": d.date().isoformat(),
                         "started_at": d.isoformat() + "Z", "ended_at": (d + timedelta(minutes=40)).isoformat() + "Z",
@@ -124,6 +147,9 @@ def books_api(url, params):
 async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", body=None):
     if "/books/api/v1" in url:
         return books_api(url, params or {})
+    if "collectionapi.metmuseum.org" in url and "/objects/" in url:
+        return {"title": "Cypresses", "artistDisplayName": "Vincent van Gogh", "objectDate": "1889",
+                "primaryImage": "art://1", "primaryImageSmall": "art://1", "isPublicDomain": True}
     if "open-meteo" in url:
         return meteo()
     if url.endswith("/api/states"):
@@ -142,6 +168,8 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
 async def fake_bytes(self, url, headers=None, ttl=86400):
     if url.startswith("cover://"):
         return fake_cover(int(url[-1]))
+    if url.startswith("art://"):
+        return fake_art()
     return await ORIG_BYTES(self, url, headers=headers, ttl=ttl)
 
 
@@ -150,27 +178,30 @@ Http.json, Http.bytes = fake_json, fake_bytes
 
 
 async def main(out: Path):
+    import yaml
+
+    from inkdash.config import TEMPLATE_DIR
+
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config()
     cfg.secrets |= {"readwise_token": "x", "home_assistant_url": "http://ha", "home_assistant_token": "x"}
     http, state = Http(), State()
     plugins.load_builtins()
-    for i, dash in enumerate(cfg.dashboards):
+    for p in sorted(TEMPLATE_DIR.glob("*.yaml")):
+        dash = yaml.safe_load(p.read_text())
+        dash.setdefault("orientation", cfg.orientation)
         logical, panel, page, n, levels = await render.render(cfg, http, state, dash, 0)
-        logical.save(out / f"{i}_{dash['name']}.png")
-        panel.save(out / f"{i}_{dash['name']}_panel.png")
+        logical.save(out / f"{p.stem}.png")
         data = render.pack(panel, levels)
         assert len(data) == (144000 if levels else 48000)
-        if levels:  # decode the three planes back and compare with the panel image
+        if levels:  # decode the planes and compare with the panel image
             bw, lsb, msb = (Image.frombytes("1", (800, 480), data[k * 48000:(k + 1) * 48000]) for k in range(3))
             lv = sorted(levels)
             lp, mp, pp = lsb.load(), msb.load(), panel.load()
             for x, y in [(i * 37 % 800, i * 53 % 480) for i in range(4000)]:
                 idx = (1 if mp[x, y] else 0) * 2 + (1 if lp[x, y] else 0)
                 assert lv[idx] == pp[x, y], (x, y, idx, pp[x, y])
-        bw_logical, *_ = await render.render(cfg, http, state, dash, 0, allow_gray=False)
-        bw_logical.convert("L").save(out / f"{i}_{dash['name']}_bw.png")
-        print(dash["name"], "pages:", n, "format:", "gray4" if levels else "bw")
+        print(p.stem, "pages:", n, "format:", "gray4" if levels else "bw")
     await http.close()
 
 

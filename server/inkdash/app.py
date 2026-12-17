@@ -14,16 +14,20 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, urlparse
+from zoneinfo import available_timezones
 
 import yaml
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
-from . import plugins, render
-from .config import FIRMWARE_DIR, SLOTS, Config, ConfigError, validate
+from . import art as artlib
+from . import firmware, plugins, render
+from .config import (ART_DIR, DASH_DIR, DAYS, FIRMWARE_DIR, SLOTS, TEMPLATE_DIR, Config, ConfigError,
+                     validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -36,11 +40,15 @@ UI_PASSWORD = os.environ.get("INKDASH_UI_PASSWORD", "")
 
 
 async def _background():
+    last_fw_check = 0.0
     while True:
         try:
             cfg.reload()
             plugins.sync_plugins_cached(0)
             await render.warm(cfg, http, state)
+            if cfg.device.get("firmware_auto_update") and time.time() - last_fw_check > 6 * 3600:
+                last_fw_check = time.time()
+                await firmware.auto_update(cfg, http)
         except Exception:
             log.exception("background refresh failed")
         await asyncio.sleep(60)
@@ -55,7 +63,7 @@ async def lifespan(app):
     plugins.load_builtins()
     plugins.sync_plugins_cached(0)
     task = asyncio.create_task(_background())
-    log.info("inkdash %s ready; %d widgets", VERSION, len(plugins.REGISTRY))
+    log.info("inkdash %s ready; %d widgets, %d dashboards", VERSION, len(plugins.REGISTRY), len(cfg.dashboards))
     yield
     task.cancel()
     await http.close()
@@ -78,7 +86,7 @@ async def auth(request: Request, call_next):
     if path.startswith("/api/device/") or path.startswith("/api/ingest/"):
         if not _device_token_ok(request):
             return JSONResponse({"error": "bad or missing device token"}, status_code=401)
-    elif UI_PASSWORD and path != "/healthz":
+    elif UI_PASSWORD and path not in ("/healthz", "/icon.png"):
         hdr = request.headers.get("authorization", "")
         ok = False
         if hdr.startswith("Basic "):
@@ -92,28 +100,35 @@ async def auth(request: Request, call_next):
     return await call_next(request)
 
 
+@app.exception_handler(ConfigError)
+async def config_error(_, exc: ConfigError):
+    return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
 
 
-# ---------------------------------------------------------------------- device API
+# ---------------------------------------------------------------------- scheduling
 def _parse_hhmm(s: str) -> int:
-    h, m = s.strip().split(":")
+    h, m = str(s).strip().split(":")
     return int(h) * 60 + int(m)
 
 
+def _in_range(now: datetime, a: int, b: int) -> bool:
+    m = now.hour * 60 + now.minute
+    return (a <= m < b) if a < b else (m >= a or m < b)
+
+
 def _quiet_until(now: datetime, spec: str | None) -> datetime | None:
-    """If now is inside quiet hours "HH:MM-HH:MM", return when they end."""
     if not spec:
         return None
     try:
         a, b = (_parse_hhmm(p) for p in spec.split("-"))
     except Exception:
         return None
-    m = now.hour * 60 + now.minute
-    inside = (a <= m < b) if a < b else (m >= a or m < b)
-    if not inside:
+    if not _in_range(now, a, b):
         return None
     end = now.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
     if end <= now:
@@ -121,36 +136,78 @@ def _quiet_until(now: datetime, spec: str | None) -> datetime | None:
     return end
 
 
+def scheduled_dashboard(now: datetime) -> str | None:
+    """First schedule rule matching now (day + time window), if any."""
+    for r in cfg.settings.get("schedule") or []:
+        days = r.get("days") or list(DAYS)
+        try:
+            a, b = _parse_hhmm(r["from"]), _parse_hhmm(r["to"])
+        except Exception:
+            continue
+        # a window that crosses midnight belongs to the day it started on
+        day = now if not (a > b and now.hour * 60 + now.minute < b) else now - timedelta(days=1)
+        if DAYS[day.weekday()] in days and _in_range(now, a, b) and r.get("dashboard") in cfg.dashboards:
+            return r["dashboard"]
+    return None
+
+
 def _next_wake(now: datetime, minutes: int, quiet: str | None) -> int:
-    """Seconds to sleep: next multiple of `minutes` past midnight (+20 s so the
-    background refresh has run), pushed past quiet hours."""
     minutes = max(1, int(minutes))
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     elapsed = (now - midnight).total_seconds()
     nxt = midnight + timedelta(seconds=(elapsed // (minutes * 60) + 1) * minutes * 60 + 20)
+    # wake at the start of the next schedule rule too, so a schedule switch is on time
+    for r in cfg.settings.get("schedule") or []:
+        try:
+            a = _parse_hhmm(r["from"])
+        except Exception:
+            continue
+        start = midnight + timedelta(minutes=a, seconds=20)
+        if start <= now:
+            start += timedelta(days=1)
+        nxt = min(nxt, start)
     q = _quiet_until(nxt, quiet)
     if q:
         nxt = q + timedelta(seconds=20)
     return max(60, int((nxt - now).total_seconds()))
 
 
-def firmware_info() -> dict | None:
-    bin_ = FIRMWARE_DIR / "firmware.bin"
-    ver = FIRMWARE_DIR / "version.txt"
-    if bin_.exists() and ver.exists():
-        return {"version": ver.read_text().strip(), "size": bin_.stat().st_size,
-                "uploaded": datetime.fromtimestamp(bin_.stat().st_mtime).isoformat(timespec="seconds")}
-    return None
+def resolve(slot: int, page: int, wake: str, now: datetime) -> tuple[str | None, int, int]:
+    """Which dashboard the X4 shows: (dashboard id, slot reported back, page).
+
+    A button press shows that button's dashboard and holds it for
+    manual_hold_minutes. Timed wakes then follow the schedule; with no rule
+    matching they keep the last dashboard, back on its first page."""
+    slots = cfg.slot_ids()
+    dev = state("device")
+    hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
+    if wake == "button":
+        dev["manual_until"] = time.time() + hold
+        dev["manual_slot"] = slot
+        did = slots[slot] if 0 <= slot < SLOTS else None
+        return did, slot, page
+    if time.time() < dev.get("manual_until", 0):
+        s = int(dev.get("manual_slot", slot))
+        return (slots[s] if 0 <= s < SLOTS else None), s, page
+    sched = scheduled_dashboard(now)
+    if sched:
+        s = slots.index(sched) if sched in slots else SLOTS
+        return sched, s, 0
+    if 0 <= slot < SLOTS and slots[slot]:
+        return slots[slot], slot, 0
+    first = next((i for i, d in enumerate(slots) if d), None)
+    return (slots[first], first, 0) if first is not None else (None, slot, 0)
 
 
-def _record_telemetry(request: Request, q: dict, slot: int, page: int, ctx_now: datetime):
+# ---------------------------------------------------------------------- device API
+def _record_telemetry(request: Request, q: dict, slot: int, page: int, did: str | None, now: datetime):
     dev = state("device")
     for k in ("bat", "mv", "rssi"):
         if q.get(k, "").lstrip("-").isdigit():
             dev[{"bat": "battery"}.get(k, k)] = int(q[k])
-    dev.update({"fw": q.get("fw", "?"), "wake": q.get("wake", "?"), "slot": slot, "page": page,
+    dev.update({"fw": q.get("fw", "?"), "wake": q.get("wake", "?"), "slot": slot, "page": page, "dashboard": did,
                 "ip": request.client.host if request.client else "?", "last_seen": time.time(),
-                "last_seen_local": ctx_now.strftime("%a %H:%M")})
+                "last_seen_local": now.strftime("%a %H:%M")})
     hist = dev.setdefault("battery_history", [])
     if "battery" in dev and (not hist or time.time() - hist[-1][0] > 600):
         hist.append([int(time.time()), dev["battery"]])
@@ -158,78 +215,71 @@ def _record_telemetry(request: Request, q: dict, slot: int, page: int, ctx_now: 
     dev.save()
 
 
+def _slot_names() -> str:
+    names = []
+    for did in cfg.slot_ids():
+        d = cfg.dashboards.get(did) if did else None
+        names.append(quote((d or {}).get("name") or did or "", safe=""))
+    return "|".join(names)
+
+
 @app.get("/api/device/frame")
 async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str = "timer", fmt: str = "bw"):
     cfg.reload()
-    dashes = cfg.slot_dashboards()
-    if not dashes:
-        raise HTTPException(503, "no dashboards configured")
-    slot = max(0, min(slot, len(dashes) - 1))
-    dash = dashes[slot]
-    dev_cfg = cfg.device
-    ctx_now = render.make_context(cfg, http, state).now
-    _record_telemetry(request, dict(request.query_params), slot, page, ctx_now)
+    now = render.make_context(cfg, http, state).now
+    did, slot_out, page = resolve(slot, page, wake, now)
+    dash = cfg.get_dashboard(did)
+    _record_telemetry(request, dict(request.query_params), slot_out, page, did, now)
 
-    minutes = int(dash.get("refresh_minutes") or dev_cfg.get("refresh_minutes", 30))
-    quiet = dev_cfg.get("quiet_hours")
-    skip_render = False
-
-    if wake == "timer":
-        if _quiet_until(ctx_now, quiet):
-            skip_render = True
-        pres = dev_cfg.get("presence") or {}
-        if pres.get("entity"):
-            try:
-                from .widgets.home_assistant import entity_state
-
-                ctx = render.make_context(cfg, http, state)
-                s = await entity_state(ctx, pres["entity"])
-                if s in (pres.get("away_states") or ["off", "not_home", "away", "clear"]):
-                    minutes = int(pres.get("away_refresh_minutes", 120))
-                    skip_render = bool(pres.get("skip_refresh_when_away", True))
-            except Exception as e:
-                log.warning("presence check failed: %s", e)
-
+    minutes = int((dash or {}).get("refresh_minutes") or cfg.device.get("refresh_minutes", 30))
+    quiet = cfg.device.get("quiet_hours")
     headers = {
-        "X-Sleep": str(_next_wake(ctx_now, minutes, quiet)),
-        "X-Slot-Count": str(min(SLOTS, len(dashes))),
-        "Cache-Control": "no-store",
+        "X-Sleep": str(_next_wake(now, minutes, quiet)),
+        "X-Slot": str(slot_out),
+        "X-Slot-Count": str(SLOTS),
+        "X-Slot-Names": _slot_names(),
         "X-Orientation": cfg.orientation,
+        "Cache-Control": "no-store",
     }
-    fw = firmware_info()
+    fw = firmware.local_info()
     if fw:
         headers["X-Firmware"] = fw["version"]
-    if dash.get("refresh") in ("full", "half", "fast"):
+    if dash and dash.get("refresh") in ("full", "half", "fast"):
         headers["X-Refresh"] = dash["refresh"]
+    if dash is None:
+        dash = _empty_dashboard(slot_out)
 
     inm = request.headers.get("if-none-match")
-    if skip_render and inm:
+    if wake == "timer" and _quiet_until(now, quiet) and inm:
         headers["X-Page"] = str(page)
         return Response(status_code=304, headers=headers)
 
-    # 4-gray frames only for firmware that says it can show them (fmt=gray4)
     _, panel, norm_page, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt == "gray4")
     data = render.pack(panel, levels)
-    headers["X-Format"] = "gray4" if levels else "bw"
     etag = hashlib.sha1(data).hexdigest()[:20]
-    headers |= {"ETag": etag, "X-Page": str(norm_page)}
+    headers |= {"ETag": etag, "X-Page": str(norm_page), "X-Format": "gray4" if levels else "bw"}
     if inm and inm.strip('"') == etag:
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type="application/octet-stream", headers=headers)
+
+
+def _empty_dashboard(slot: int) -> dict:
+    return {"name": "Empty", "orientation": cfg.orientation, "grid": [1, 1], "widgets": [{
+        "type": "text", "options": {"text": f"No dashboard on button {slot + 1}.\nPick one on the Dashboards tab.",
+                                    "align": "center", "max_size": 28}}]}
 
 
 @app.get("/api/device/firmware")
 async def device_firmware():
     f = FIRMWARE_DIR / "firmware.bin"
     if not f.exists():
-        raise HTTPException(404, "no firmware uploaded")
+        raise HTTPException(404, "no firmware offered")
     return FileResponse(f, media_type="application/octet-stream")
 
 
 @app.post("/api/ingest/reading")
 async def ingest_reading(request: Request):
-    """Push words read from anywhere (a Boox/KOReader script, an HA automation):
-    {"words": 1200, "date": "2026-12-16", "mode": "add"|"set"}"""
+    """{"words": 1200, "date": "2026-12-16", "mode": "add"|"set"}"""
     body = await request.json()
     from .widgets.readwise import add_words
 
@@ -238,89 +288,38 @@ async def ingest_reading(request: Request):
     return {"ok": True, "date": day, "total": state("reading")["days"][day]}
 
 
-# ---------------------------------------------------------------------- web UI API
+# ---------------------------------------------------------------------- UI: general
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return (WEB / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/icon.png")
+async def icon():
+    return FileResponse(WEB / "icon.png", media_type="image/png")
 
 
 @app.get("/api/status")
 async def status():
     cfg.reload()
     plugins.sync_plugins_cached()
+    now = render.make_context(cfg, http, state).now
     dev = dict(state("device"))
+    manual = dev.get("manual_until", 0) > time.time()
     return {
         "version": VERSION,
         "config_error": cfg.error,
+        "dashboard_errors": cfg.dash_errors,
         "plugin_errors": plugins.PLUGIN_ERRORS,
         "device": dev,
-        "dashboards": [{"name": d.get("name", f"#{i + 1}"), "orientation": d.get("orientation", "landscape"),
-                        "slot": next((s + 1 for s, sd in enumerate(cfg.slot_dashboards()) if sd is d), None)}
-                       for i, d in enumerate(cfg.dashboards)],
-        "firmware": firmware_info(),
-        "timezone": cfg.timezone,
+        "slots": cfg.slot_ids(),
+        "dashboards": [{"id": k, "name": v.get("name", k), "description": v.get("description", ""),
+                        "orientation": v.get("orientation", cfg.orientation)} for k, v in sorted(cfg.dashboards.items())],
+        "now_showing": {"dashboard": dev.get("dashboard"), "manual": manual,
+                        "manual_until": dev.get("manual_until"), "scheduled": scheduled_dashboard(now)},
+        "firmware": firmware.local_info(),
         "orientation": cfg.orientation,
     }
-
-
-@app.get("/api/config", response_class=PlainTextResponse)
-async def get_config():
-    return cfg.raw_text()
-
-
-@app.put("/api/config")
-async def put_config(request: Request):
-    text = (await request.body()).decode("utf-8")
-    try:
-        cfg.save_text(text)
-    except (ConfigError, yaml.YAMLError) as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    return {"ok": True}
-
-
-def _parse_draft(text: str) -> dict:
-    data = yaml.safe_load(text) or {}
-    if not isinstance(data, dict):
-        raise ConfigError("top level must be a mapping")
-    validate(data)
-    return data
-
-
-@app.post("/api/preview.png")
-async def preview_draft(request: Request, dash: int = 0, page: int = 0, mode: str = "logical"):
-    """Render a dashboard from an unsaved YAML draft (the editor's live preview)."""
-    text = (await request.body()).decode("utf-8")
-    try:
-        data = _parse_draft(text) if text.strip() else cfg.data
-    except (ConfigError, yaml.YAMLError) as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    return await _preview(data, dash, page, mode)
-
-
-@app.get("/api/preview.png")
-async def preview_saved(dash: int = 0, page: int = 0, mode: str = "logical"):
-    return await _preview(cfg.data, dash, page, mode)
-
-
-async def _preview(data: dict, dash_i: int, page: int, mode: str):
-    dashes = data.get("dashboards") or []
-    if not dashes:
-        raise HTTPException(404, "no dashboards")
-    d = dashes[max(0, min(dash_i, len(dashes) - 1))]
-    # draft settings (location, units...) apply to the preview too
-    draft = copy.copy(cfg)
-    draft.data = data
-    logical, panel, norm, n, _ = await render.render(draft, http, state, d, page, preview=True)
-    img = panel if mode == "device" else logical  # exactly the panel's tones
-    buf = io.BytesIO()
-    img.convert("L").save(buf, "PNG")
-    return Response(buf.getvalue(), media_type="image/png",
-                    headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
-                             "X-Boxes": _boxes_header(d)})
-
-
-def _boxes_header(d: dict) -> str:
-    return ";".join(f"{w.get('type')},{x},{y},{bw},{bh}" for w, (x, y, bw, bh) in render.layout(d))
 
 
 @app.post("/api/refresh-data")
@@ -331,6 +330,115 @@ async def refresh_data():
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------- settings
+@app.get("/api/settings")
+async def get_settings():
+    return cfg.settings
+
+
+@app.put("/api/settings")
+async def put_settings(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "expected an object")
+    cfg.save_settings(body)
+    render.CACHE.entries.clear()
+    return {"ok": True, "settings": cfg.settings}
+
+
+@app.get("/api/timezones")
+async def timezones():
+    return sorted(z for z in available_timezones() if "/" in z and not z.startswith(("Etc/", "SystemV/")))
+
+
+@app.get("/api/geocode")
+async def geocode(q: str):
+    r = await http.json("https://geocoding-api.open-meteo.com/v1/search",
+                        params={"name": q, "count": 8, "language": "en", "format": "json"}, ttl=86400)
+    return [{"name": x.get("name"), "admin": x.get("admin1"), "country": x.get("country"),
+             "latitude": x.get("latitude"), "longitude": x.get("longitude"), "timezone": x.get("timezone")}
+            for x in (r or {}).get("results", [])]
+
+
+# ---------------------------------------------------------------------- dashboards
+@app.get("/api/dashboards/{did}", response_class=PlainTextResponse)
+async def get_dashboard(did: str):
+    try:
+        return cfg.dashboard_text(did)
+    except KeyError:
+        raise HTTPException(404, "no such dashboard")
+
+
+@app.put("/api/dashboards/{did}")
+async def put_dashboard(did: str, request: Request):
+    cfg.save_dashboard(did, (await request.body()).decode("utf-8"))
+    return {"ok": True, "id": did}
+
+
+@app.delete("/api/dashboards/{did}")
+async def delete_dashboard(did: str):
+    if did not in cfg.dashboards and not (DASH_DIR / f"{did}.yaml").exists():
+        raise HTTPException(404, "no such dashboard")
+    cfg.delete_dashboard(did)
+    return {"ok": True}
+
+
+@app.get("/api/templates")
+async def templates():
+    out = []
+    for p in sorted(TEMPLATE_DIR.glob("*.yaml")):
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        out.append({"id": p.stem, "name": d.get("name", p.stem), "description": d.get("description", ""),
+                    "tags": d.get("tags", [])})
+    return out
+
+
+@app.get("/api/templates/{tid}", response_class=PlainTextResponse)
+async def template(tid: str):
+    p = TEMPLATE_DIR / f"{tid}.yaml"
+    if not re.fullmatch(r"[a-z0-9-]+", tid) or not p.exists():
+        raise HTTPException(404, "no such template")
+    return p.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------- previews
+@app.post("/api/preview.png")
+async def preview_draft(request: Request, page: int = 0, mode: str = "logical", scale: float = 1.0):
+    """Render a dashboard from YAML that may not be saved (editor and templates)."""
+    text = (await request.body()).decode("utf-8")
+    try:
+        d = yaml.safe_load(text) or {}
+        if not isinstance(d, dict):
+            raise ConfigError("top level must be a mapping")
+        validate_dashboard(d, cfg.settings)
+    except (ConfigError, yaml.YAMLError) as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return await _preview(d, page, mode, scale)
+
+
+@app.get("/api/preview/{did}.png")
+async def preview_saved(did: str, page: int = 0, mode: str = "logical", scale: float = 1.0):
+    d = cfg.get_dashboard(did)
+    if not d:
+        raise HTTPException(404, "no such dashboard")
+    return await _preview(d, page, mode, scale)
+
+
+async def _preview(d: dict, page: int, mode: str, scale: float):
+    logical, panel, norm, n, _ = await render.render(cfg, http, state, d, page, preview=True)
+    img = panel if mode == "device" else logical
+    img = img.convert("L")
+    if scale < 1:
+        img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
+                             "X-Boxes": ";".join(f"{w.get('type')},{x},{y},{bw},{bh}"
+                                                 for w, (x, y, bw, bh) in render.layout(d))})
+
+
+# ---------------------------------------------------------------------- widgets & secrets
 @app.get("/api/widgets")
 async def widgets():
     plugins.sync_plugins_cached()
@@ -352,70 +460,91 @@ async def put_secrets(request: Request):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------- firmware
 @app.post("/api/firmware")
 async def upload_firmware(file: UploadFile = File(...)):
-    data = await file.read()
-    if len(data) < 100_000 or data[0] != 0xE9:
-        raise HTTPException(400, "that is not an ESP32 application image (firmware.bin)")
-    m = re.search(rb"INKDASH_FW_VERSION=([^;\x00]{1,31});", data)
-    if not m:
-        raise HTTPException(400, "no inkdash version marker found; build it from the inkdash firmware folder")
-    version = m.group(1).decode()
-    FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
-    (FIRMWARE_DIR / "firmware.bin").write_bytes(data)
-    (FIRMWARE_DIR / "version.txt").write_text(version)
-    return {"ok": True, "version": version, "size": len(data)}
+    version = firmware.store(await file.read())
+    return {"ok": True, "version": version}
 
 
 @app.delete("/api/firmware")
 async def delete_firmware():
-    for f in ("firmware.bin", "version.txt"):
-        (FIRMWARE_DIR / f).unlink(missing_ok=True)
+    firmware.remove()
     return {"ok": True}
 
 
-ART_THUMB_HOSTS = ("www.artic.edu", "images.metmuseum.org")
+@app.get("/api/firmware/latest")
+async def firmware_latest():
+    return await firmware.latest_release(cfg, http)
 
 
-@app.get("/api/art/thumb")
-async def art_thumb(url: str):
-    """Museum CDNs refuse cross-origin embedding, so the art finder's thumbnails
-    are fetched here. Only museum image hosts are allowed (no open proxy)."""
-    from urllib.parse import urlparse
+@app.post("/api/firmware/fetch")
+async def firmware_fetch():
+    rel = await firmware.latest_release(cfg, http)
+    if not rel.get("url"):
+        raise HTTPException(404, rel.get("error") or "no firmware release found")
+    version = firmware.store(await http.bytes(rel["url"], ttl=60))
+    return {"ok": True, "version": version}
 
-    if urlparse(url).scheme != "https" or urlparse(url).hostname not in ART_THUMB_HOSTS:
-        raise HTTPException(400, "not a museum image URL")
-    data = await http.bytes(url, ttl=86400)
-    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+# ---------------------------------------------------------------------- art
+@app.get("/api/art/collections")
+async def art_collections():
+    return {"collections": cfg.collections, "files": artlib.folder_files()}
+
+
+@app.put("/api/art/collections")
+async def put_art_collections(request: Request):
+    body = await request.json()
+    cfg.save_collections(body.get("collections", body))
+    return {"ok": True}
 
 
 @app.get("/api/art/search")
 async def art_search(q: str, source: str = "aic"):
-    """Helper for building an art collection in the web UI."""
-    from .widgets.art import AIC, AIC_HEADERS, MET
+    try:
+        return {"results": await artlib.search(http, source, q)}
+    except Exception as e:
+        return JSONResponse({"error": f"{source} search failed: {e}"}, status_code=502)
 
-    out = []
-    if source == "aic":
-        r = await http.json(f"{AIC}/artworks/search", params={
-            "q": q, "query[term][is_public_domain]": "true", "limit": 40,
-            "fields": "id,title,artist_title,date_display,image_id"}, headers=AIC_HEADERS, ttl=3600)
-        for d in r.get("data", []):
-            if d.get("image_id"):
-                out.append({"ref": f"aic:{d['id']}", "title": d.get("title"), "artist": d.get("artist_title"),
-                            "date": d.get("date_display"),
-                            "thumb": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/200,/0/default.jpg"})
-    else:
-        r = await http.json(f"{MET}/search", params={"q": q, "hasImages": "true"}, ttl=3600)
-        ids = (r.get("objectIDs") or [])[:24]
 
-        async def one(i):
-            try:
-                d = await http.json(f"{MET}/objects/{i}", ttl=86400)
-                if d.get("isPublicDomain") and d.get("primaryImageSmall"):
-                    return {"ref": f"met:{i}", "title": d.get("title"), "artist": d.get("artistDisplayName"),
-                            "date": d.get("objectDate"), "thumb": d.get("primaryImageSmall")}
-            except Exception:
-                return None
+@app.get("/api/art/thumb")
+async def art_thumb(url: str):
+    if urlparse(url).scheme != "https" or urlparse(url).hostname not in artlib.IMAGE_HOSTS:
+        raise HTTPException(400, "not a museum image URL")
+    data = await artlib.fetch_image(http, url)
+    return Response(artlib.thumbnail(data), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
-        out = [x for x in await asyncio.gather(*[one(i) for i in ids]) if x]
-    return {"results": out}
+
+@app.get("/api/art/source.jpg")
+async def art_source(ref: str):
+    """The original picture for an item (for the crop editor), as JPEG."""
+    meta, raw = await artlib.resolve_image(http, ref)
+    return Response(artlib.as_jpeg(raw, 1200), media_type="image/jpeg",
+                    headers={"Cache-Control": "max-age=3600", "X-Art-Meta": quote(str(meta.get("title") or ""))})
+
+
+@app.post("/api/art/render.png")
+async def art_render(request: Request, w: int = 776, h: int = 436, scale: float = 1.0):
+    """How one collection item will look on the X4, at the art widget's size."""
+    body = await request.json()
+    item = body.get("item", body)
+    levels = render.tone_levels(cfg, {})
+    meta, raw = await artlib.resolve_image(http, item["ref"])
+    img = artlib.render_item(raw, meta, item, int(w), int(h), levels, caption=body.get("caption", True))
+    if scale < 1:
+        img = img.resize((int(img.width * scale), int(img.height * scale)))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/art/upload")
+async def art_upload(file: UploadFile = File(...)):
+    name = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(file.filename or "image").name)[:80]
+    data = await file.read()
+    artlib.check_image(data)
+    dest = ART_DIR / "uploads" / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return {"ok": True, "ref": f"file:uploads/{name}"}

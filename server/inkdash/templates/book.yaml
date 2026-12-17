@@ -1,0 +1,7 @@
+name: Current book
+description: "The book you're reading: cover, progress, last session and its summary. Side buttons go through recent books."
+tags: [reading]
+grid: [1, 1]
+style: {padding: 20}
+widgets:
+  - type: readwise_book

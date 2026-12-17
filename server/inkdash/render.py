@@ -22,6 +22,7 @@ from .store import Http, State
 log = logging.getLogger("inkdash.render")
 
 FETCH_TIMEOUT = 20
+STATUS_STRIP_H = 22  # top margin kept clear for the device's status line
 
 
 @dataclass
@@ -134,15 +135,17 @@ def layout(dash: dict) -> list[tuple[dict, tuple[int, int, int, int]]]:
     W, H = logical_size(dash)
     style = dash.get("style") or {}
     pad = int(style.get("padding", 14))
+    # the X4 draws its status (asleep / awake / loading) in the top margin
+    pad_top = max(pad, STATUS_STRIP_H)
     gap = int(style.get("gap", 10))
     cols, rows = dash.get("grid", [4, 8])
     cw = (W - 2 * pad - (cols - 1) * gap) / cols
-    rh = (H - 2 * pad - (rows - 1) * gap) / rows
+    rh = (H - pad - pad_top - (rows - 1) * gap) / rows
     out = []
     for w in dash.get("widgets") or []:
         c, r, sw, sh = w.get("area", [0, 0, cols, rows])
         x = pad + c * (cw + gap)
-        y = pad + r * (rh + gap)
+        y = pad_top + r * (rh + gap)
         out.append((w, (round(x), round(y), round(sw * cw + (sw - 1) * gap), round(sh * rh + (sh - 1) * gap))))
     return out
 
@@ -287,8 +290,10 @@ async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 
 
 async def warm(cfg: Config, http: Http, state: State) -> None:
     """Refresh every widget's data in the background so device requests are fast."""
-    for dash in cfg.dashboards:
-        if dash.get("disabled"):
+    used = set(cfg.slot_ids()) | {r.get("dashboard") for r in cfg.settings.get("schedule") or []}
+    for did in [d for d in used if d]:
+        dash = cfg.get_dashboard(did)
+        if not dash:
             continue
         ctx = make_context(cfg, http, state, 0, dash)
         try:

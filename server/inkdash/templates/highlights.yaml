@@ -1,0 +1,13 @@
+name: Highlights
+description: "One highlight, large. Daily Review in the morning, favourites the rest of the day; changes every hour."
+tags: [reading, quotes]
+grid: [1, 1]
+style: {padding: 36}
+widgets:
+  - type: readwise_highlight
+    options:
+      source: favorites
+      rotate_minutes: 60
+      rules:
+        - {from: "06:00", to: "11:00", source: review}
+        - {days: [sat, sun], source: random}

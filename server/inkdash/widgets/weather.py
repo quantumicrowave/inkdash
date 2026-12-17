@@ -61,7 +61,7 @@ class Weather(Widget):
                    "wear and whether to take an umbrella. Uses `location:` from the config.")
     options = {
         "variant": {"default": "auto", "help": "auto | full | compact | advice"},
-        "hours": {"default": 6, "type": "int", "help": "Points in the hourly strip."},
+        "hours": {"default": 0, "type": "int", "help": "Points in the hourly strip (0 = as many as fit)."},
         "step": {"default": 2, "type": "int", "help": "Hours between points in the strip."},
         "day_start": {"default": 7, "type": "int", "help": "Advice covers day_start..day_end today (tomorrow after day_end)."},
         "day_end": {"default": 21, "type": "int"},
@@ -81,7 +81,7 @@ class Weather(Widget):
             raise ValueError("set location: latitude/longitude in the config")
         imperial = ctx.units == "imperial"
         params = {
-            "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
+            "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 3,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day",
             "hourly": "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,"
                       "wind_speed_10m,uv_index,is_day",
@@ -150,68 +150,118 @@ class Weather(Widget):
     def draw(self, c, data, ctx):
         variant = self.opts["variant"]
         if variant == "auto":
-            variant = "compact" if c.h < 150 else ("full" if c.h >= 230 else "medium")
-        deg = "°"
+            variant = "compact" if c.h < 150 else ("full" if c.h >= 260 else "medium")
         cur, daily = data["current"], data["daily"]
         icon, label = wmo(cur["weather_code"], cur.get("is_day", 1))
         adv = self.advice(data, ctx)
-
         if variant == "advice":
             self._advice(c, adv, (0, 0, c.w, c.h), big=True)
             return
-
-        top_h = c.h if variant == "compact" else min(c.h * 0.42, 130) if variant == "full" else c.h * 0.55
-        isz = min(top_h * 0.9, 104)
-        c.icon(icon, (isz / 2, top_h / 2), size=isz)
-        x = isz + 14
-        tsize = min(top_h * 0.62, 74)
-        bb = c.text((x, top_h * 0.5), f"{round(cur['temperature_2m'])}{deg}", size=tsize, weight="bold", anchor="lm")
-        c.text((x + 2, top_h * 0.5 + tsize * 0.48), label, size=max(12, tsize * 0.24), anchor="la",
-               max_width=c.w - x)
-        # right column: hi/lo, feels, rain
-        rx = max(bb[2] + 16, c.w * 0.58)
-        rows = [
-            ("thermometer-chevron-up", f"{round(daily['temperature_2m_max'][0])}{deg}  "
-                                       f"/ {round(daily['temperature_2m_min'][0])}{deg}"),
-            ("account-outline", f"feels {round(cur['apparent_temperature'])}{deg}"),
-            ("weather-pouring", f"rain {daily['precipitation_probability_max'][0] or 0}%"),
-        ]
-        rs = max(12, min(20, top_h / 6))
-        for i, (ic, txt) in enumerate(rows):
-            yy = top_h * (0.22 + i * 0.28)
-            c.icon(ic, (rx, yy), size=rs * 1.3, anchor="lm")
-            c.text((rx + rs * 1.5, yy), txt, size=rs, anchor="lm", max_width=c.w - rx - rs * 1.5)
-        if variant == "compact":
-            return
-
-        y = top_h + 8
         if variant == "full":
-            strip_h = min(110, (c.h - y) * 0.5)
-            self._hourly(c, data, (0, y, c.w, strip_h))
-            y += strip_h + 10
+            self._full(c, data, ctx, icon, label, adv)
+            return
+        top_h = c.h if variant == "compact" else c.h * 0.55
+        self._now(c, data, icon, label, (0, 0, c.w, top_h), ctx)
+        if variant == "medium":
+            c.hline(top_h + 3, 0, c.w, dotted=True)
+            self._advice(c, adv, (0, top_h + 8, c.w, c.h - top_h - 8), big=False)
+
+    def _now(self, c, data, icon, label, box, ctx):
+        """Big icon + temperature + condition on the left, a 2x2 grid of stats on the right."""
+        x0, y0, w, h = box
+        cur, daily = data["current"], data["daily"]
+        isz = min(h * 0.9, w * 0.22, 130)
+        c.icon(icon, (x0 + isz / 2, y0 + h * 0.46), size=isz)
+        x = x0 + isz + 12
+        tsize = min(h * 0.58, w * 0.17, 96)
+        bb = c.text((x, y0 + h * 0.46), f"{round(cur['temperature_2m'])}°", size=tsize, weight="bold", anchor="lm")
+        rx = max(bb[2] + 24, x0 + w * 0.56)
+        stats_fit = rx <= x0 + w - 120
+        label_w = (rx - x - 10) if stats_fit else (w - (x - x0))
+        ls = max(12, min(19, tsize * 0.24))
+        c.text_box((x + 3, y0 + h * 0.46 + tsize * 0.46, label_w, max(ls * 2.6, h - (h * 0.46 + tsize * 0.46))),
+                   f"{label} · feels {round(cur['apparent_temperature'])}°", max_size=ls, min_size=11)
+        wind_u = "mph" if ctx.units == "imperial" else "km/h"
+        sunset = (daily.get("sunset") or [""])[0][11:16]
+        sunrise = (daily.get("sunrise") or [""])[0][11:16]
+        stats = [
+            ("thermometer", f"{round(daily['temperature_2m_max'][0])}° / {round(daily['temperature_2m_min'][0])}°"),
+            ("water-outline", f"{daily['precipitation_probability_max'][0] or 0}% rain"),
+            ("weather-windy", f"{round(cur.get('wind_speed_10m') or 0)} {wind_u}"),
+            ("weather-sunset-down" if cur.get("is_day", 1) else "weather-sunset-up",
+             sunset if cur.get("is_day", 1) else sunrise),
+        ]
+        if not stats_fit:
+            return  # no room for the stats grid
+        cols = 2 if x0 + w - rx > 300 else 1
+        rows = len(stats) // cols
+        cw = (x0 + w - rx) / cols
+        rs = max(13, min(20, h / (rows * 2.1)))
+        for i, (ic, txt) in enumerate(stats):
+            col, row = (i % cols, i // cols) if cols == 2 else (0, i)
+            yy = y0 + h * (row + 0.5) / rows
+            xx = rx + col * cw
+            c.icon(ic, (xx, yy), size=rs * 1.35, anchor="lm")
+            c.text((xx + rs * 1.6, yy), txt, size=rs, anchor="lm", max_width=cw - rs * 1.7)
+
+    def _full(self, c, data, ctx, icon, label, adv):
+        top_h = round(c.h * 0.33)
+        self._now(c, data, icon, label, (0, 0, c.w, top_h), ctx)
+        y = top_h + 10
+        strip_h = round(c.h * 0.36)
         c.hline(y - 5, 0, c.w, dotted=True)
-        self._advice(c, adv, (0, y, c.w, c.h - y), big=False)
+        self._hourly(c, data, (0, y, c.w, strip_h))
+        y += strip_h + 10
+        c.hline(y - 5, 0, c.w, dotted=True)
+        rest = c.h - y
+        days_w = c.w * 0.34 if c.w > 420 else 0
+        self._advice(c, adv, (0, y, c.w - days_w - (12 if days_w else 0), rest), big=False)
+        if days_w:
+            self._days(c, data, (c.w - days_w, y, days_w, rest))
+
+    def _days(self, c, data, box):
+        x0, y0, w, h = box
+        d = data["daily"]
+        n = min(2, len(d["time"]) - 1) if "time" in d else 0
+        if n <= 0:
+            return
+        lh = h / n
+        for i in range(1, n + 1):
+            yy = y0 + lh * (i - 0.5)
+            ic, _ = wmo(d["weather_code"][i])
+            name = "Tomorrow" if i == 1 else datetime.fromisoformat(d["time"][i]).strftime("%A")
+            s = min(lh * 0.62, 34)
+            c.icon(ic, (x0 + s / 2, yy), size=s)
+            c.text((x0 + s + 8, yy - 1), name, size=min(15, lh * 0.3), anchor="ls", max_width=w - s - 8)
+            c.text((x0 + s + 8, yy + 2), f"{round(d['temperature_2m_max'][i])}° / {round(d['temperature_2m_min'][i])}°"
+                   + (f"  {d['precipitation_probability_max'][i]}%" if (d['precipitation_probability_max'][i] or 0) >= 30 else ""),
+                   size=min(15, lh * 0.3), weight="bold", anchor="la", max_width=w - s - 8)
 
     def _hourly(self, c, data, box):
         x0, y0, w, h = box
         now = datetime.fromisoformat(data["current"]["time"])
         hours = [hh for hh in self._hours(data) if hh["dt"] > now]
         step = max(1, int(self.opts["step"]))
-        pts = hours[step - 1::step][: max(2, int(self.opts["hours"]))]
+        want = int(self.opts["hours"]) or max(4, int(w // 70))
+        pts = hours[step - 1::step][:max(2, want)]
         if not pts:
             return
         cw = w / len(pts)
+        lab = max(12, min(15, h * 0.12))
         for i, p in enumerate(pts):
             cx = x0 + cw * i + cw / 2
             ic, _ = wmo(p["weather_code"], p.get("is_day", 1))
-            c.text((cx, y0 + 2), p["dt"].strftime("%H"), size=13, anchor="ma")
-            c.icon(ic, (cx, y0 + h * 0.42), size=min(cw * 0.55, h * 0.36))
-            c.text((cx, y0 + h * 0.70), f"{round(p['temperature_2m'])}°", size=16, weight="bold", anchor="mm")
+            c.text((cx, y0 + 2), p["dt"].strftime("%H:00"), size=lab, anchor="ma")
+            c.icon(ic, (cx, y0 + h * 0.38), size=min(cw * 0.6, h * 0.34))
+            c.text((cx, y0 + h * 0.68), f"{round(p['temperature_2m'])}°", size=min(22, h * 0.17), weight="bold",
+                   anchor="mm")
             prob = p["precipitation_probability"] or 0
-            bar_w = cw * 0.6
-            c.rect((cx - bar_w / 2, y0 + h - 9, bar_w, 7), radius=3)
+            bar_w = cw * 0.62
+            c.rect((cx - bar_w / 2, y0 + h - 10, bar_w, 8), radius=4)
             if prob:
-                c.gray((cx - bar_w / 2 + 1, y0 + h - 8, max(1, (bar_w - 2) * prob / 100), 5), 0.67)
+                c.gray((cx - bar_w / 2 + 1, y0 + h - 9, max(1, (bar_w - 2) * prob / 100), 6), 0.67, radius=3)
+            if prob >= 20:
+                c.text((cx, y0 + h - 13), f"{prob}%", size=11, anchor="md")
 
     def _advice(self, c, adv, box, big):
         x0, y0, w, h = box
@@ -222,7 +272,7 @@ class Weather(Widget):
         u = adv["umbrella"]
         lines.append(({"yes": "umbrella", "maybe": "umbrella-outline", "no": "umbrella-closed-outline"}[u[0]], u[1]))
         n = len(lines) + (1 if big else 0)
-        lh = min(h / n, 64 if big else 34)
+        lh = min(h / n, 64 if big else 46)
         y = y0
         if big:
             c.text((x0, y + lh * 0.6), adv["label"], size=lh * 0.45, weight="bold", anchor="lm")

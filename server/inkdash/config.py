@@ -1,11 +1,16 @@
-"""Configuration: /config/config.yaml (layout + settings) and /config/secrets.yaml.
+"""Configuration on disk, all reloaded automatically when files change:
 
-Both are reloaded automatically when they change on disk, so editing them by
-hand, from the web UI, or from a script all work the same way.
+  /config/settings.yaml        device, location, buttons (slots), schedule  (Device / Schedule tabs)
+  /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
+  /config/art/collections.yaml art collections and per-artwork settings     (Art tab)
+  /config/secrets.yaml         tokens                                       (Secrets tab)
+
+A v1 /config/config.yaml (everything in one file) is split into these on first start.
 """
 from __future__ import annotations
 
 import os
+import re
 import secrets as pysecrets
 import shutil
 import threading
@@ -16,43 +21,67 @@ from typing import Any
 import yaml
 
 CONFIG_DIR = Path(os.environ.get("INKDASH_CONFIG", "/config"))
-CONFIG_FILE = CONFIG_DIR / "config.yaml"
+SETTINGS_FILE = CONFIG_DIR / "settings.yaml"
+LEGACY_FILE = CONFIG_DIR / "config.yaml"
 SECRETS_FILE = CONFIG_DIR / "secrets.yaml"
+DASH_DIR = CONFIG_DIR / "dashboards"
 DATA_DIR = CONFIG_DIR / "data"
 PLUGIN_DIR = CONFIG_DIR / "plugins"
 ART_DIR = CONFIG_DIR / "art"
+COLLECTIONS_FILE = ART_DIR / "collections.yaml"
 FIRMWARE_DIR = CONFIG_DIR / "firmware"
 BACKUP_DIR = DATA_DIR / "backups"
 
-EXAMPLE_DIR = Path(__file__).parent / "example"
+PACKAGE_DIR = Path(__file__).parent
+EXAMPLE_DIR = PACKAGE_DIR / "example"
+TEMPLATE_DIR = PACKAGE_DIR / "templates"
 
-# secrets that may also come from environment variables (Unraid template fields)
 ENV_SECRETS = {
     "device_token": "INKDASH_DEVICE_TOKEN",
     "readwise_token": "READWISE_TOKEN",
     "readwise_books_token": "READWISE_BOOKS_TOKEN",
     "home_assistant_url": "HA_URL",
     "home_assistant_token": "HA_TOKEN",
-    "rijksmuseum_key": "RIJKSMUSEUM_KEY",
 }
 
+# name -> (help, is_secret). Non-secret values are shown in plain text fields.
 KNOWN_SECRETS = {
-    "device_token": "Shared secret the X4 sends with every request. Generated on first start.",
-    "readwise_token": "Readwise access token: https://readwise.io/access_token",
-    "readwise_books_token": "Optional: only if the Readwise Books API needs a different token than readwise_token.",
-    "home_assistant_url": "e.g. http://192.168.1.10:8123 (reachable from the container)",
-    "home_assistant_token": "Home Assistant long-lived access token (Profile > Security)",
+    "readwise_token": ("Readwise access token: https://readwise.io/access_token", True),
+    "readwise_books_token": ("Optional: only if the Readwise Books API needs a different token.", True),
+    "home_assistant_url": ("e.g. http://192.168.1.10:8123, as reachable from the container.", False),
+    "home_assistant_token": ("Home Assistant long-lived access token (Profile > Security).", True),
 }
 
 DEVICE_W, DEVICE_H = 800, 480
 SLOTS = 4
+ORIENTATIONS = ("landscape", "landscape_flipped", "portrait", "portrait_flipped")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "device": {
+        "orientation": "landscape",
+        "colors": 4,
+        "gray_levels": [0, 85, 170, 255],
+        "refresh_minutes": 30,
+        "quiet_hours": "00:30-07:00",
+        "timezone": "Europe/Madrid",
+        "manual_hold_minutes": 30,
+        "firmware_auto_update": False,
+        "firmware_repo": "quantumicrowave/xteink-dashboard",
+    },
+    "location": {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
+    "units": "metric",
+    "locale": {},
+    "slots": ["today", "reading", "highlights", "art"],
+    "schedule": [],
+}
 
 
 class ConfigError(Exception):
     pass
 
 
-def _read_yaml(path: Path) -> dict:
+def read_yaml(path: Path) -> dict:
     if not path.exists():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -61,91 +90,194 @@ def _read_yaml(path: Path) -> dict:
     return data
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
+def dump_yaml(data: Any) -> str:
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=110)
+
+
+def slugify(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return s[:40] or "dashboard"
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in (over or {}).items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _backup(path: Path) -> None:
+    if path.exists():
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy(path, BACKUP_DIR / f"{path.stem}-{stamp}{path.suffix}")
+        for old in sorted(BACKUP_DIR.glob(f"{path.stem}-*{path.suffix}"))[:-20]:
+            old.unlink()
+
+
 class Config:
     def __init__(self):
         self._lock = threading.Lock()
-        self._mtimes: tuple[float, float] = (-1, -1)
-        self.data: dict[str, Any] = {}
+        self._sig: tuple = ()
+        self.settings: dict[str, Any] = deep_merge(DEFAULT_SETTINGS, {})
+        self.dashboards: dict[str, dict] = {}
+        self.dash_errors: dict[str, str] = {}
+        self.collections: dict[str, Any] = {}
         self.secrets: dict[str, Any] = {}
         self.error: str | None = None
         self.bootstrap()
         self.reload(force=True)
 
-    # ---- files ----------------------------------------------------------------
+    # ---- setup / migration ------------------------------------------------------
     def bootstrap(self) -> None:
-        for d in (CONFIG_DIR, DATA_DIR, PLUGIN_DIR, ART_DIR, FIRMWARE_DIR, BACKUP_DIR):
+        for d in (CONFIG_DIR, DATA_DIR, PLUGIN_DIR, ART_DIR, FIRMWARE_DIR, BACKUP_DIR, DASH_DIR):
             d.mkdir(parents=True, exist_ok=True)
-        if not CONFIG_FILE.exists():
-            shutil.copy(EXAMPLE_DIR / "config.yaml", CONFIG_FILE)
+        if LEGACY_FILE.exists() and not SETTINGS_FILE.exists():
+            self._migrate_v1()
+        if not SETTINGS_FILE.exists():
+            atomic_write(SETTINGS_FILE, (EXAMPLE_DIR / "settings.yaml").read_text(encoding="utf-8"))
+        if not any(DASH_DIR.glob("*.yaml")):
+            for t in ("today", "reading", "highlights", "art", "review"):
+                shutil.copy(TEMPLATE_DIR / f"{t}.yaml", DASH_DIR / f"{t}.yaml")
+        if not COLLECTIONS_FILE.exists():
+            shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
         example_plugin = PLUGIN_DIR / "_example_plugin.py"
         if not example_plugin.exists():
             shutil.copy(EXAMPLE_DIR / "example_plugin.py", example_plugin)
-        sec = _read_yaml(SECRETS_FILE)
+        sec = read_yaml(SECRETS_FILE)
         if not sec.get("device_token") and not os.environ.get(ENV_SECRETS["device_token"]):
             sec["device_token"] = pysecrets.token_urlsafe(18)
             for k in KNOWN_SECRETS:
                 sec.setdefault(k, "")
-            _atomic_write(SECRETS_FILE, yaml.safe_dump(sec, sort_keys=False))
+            atomic_write(SECRETS_FILE, dump_yaml(sec))
             os.chmod(SECRETS_FILE, 0o600)
 
+    def _migrate_v1(self) -> None:
+        old = read_yaml(LEGACY_FILE)
+        dev = dict(old.get("device") or {})
+        dev.pop("presence", None)
+        settings = deep_merge(DEFAULT_SETTINGS, {
+            "device": dev, "location": old.get("location") or {}, "units": old.get("units", "metric"),
+            "locale": old.get("locale") or {}})
+        # v1 dashboards are kept in the library as "<name>-v1"; the redesigned
+        # defaults go on the buttons.
+        for d in old.get("dashboards") or []:
+            did = slugify(d.get("name", "dashboard")) + "-v1"
+            base, n = did, 2
+            while (DASH_DIR / f"{did}.yaml").exists():
+                did, n = f"{base}-{n}", n + 1
+            d = dict(d)
+            d.pop("button", None)
+            d["name"] = f"{d.get('name', did)} (v1)"
+            atomic_write(DASH_DIR / f"{did}.yaml", dump_yaml(d))
+        for t in ("today", "reading", "highlights", "art", "review"):
+            if not (DASH_DIR / f"{t}.yaml").exists():
+                shutil.copy(TEMPLATE_DIR / f"{t}.yaml", DASH_DIR / f"{t}.yaml")
+        settings["slots"] = ["today", "reading", "highlights", "art"]
+        atomic_write(SETTINGS_FILE, dump_yaml(settings))
+        LEGACY_FILE.rename(LEGACY_FILE.with_suffix(".yaml.v1-migrated"))
+
+    # ---- reload -----------------------------------------------------------------
+    def _signature(self) -> tuple:
+        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
+        return tuple((str(p), p.stat().st_mtime) for p in files if p.exists())
+
     def reload(self, force: bool = False) -> None:
-        try:
-            m = (CONFIG_FILE.stat().st_mtime, SECRETS_FILE.stat().st_mtime if SECRETS_FILE.exists() else 0)
-        except FileNotFoundError:
-            self.bootstrap()
-            m = (0, 0)
-        if not force and m == self._mtimes:
+        sig = self._signature()
+        if not force and sig == self._sig:
             return
         with self._lock:
+            errors = []
             try:
-                data = _read_yaml(CONFIG_FILE)
-                validate(data)
-                self.data = data
-                self.error = None
-            except Exception as e:  # keep serving the last good config
-                self.error = f"{type(e).__name__}: {e}"
-            try:
-                self.secrets = _read_yaml(SECRETS_FILE)
+                s = deep_merge(DEFAULT_SETTINGS, read_yaml(SETTINGS_FILE))
+                validate_settings(s)
+                self.settings = s
             except Exception as e:
-                self.error = f"secrets.yaml: {e}"
-            self._mtimes = m
+                errors.append(f"settings.yaml: {e}")
+            dashes, derr = {}, {}
+            for p in sorted(DASH_DIR.glob("*.yaml")):
+                try:
+                    d = read_yaml(p)
+                    validate_dashboard(d, self.settings)
+                    dashes[p.stem] = d
+                except Exception as e:
+                    derr[p.stem] = str(e)
+                    if p.stem in self.dashboards:  # keep the last good version
+                        dashes[p.stem] = self.dashboards[p.stem]
+            self.dashboards, self.dash_errors = dashes, derr
+            try:
+                self.collections = read_yaml(COLLECTIONS_FILE).get("collections") or {}
+            except Exception as e:
+                errors.append(f"collections.yaml: {e}")
+            try:
+                self.secrets = read_yaml(SECRETS_FILE)
+            except Exception as e:
+                errors.append(f"secrets.yaml: {e}")
+            self.error = "; ".join(errors) or None
+            self._sig = sig
 
-    def raw_text(self) -> str:
-        return CONFIG_FILE.read_text(encoding="utf-8")
-
-    def save_text(self, text: str) -> None:
-        data = yaml.safe_load(text) or {}
-        if not isinstance(data, dict):
-            raise ConfigError("top level must be a mapping")
-        validate(data)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        if CONFIG_FILE.exists():
-            shutil.copy(CONFIG_FILE, BACKUP_DIR / f"config-{stamp}.yaml")
-            for old in sorted(BACKUP_DIR.glob("config-*.yaml"))[:-30]:
-                old.unlink()
-        _atomic_write(CONFIG_FILE, text)
+    # ---- writes -------------------------------------------------------------------
+    def save_settings(self, data: dict) -> None:
+        s = deep_merge(DEFAULT_SETTINGS, data)
+        validate_settings(s)
+        _backup(SETTINGS_FILE)
+        atomic_write(SETTINGS_FILE, dump_yaml(s))
         self.reload(force=True)
 
-    def save_secrets(self, updates: dict[str, str]) -> None:
-        sec = _read_yaml(SECRETS_FILE)
+    def dashboard_text(self, did: str) -> str:
+        p = DASH_DIR / f"{did}.yaml"
+        if not p.exists():
+            raise KeyError(did)
+        return p.read_text(encoding="utf-8")
+
+    def save_dashboard(self, did: str, text: str) -> None:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", did):
+            raise ConfigError("dashboard id: lowercase letters, digits and dashes")
+        d = yaml.safe_load(text) or {}
+        if not isinstance(d, dict):
+            raise ConfigError("top level must be a mapping")
+        validate_dashboard(dict(d), self.settings)
+        p = DASH_DIR / f"{did}.yaml"
+        _backup(p)
+        atomic_write(p, text)
+        self.reload(force=True)
+
+    def delete_dashboard(self, did: str) -> None:
+        p = DASH_DIR / f"{did}.yaml"
+        _backup(p)
+        p.unlink(missing_ok=True)
+        s = dict(self.settings)
+        s["slots"] = [x if x != did else None for x in s.get("slots", [])]
+        s["schedule"] = [r for r in s.get("schedule", []) if r.get("dashboard") != did]
+        self.save_settings(s)
+
+    def save_collections(self, collections: dict) -> None:
+        validate_collections(collections)
+        _backup(COLLECTIONS_FILE)
+        atomic_write(COLLECTIONS_FILE, dump_yaml({"collections": collections}))
+        self.reload(force=True)
+
+    def save_secrets(self, updates: dict[str, str | None]) -> None:
+        sec = read_yaml(SECRETS_FILE)
         for k, v in updates.items():
             if v is None:
                 continue
-            if v == "" and k not in KNOWN_SECRETS:
+            if v == "" and k not in KNOWN_SECRETS and k != "device_token":
                 sec.pop(k, None)
             else:
                 sec[k] = v
-        _atomic_write(SECRETS_FILE, yaml.safe_dump(sec, sort_keys=False))
+        atomic_write(SECRETS_FILE, dump_yaml(sec))
         os.chmod(SECRETS_FILE, 0o600)
         self.reload(force=True)
 
-    # ---- accessors ------------------------------------------------------------
+    # ---- accessors ------------------------------------------------------------------
     def secret(self, name: str, default: str = "") -> str:
         env = ENV_SECRETS.get(name) or f"INKDASH_{name.upper()}"
         if os.environ.get(env):
@@ -154,90 +286,116 @@ class Config:
         return str(v) if v not in (None, "") else default
 
     def secret_status(self) -> list[dict[str, Any]]:
-        names = list(KNOWN_SECRETS) + [k for k in self.secrets if k not in KNOWN_SECRETS]
+        names = list(KNOWN_SECRETS) + [k for k in self.secrets if k not in KNOWN_SECRETS and k != "device_token"]
         out = []
         for n in names:
             env = ENV_SECRETS.get(n) or f"INKDASH_{n.upper()}"
-            out.append({
-                "name": n,
-                "help": KNOWN_SECRETS.get(n, ""),
-                "set": bool(self.secret(n)),
-                "from_env": bool(os.environ.get(env)),
-                "env": env,
-                "preview": (self.secret(n)[:4] + "…") if self.secret(n) and n != "device_token" else "",
-            })
+            help_, is_secret = KNOWN_SECRETS.get(n, ("Custom secret for a plugin: ctx.secret(\"%s\")" % n, True))
+            val = self.secret(n)
+            out.append({"name": n, "help": help_, "secret": is_secret, "set": bool(val),
+                        "from_env": bool(os.environ.get(env)), "env": env,
+                        "value": "" if is_secret else val,
+                        "preview": (val[:4] + "…") if val and is_secret else ""})
         return out
 
     @property
     def device(self) -> dict:
-        return self.data.get("device") or {}
+        return self.settings.get("device") or {}
+
+    @property
+    def data(self) -> dict:
+        """Settings view used by widgets (location, units, locale)."""
+        return self.settings
 
     @property
     def orientation(self) -> str:
-        """How the X4 is held; also used for its own menus and button order."""
         return self.device.get("orientation", "landscape")
 
     @property
     def timezone(self) -> str:
         return self.device.get("timezone") or os.environ.get("TZ") or "UTC"
 
-    @property
-    def dashboards(self) -> list[dict]:
-        return self.data.get("dashboards") or []
+    def slot_ids(self) -> list[str | None]:
+        slots = list(self.settings.get("slots") or [])
+        slots = (slots + [None] * SLOTS)[:SLOTS]
+        return [s if s in self.dashboards else None for s in slots]
 
-    def slot_dashboards(self) -> list[dict]:
-        """Dashboards bound to the X4's four front buttons, in button order."""
-        dashes = self.dashboards
-        explicit = {d["button"]: d for d in dashes if isinstance(d.get("button"), int)}
-        if explicit:
-            return [explicit[b] for b in sorted(explicit) if 1 <= b <= SLOTS]
-        return [d for d in dashes if not d.get("disabled")][:SLOTS]
-
-
-ORIENTATIONS = ("landscape", "landscape_flipped", "portrait", "portrait_flipped")
+    def get_dashboard(self, did: str | None) -> dict | None:
+        if not did or did not in self.dashboards:
+            return None
+        d = dict(self.dashboards[did])
+        d.setdefault("orientation", self.orientation)
+        d["id"] = did
+        return d
 
 
-def validate(data: dict) -> None:
-    """Checks the config and fills defaults in place (dashboard orientation)."""
-    device = data.get("device") or {}
-    default_or = device.get("orientation", "landscape")
-    if default_or not in ORIENTATIONS:
-        raise ConfigError("device.orientation must be landscape, landscape_flipped, portrait or portrait_flipped")
-    dashes = data.get("dashboards")
-    if dashes is None:
-        raise ConfigError("missing `dashboards:` list")
-    if not isinstance(dashes, list) or not dashes:
-        raise ConfigError("`dashboards:` must be a non-empty list")
-    seen = set()
-    for i, d in enumerate(dashes):
-        where = f"dashboards[{i}]"
-        if not isinstance(d, dict):
-            raise ConfigError(f"{where} must be a mapping")
-        name = d.get("name") or f"#{i + 1}"
-        where = f"dashboard '{name}'"
-        if name in seen:
-            raise ConfigError(f"{where}: duplicate name")
-        seen.add(name)
-        d.setdefault("orientation", default_or)
-        if d["orientation"] not in ORIENTATIONS:
-            raise ConfigError(f"{where}: orientation must be one of {', '.join(ORIENTATIONS)}")
-        grid = d.get("grid", [4, 8])
-        if not (isinstance(grid, list) and len(grid) == 2 and all(isinstance(v, int) and v > 0 for v in grid)):
-            raise ConfigError(f"{where}: grid must be [columns, rows]")
-        if "button" in d and d["button"] not in (1, 2, 3, 4):
-            raise ConfigError(f"{where}: button must be 1-4")
-        widgets = d.get("widgets") or []
-        if not isinstance(widgets, list):
-            raise ConfigError(f"{where}: widgets must be a list")
-        for j, w in enumerate(widgets):
-            if not isinstance(w, dict) or not w.get("type"):
-                raise ConfigError(f"{where} widget {j + 1}: needs a `type`")
-            area = w.get("area", [0, 0, grid[0], grid[1]])
-            if not (isinstance(area, list) and len(area) == 4 and all(isinstance(v, int) for v in area)):
-                raise ConfigError(f"{where} widget {j + 1} ({w['type']}): area must be [col, row, width, height]")
-            c, r, cw, rh = area
-            if c < 0 or r < 0 or cw < 1 or rh < 1 or c + cw > grid[0] or r + rh > grid[1]:
-                raise ConfigError(
-                    f"{where} widget {j + 1} ({w['type']}): area {area} falls outside the {grid[0]}x{grid[1]} grid")
-            if w.get("options") is not None and not isinstance(w["options"], dict):
-                raise ConfigError(f"{where} widget {j + 1} ({w['type']}): options must be a mapping")
+# ---- validation --------------------------------------------------------------------
+_HHMM = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def validate_settings(s: dict) -> None:
+    dev = s.get("device") or {}
+    if dev.get("orientation", "landscape") not in ORIENTATIONS:
+        raise ConfigError(f"device.orientation must be one of {', '.join(ORIENTATIONS)}")
+    if int(dev.get("colors", 4)) not in (2, 4):
+        raise ConfigError("device.colors must be 2 or 4")
+    lv = dev.get("gray_levels") or [0, 85, 170, 255]
+    if not (isinstance(lv, list) and len(lv) == 4 and all(0 <= int(v) <= 255 for v in lv)):
+        raise ConfigError("device.gray_levels must be four values 0-255")
+    if not 5 <= int(dev.get("refresh_minutes", 30)) <= 1440:
+        raise ConfigError("device.refresh_minutes must be 5-1440")
+    q = dev.get("quiet_hours")
+    if q and not (isinstance(q, str) and "-" in q and all(_HHMM.match(p.strip()) for p in q.split("-"))):
+        raise ConfigError('device.quiet_hours must look like "23:30-07:00" (or be empty)')
+    if s.get("units", "metric") not in ("metric", "imperial"):
+        raise ConfigError("units must be metric or imperial")
+    slots = s.get("slots") or []
+    if not isinstance(slots, list) or len(slots) > SLOTS:
+        raise ConfigError("slots must be a list of up to 4 dashboard ids")
+    for i, r in enumerate(s.get("schedule") or []):
+        if not isinstance(r, dict) or not r.get("dashboard"):
+            raise ConfigError(f"schedule rule {i + 1}: needs a dashboard")
+        for k in ("from", "to"):
+            if not _HHMM.match(str(r.get(k, ""))):
+                raise ConfigError(f"schedule rule {i + 1}: `{k}` must be HH:MM")
+        if any(d not in DAYS for d in r.get("days") or []):
+            raise ConfigError(f"schedule rule {i + 1}: days are {', '.join(DAYS)}")
+
+
+def validate_dashboard(d: dict, settings: dict | None = None) -> None:
+    default_or = ((settings or {}).get("device") or {}).get("orientation", "landscape")
+    d.setdefault("orientation", default_or)
+    if d["orientation"] not in ORIENTATIONS:
+        raise ConfigError(f"orientation must be one of {', '.join(ORIENTATIONS)}")
+    if "colors" in d and int(d["colors"]) not in (2, 4):
+        raise ConfigError("colors must be 2 or 4")
+    grid = d.get("grid", [4, 8])
+    if not (isinstance(grid, list) and len(grid) == 2 and all(isinstance(v, int) and v > 0 for v in grid)):
+        raise ConfigError("grid must be [columns, rows]")
+    widgets = d.get("widgets") or []
+    if not isinstance(widgets, list):
+        raise ConfigError("widgets must be a list")
+    for j, w in enumerate(widgets):
+        if not isinstance(w, dict) or not w.get("type"):
+            raise ConfigError(f"widget {j + 1}: needs a `type`")
+        area = w.get("area", [0, 0, grid[0], grid[1]])
+        if not (isinstance(area, list) and len(area) == 4 and all(isinstance(v, int) for v in area)):
+            raise ConfigError(f"widget {j + 1} ({w['type']}): area must be [col, row, width, height]")
+        c, r, cw, rh = area
+        if c < 0 or r < 0 or cw < 1 or rh < 1 or c + cw > grid[0] or r + rh > grid[1]:
+            raise ConfigError(f"widget {j + 1} ({w['type']}): area {area} falls outside the {grid[0]}x{grid[1]} grid")
+        if w.get("options") is not None and not isinstance(w["options"], dict):
+            raise ConfigError(f"widget {j + 1} ({w['type']}): options must be a mapping")
+
+
+def validate_collections(c: dict) -> None:
+    if not isinstance(c, dict):
+        raise ConfigError("collections must be a mapping of id -> collection")
+    for cid, col in c.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", str(cid)):
+            raise ConfigError(f"collection id '{cid}': lowercase letters, digits and dashes")
+        if not isinstance(col, dict) or not isinstance(col.get("items", []), list):
+            raise ConfigError(f"collection '{cid}': needs an items list")
+        for it in col.get("items", []):
+            if not isinstance(it, dict) or not it.get("ref"):
+                raise ConfigError(f"collection '{cid}': every item needs a ref")

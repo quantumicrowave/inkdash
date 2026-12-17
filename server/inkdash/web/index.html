@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>inkdash</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='2' width='20' height='28' rx='3' fill='%232f5d50'/%3E%3Crect x='9' y='5' width='14' height='18' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="icon" href="/icon.png">
 <style>
   :root {
     --bg: #f4f2ee; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #dedbd4;
@@ -17,207 +17,354 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg);
-    color: var(--ink); height: 100vh; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line);
-    background: var(--panel); flex-wrap: wrap; }
-  header h1 { font-size: 17px; margin: 0 8px 0 0; letter-spacing: .02em; }
-  .chip { background: var(--chip); border-radius: 99px; padding: 3px 10px; font-size: 12.5px; color: var(--muted); }
+    color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex-wrap: wrap; position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; display: flex; align-items: center; gap: 8px; }
+  header h1 img { width: 26px; height: 26px; }
+  .chip { background: var(--chip); border-radius: 99px; padding: 3px 10px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
   .chip.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
   .chip.good { color: var(--good); }
-  main { flex: 1; display: grid; grid-template-columns: minmax(360px, max-content) 1fr; min-height: 0; }
-  #left { max-width: 62vw; padding: 16px; border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column;
-    align-items: center; gap: 12px; }
-  #right { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-  .dashes { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(380px, max-content) minmax(0, 1fr); min-height: 0; }
+  #left { padding: 16px; border-right: 1px solid var(--line); display: flex; flex-direction: column;
+    align-items: center; gap: 12px; max-width: 62vw; position: sticky; top: 52px; align-self: start; }
+  #right { display: flex; flex-direction: column; min-width: 0; }
+  @media (max-width: 1100px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    #left { max-width: none; border-right: 0; border-bottom: 1px solid var(--line); position: static; }
+  }
   button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
     border-radius: 8px; padding: 6px 12px; cursor: pointer; }
   button:hover { border-color: var(--muted); }
   button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
   button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  button.small { padding: 3px 8px; font-size: 12.5px; }
   button:disabled { opacity: .5; cursor: default; }
-  .slot { font-size: 11px; opacity: .7; margin-right: 4px; }
-  #device { background: #d9d6cf; border-radius: 22px; padding: 18px 18px 14px; box-shadow: 0 4px 18px rgba(0,0,0,.12);
-    display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #device { background: #d9d6cf; border-radius: 22px; padding: 16px; box-shadow: 0 4px 18px rgba(0,0,0,.12);
+    display: flex; align-items: center; gap: 14px; }
   @media (prefers-color-scheme: dark) { #device { background: #3a3935; } }
+  #device.portrait { flex-direction: column; }
+  #device.flipped { flex-direction: row-reverse; }
   #screen { position: relative; background: #fff; line-height: 0; border: 1px solid #b9b5ac; }
-  #screen img { display: block; }
+  #screen img { display: block; max-width: 100%; }
   #screen img.native { image-rendering: pixelated; }
   #screen.loading img { opacity: .55; transition: opacity .2s; }
   .box { position: absolute; border: 1.5px dashed rgba(47,93,80,.85); background: rgba(47,93,80,.06);
-    font: 11px/1.2 var(--mono); color: #2f5d50; padding: 2px 4px; pointer-events: auto; cursor: pointer; }
+    font: 11px/1.2 var(--mono); color: #2f5d50; padding: 2px 4px; cursor: pointer; }
   .box:hover { background: rgba(47,93,80,.16); }
-  .hw { display: flex; gap: 8px; align-items: center; }
-  #device.land { flex-direction: row; }
-  #device.land.flipped { flex-direction: row-reverse; }
-  #device.land .hw, #device.land .hw .row { flex-direction: column; }
-  #device.land .hw { flex-direction: column-reverse; gap: 18px; }
+  .hw { display: flex; gap: 14px; align-items: center; flex-direction: column; }
+  #device.portrait .hw { flex-direction: row; }
+  .hw .grp { display: flex; gap: 8px; flex-direction: column; }
+  #device.portrait .hw .grp { flex-direction: row; }
   .hw button { width: 54px; padding: 5px 0; border-radius: 6px; background: #c4c0b7; border-color: #aaa59b; color: #222; }
-  .hw .side button { width: 36px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .hw button.cur { background: #2f5d50; color: #fff; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .muted { color: var(--muted); }
-  nav { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
-  nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; }
+  .grow { flex: 1; }
+  nav { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: var(--panel);
+    overflow-x: auto; position: sticky; top: 52px; z-index: 4; }
+  nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; white-space: nowrap; }
   nav button.active { border-bottom-color: var(--accent); font-weight: 600; }
-  .tab { display: none; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
-  .tab.active { display: flex; flex-direction: column; gap: 12px; }
-  #editor-wrap { flex: 1; display: flex; min-height: 300px; border: 1px solid var(--line); border-radius: 8px;
-    overflow: hidden; background: var(--panel); }
-  #gutter { font: 13px/1.5 var(--mono); color: var(--muted); text-align: right; padding: 10px 8px; user-select: none;
+  .tab { display: none; padding: 16px; flex-direction: column; gap: 16px; }
+  .tab.active { display: flex; }
+  h2 { font-size: 15px; margin: 4px 0 0; }
+  .editor { display: flex; min-height: 420px; height: 60vh; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .gutter { font: 13px/1.5 var(--mono); color: var(--muted); text-align: right; padding: 10px 8px; user-select: none;
     background: var(--chip); overflow: hidden; white-space: pre; min-width: 42px; }
-  #yaml { flex: 1; border: 0; resize: none; padding: 10px 12px; font: 13px/1.5 var(--mono); background: var(--panel);
+  .editor textarea { flex: 1; border: 0; resize: none; padding: 10px 12px; font: 13px/1.5 var(--mono); background: var(--panel);
     color: var(--ink); outline: none; tab-size: 2; white-space: pre; overflow: auto; }
   .msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; white-space: pre-wrap; }
   .msg.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
   .msg.good { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-  .card h3 { margin: 0 0 2px; font-size: 15px; }
-  .card code, code { font-family: var(--mono); font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
-  table { border-collapse: collapse; width: 100%; font-size: 12.5px; table-layout: fixed; }
-  td code { word-break: break-word; white-space: normal; }
-  td:first-child, th:first-child { width: 28%; } td:nth-child(2), th:nth-child(2) { width: 30%; }
-  td, th { text-align: left; padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .cards.wide { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+  .card h3 { margin: 0 0 2px; font-size: 14.5px; }
+  .card.sel { outline: 2px solid var(--accent); }
+  .thumb { width: 100%; aspect-ratio: 5/3; object-fit: contain; background: #fff; border: 1px solid var(--line);
+    border-radius: 6px; display: block; cursor: pointer; image-rendering: auto; }
+  .thumb.portrait { aspect-ratio: 3/5; }
+  code { font-family: var(--mono); font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  td, th { text-align: left; padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
-  label { display: block; font-weight: 600; margin-bottom: 4px; }
-  input[type=text], input[type=password], select { font: inherit; padding: 7px 10px; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--ink); width: 100%; }
-  .field { margin-bottom: 14px; }
+  td code { word-break: break-word; }
+  label.f { display: block; font-weight: 600; margin-bottom: 4px; }
+  input[type=text], input[type=password], input[type=number], input[type=time], select, input[type=search] {
+    font: inherit; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); width: 100%; min-width: 0; }
+  .field { margin-bottom: 12px; }
   .help { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .inline { display: flex; gap: 8px; align-items: center; }
+  .inline > * { flex: 1; }
   pre { background: var(--chip); padding: 10px; border-radius: 8px; overflow: auto; font: 12px/1.45 var(--mono); }
-  .art-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .art-grid .card { padding: 8px; font-size: 12px; }
-  .art-grid img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: var(--chip); }
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } #left { border-right: 0; } .split { grid-template-columns: 1fr; } }
+  .days button { width: 34px; padding: 4px 0; }
+  .slotcard select { margin: 6px 0; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); }
+  .list { display: flex; flex-direction: column; gap: 6px; }
+  .list button { text-align: left; }
+  .art-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 800px) { .art-layout { grid-template-columns: 1fr; } }
+  .artitem img { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #fff; border-radius: 6px; border: 1px solid var(--line); }
+  .results img { width: 100%; height: 120px; object-fit: cover; border-radius: 6px; background: var(--chip); }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 20; padding: 24px; overflow: auto; }
+  #modal.open { display: block; }
+  #modal .dialog { background: var(--bg); border-radius: 14px; max-width: 1400px; margin: 0 auto; padding: 16px; }
+  .ed-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 1000px) { .ed-grid { grid-template-columns: 1fr; } }
+  #crop-wrap { position: relative; display: inline-block; line-height: 0; user-select: none; touch-action: none; }
+  #crop-wrap img { max-width: 100%; max-height: 60vh; }
+  #crop-box { position: absolute; border: 2px solid #f5c542; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); pointer-events: none; }
+  .slider { display: grid; grid-template-columns: 100px 1fr 46px; gap: 8px; align-items: center; margin: 6px 0; }
+  .slider input { width: 100%; }
 </style>
 </head>
 <body>
 <header>
-  <h1>inkdash</h1>
+  <h1><img src="/icon.png" alt="">inkdash</h1>
   <span id="chip-config" class="chip">config</span>
-  <span id="chip-device" class="chip">device: never seen</span>
-  <span id="chip-battery" class="chip" hidden></span>
+  <span id="chip-device" class="chip">X4: never seen</span>
+  <span id="chip-showing" class="chip" hidden></span>
   <span id="chip-plugins" class="chip bad" hidden></span>
-  <span style="flex:1"></span>
+  <span class="grow"></span>
   <button id="btn-refresh" title="Throw away cached data and fetch everything again">Refetch data</button>
 </header>
 <main>
   <section id="left">
-    <div class="dashes" id="dashes"></div>
+    <div class="muted" id="preview-title">Preview</div>
     <div id="device">
       <div id="screen"><img id="preview" alt="preview"><div id="boxes"></div></div>
       <div class="hw">
-        <div class="row" id="front"></div>
-        <div class="row side"><button id="page-up" title="Side button: previous page">▲</button><button id="page-down" title="Side button: next page">▼</button></div>
+        <div class="grp" id="side"><button id="page-up" title="Side button: previous page">◀</button><button id="page-down" title="Side button: next page">▶</button></div>
+        <div class="grp" id="front"></div>
       </div>
     </div>
-    <div id="preview-msg" style="max-width:460px"></div>
-    <div class="row">
-      <span class="muted" id="page-info">page 1</span>
-      <label class="muted" style="font-weight:400"><input type="checkbox" id="show-boxes" checked> widget areas</label>
-      <label class="muted" style="font-weight:400"><input type="checkbox" id="draft-preview" checked> preview unsaved edits</label>
+    <div id="preview-msg" style="max-width:520px"></div>
+    <div class="row" style="justify-content:center">
+      <span class="muted" id="page-info"></span>
+      <label class="muted"><input type="checkbox" id="show-boxes" checked> widget areas</label>
     </div>
   </section>
 
   <section id="right">
     <nav id="tabs">
-      <button data-tab="layout" class="active">Layout</button>
+      <button data-tab="dashboards" class="active">Dashboards</button>
+      <button data-tab="schedule">Schedule</button>
+      <button data-tab="devtab">Device</button>
+      <button data-tab="art">Art</button>
       <button data-tab="widgets">Widgets</button>
       <button data-tab="secrets">Secrets</button>
-      <button data-tab="device-tab">Device</button>
-      <button data-tab="art">Art finder</button>
     </nav>
 
-    <div class="tab active" id="layout">
-      <div class="row" style="justify-content:flex-start">
-        <button class="primary" id="save">Save</button>
-        <button id="revert">Revert</button>
-        <span class="muted" id="dirty"></span>
-        <span style="flex:1"></span>
-        <span class="muted">Ctrl/⌘+S saves · click a widget area to jump to it</span>
+    <!-- ===================================================== dashboards -->
+    <div class="tab active" id="dashboards">
+      <div id="dash-list">
+        <h2>On the X4's buttons</h2>
+        <p class="help">Each front button shows one dashboard. Dashboards not on a button stay in your library (and can still be scheduled).</p>
+        <div class="cards" id="slot-cards"></div>
+        <div class="row" style="margin-top:22px"><h2 class="grow">Your dashboards</h2>
+          <select id="new-from" style="width:auto"></select><button class="primary" id="new-dash">New dashboard</button></div>
+        <div class="cards" id="lib-cards" style="margin-top:10px"></div>
+        <h2 style="margin-top:22px">Templates</h2>
+        <p class="help">Ready-made layouts, previewed with your own data. Adding one copies it into your library to adapt.</p>
+        <div class="cards" id="tpl-cards"></div>
       </div>
-      <div id="editor-msg"></div>
-      <div id="editor-wrap"><div id="gutter">1</div><textarea id="yaml" spellcheck="false"></textarea></div>
-    </div>
-
-    <div class="tab" id="widgets">
-      <p class="muted" style="margin:0">Use a widget by adding it to a dashboard's <code>widgets:</code> list. Your own
-        widgets go in <code>/config/plugins/*.py</code> and appear here as soon as the file is saved
-        (see <code>_example_plugin.py</code> there).</p>
-      <div id="plugin-errors"></div>
-      <div class="cards" id="widget-cards"></div>
-    </div>
-
-    <div class="tab" id="secrets">
-      <p class="muted" style="margin:0">Stored in <code>/config/secrets.yaml</code>, never in the layout. Leave a field
-        empty to keep its current value. Values set through container environment variables win and can't be edited here.</p>
-      <div id="secret-fields" style="max-width:620px"></div>
-      <div class="row" style="justify-content:flex-start"><button class="primary" id="save-secrets">Save secrets</button><span id="secrets-msg"></span></div>
-      <div class="card" style="max-width:620px">
-        <h3>Add another secret</h3>
-        <p class="help">For your own plugins: read it with <code>ctx.secret("name")</code>.</p>
-        <div class="row" style="justify-content:flex-start"><input type="text" id="new-secret-name" placeholder="name (lowercase)" style="max-width:200px">
-          <input type="password" id="new-secret-value" placeholder="value" style="max-width:260px"><button id="add-secret">Add</button></div>
-      </div>
-    </div>
-
-    <div class="tab" id="device-tab">
-      <div class="split">
-        <div class="card">
-          <h3>Connect the X4</h3>
-          <ol style="padding-left:18px;margin:8px 0">
-            <li>Flash the inkdash firmware once over USB (see README).</li>
-            <li>The X4 shows a setup screen and opens a WiFi network named <code>inkdash-setup</code>. Join it from your phone.</li>
-            <li>In the page that opens, choose your WiFi and fill in:</li>
-          </ol>
-          <div class="field"><label>Server URL</label><input type="text" id="server-url" readonly>
-            <div class="help">Prefer the LAN address of your Unraid box (e.g. <code>http://192.168.1.20:8080</code>): faster, so less battery,
-              and it keeps working if SWAG is down. The SWAG https address works too.</div></div>
-          <div class="field"><label>Device token</label><input type="text" id="device-token" readonly>
-            <div class="help">Later: hold POWER on the X4 → <b>WiFi setup</b> to change either value.</div></div>
-          <button id="new-token">Generate a new token</button>
+      <div id="dash-editor" hidden>
+        <div class="row">
+          <button id="ed-back">← All dashboards</button>
+          <h2 class="grow" id="ed-title"></h2>
+          <span class="muted" id="ed-dirty"></span>
+          <button id="ed-revert">Revert</button>
+          <button class="primary" id="ed-save">Save</button>
         </div>
+        <div id="ed-msg"></div>
+        <div class="editor"><div class="gutter" id="ed-gutter">1</div><textarea id="ed-yaml" spellcheck="false"></textarea></div>
+        <p class="help">Ctrl/⌘+S saves. Click a dashed widget area in the preview to jump to it. Layout: <code>grid: [columns, rows]</code>,
+          each widget <code>area: [column, row, width, height]</code>; the Widgets tab lists every widget and its options.</p>
+      </div>
+    </div>
+
+    <!-- ===================================================== schedule -->
+    <div class="tab" id="schedule">
+      <div class="card">
+        <h3>What shows on its own</h3>
+        <p class="help">On timed refreshes the X4 follows these rules, first match wins. With no rule matching it keeps
+          showing whatever it showed last. A button press takes over for the time below, then the schedule resumes
+          (and paging resets to the start).</p>
+        <div class="field" style="max-width:320px"><label class="f">Keep a button's choice for</label>
+          <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div></div>
+        <table id="rules"></table>
+        <div class="row" style="margin-top:10px"><button id="add-rule">Add rule</button><span class="grow"></span>
+          <span id="sched-msg"></span><button class="primary" id="save-sched">Save schedule</button></div>
+        <p class="help" id="sched-now"></p>
+      </div>
+    </div>
+
+    <!-- ===================================================== device -->
+    <div class="tab" id="devtab">
+      <div class="grid2">
+        <div class="card">
+          <h3>Display</h3>
+          <div class="field"><label class="f">Orientation</label>
+            <select id="s-orientation"><option value="landscape">Landscape, buttons on the right</option>
+              <option value="landscape_flipped">Landscape, buttons on the left</option>
+              <option value="portrait">Portrait, buttons at the bottom</option>
+              <option value="portrait_flipped">Portrait, buttons at the top</option></select></div>
+          <div class="field"><label class="f">Colours</label>
+            <select id="s-colors"><option value="4">4 grays (smooth text and photos)</option>
+              <option value="2">Black and white (faster, less flashing)</option></select></div>
+          <div class="field"><label class="f">Gray tones the panel shows</label>
+            <div class="inline" id="s-gray"></div>
+            <div class="help">What dithering aims for. 0, 85, 170, 255 by default; adjust if the grays look uneven.</div></div>
+        </div>
+        <div class="card">
+          <h3>Refreshing</h3>
+          <div class="field"><label class="f">Refresh every</label>
+            <div class="inline"><input type="number" id="s-refresh" min="5" max="1440"><span class="muted">minutes</span></div>
+            <div class="help">Lined up with the clock. Single dashboards can override this.</div></div>
+          <div class="field"><label class="f">Quiet hours (no timed refreshes)</label>
+            <div class="inline"><input type="time" id="s-quiet-from"><span class="muted" style="flex:0">to</span><input type="time" id="s-quiet-to"></div>
+            <label class="muted"><input type="checkbox" id="s-quiet-off"> no quiet hours</label></div>
+        </div>
+        <div class="card">
+          <h3>Place and time</h3>
+          <div class="field"><label class="f">Location</label>
+            <div class="inline"><input type="search" id="s-loc-q" placeholder="Search a city…"><button id="s-loc-go" style="flex:0">Search</button></div>
+            <div class="list" id="s-loc-results" style="margin-top:6px"></div>
+            <div class="inline" style="margin-top:6px"><input type="text" id="s-loc-name" placeholder="Name">
+              <input type="number" step="0.0001" id="s-lat" placeholder="Latitude"><input type="number" step="0.0001" id="s-lon" placeholder="Longitude"></div></div>
+          <div class="field"><label class="f">Time zone</label><input type="text" id="s-tz" list="tz-list"><datalist id="tz-list"></datalist></div>
+          <div class="field"><label class="f">Units</label><select id="s-units"><option value="metric">Metric (°C, km/h)</option><option value="imperial">Imperial (°F, mph)</option></select></div>
+          <div class="field"><label class="f">Day and month names (optional)</label>
+            <input type="text" id="s-days" placeholder="Lunes, Martes, … (7, Monday first)">
+            <input type="text" id="s-months" placeholder="enero, febrero, … (12)" style="margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <h3>Firmware</h3>
+          <div id="fw-offered" class="muted"></div>
+          <div id="fw-latest" style="margin:8px 0"></div>
+          <div class="row"><button id="fw-check">Check GitHub</button><button class="primary" id="fw-fetch" disabled>Download and offer to the X4</button></div>
+          <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto"> Download new releases automatically
+            (the X4 installs them on its next wake with ≥30% battery)</label>
+          <div class="field" style="margin-top:8px"><label class="f">Release repository</label><input type="text" id="s-fw-repo"></div>
+          <details><summary class="muted">Upload a .bin by hand</summary>
+            <div class="row" style="margin-top:8px"><input type="file" id="fw-file" accept=".bin"><button id="fw-upload">Upload</button><button id="fw-delete" class="danger">Stop offering</button></div></details>
+          <div id="fw-msg"></div>
+        </div>
+      </div>
+      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save device settings</button></div>
+      <div class="grid2">
         <div class="card">
           <h3>Last report from the X4</h3>
           <table id="telemetry"></table>
           <div id="battery-graph" style="margin-top:10px"></div>
         </div>
         <div class="card">
-          <h3>Firmware updates over WiFi</h3>
-          <p class="help">Upload a <code>firmware.bin</code> built from the inkdash firmware folder. The X4 installs it on
-            its next wake (battery ≥ 30%), once per version. Its version is read from the file.</p>
-          <div id="fw-current" class="muted"></div>
-          <div class="row" style="justify-content:flex-start;margin-top:8px"><input type="file" id="fw-file" accept=".bin">
-            <button id="fw-upload">Upload</button><button id="fw-delete">Remove</button></div>
-          <div id="fw-msg"></div>
-        </div>
-        <div class="card">
-          <h3>Push reading data</h3>
-          <p class="help">For the reading streak, anything can add words read for a day:</p>
-          <pre id="ingest-example"></pre>
+          <h3>Connecting the X4</h3>
+          <p class="help">Hold POWER on the X4 → <b>WiFi setup</b>, join <code>inkdash-setup</code>, and enter:</p>
+          <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
+            <div class="help">Use the exact address you open this page with, <b>including https://</b> if it goes through SWAG.
+              A LAN address like <code>http://192.168.1.20:8080</code> is faster (less battery). If you enter <code>http://</code> and the server redirects to https, the X4 now switches by itself.</div></div>
+          <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
+          <button id="new-token">Generate a new token</button>
+          <details style="margin-top:10px"><summary class="muted">Push reading data from elsewhere</summary><pre id="ingest-example"></pre></details>
         </div>
       </div>
     </div>
 
+    <!-- ===================================================== art -->
     <div class="tab" id="art">
-      <p class="muted" style="margin:0">Search public-domain works at the Art Institute of Chicago or the Met, click to
-        add them to your collection, then paste the list into an <code>art</code> widget's <code>items:</code>.
-        Your own images go in <code>/config/art</code> as <code>file:name.jpg</code> (optional <code>name.txt</code>: title, artist, date on 3 lines).</p>
-      <div class="row" style="justify-content:flex-start">
-        <select id="art-source" style="max-width:220px"><option value="aic">Art Institute of Chicago</option><option value="met">The Met</option></select>
-        <input type="text" id="art-q" placeholder="hokusai, monet, still life…" style="max-width:320px">
-        <button class="primary" id="art-go">Search</button>
+      <div class="art-layout">
+        <div>
+          <h2>Collections</h2>
+          <div class="list" id="col-list" style="margin-top:8px"></div>
+          <div class="inline" style="margin-top:10px"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
+          <p class="help">An <code>art</code> widget shows one collection: <code>options: {collection: id}</code>.</p>
+        </div>
+        <div>
+          <div class="row"><h2 class="grow" id="col-title"></h2><button id="col-rename" class="small">Rename</button><button id="col-delete" class="small danger">Delete</button></div>
+          <p class="help">How each artwork will look on the X4. Click one to crop, rotate, tune tones and choose the dithering.</p>
+          <div class="cards" id="col-items"></div>
+          <h2 style="margin-top:20px">Add artworks</h2>
+          <div class="row">
+            <select id="art-source" style="width:auto"><option value="met">The Met</option><option value="cma">Cleveland Museum of Art</option><option value="aic">Art Institute of Chicago</option></select>
+            <input type="search" id="art-q" placeholder="van gogh, hokusai, still life…" style="max-width:320px">
+            <button class="primary" id="art-go">Search</button>
+            <span class="muted">or</span><input type="file" id="art-upload" accept="image/*" style="width:auto">
+          </div>
+          <div class="cards results" id="art-results" style="margin-top:10px"></div>
+        </div>
       </div>
-      <div class="card"><label>Collection</label><pre id="art-yaml">items: []</pre>
-        <div class="row" style="justify-content:flex-start"><button id="art-copy">Copy</button><button id="art-clear">Clear</button></div></div>
-      <div class="art-grid" id="art-results"></div>
+    </div>
+
+    <!-- ===================================================== widgets -->
+    <div class="tab" id="widgets">
+      <p class="muted" style="margin:0">Widgets go in a dashboard's <code>widgets:</code> list. Your own go in
+        <code>/config/plugins/*.py</code> and appear here as soon as the file is saved (see <code>_example_plugin.py</code> there).</p>
+      <div id="plugin-errors"></div>
+      <div class="cards wide" id="widget-cards"></div>
+    </div>
+
+    <!-- ===================================================== secrets -->
+    <div class="tab" id="secrets">
+      <p class="muted" style="margin:0">Stored in <code>/config/secrets.yaml</code>. Leave a token field empty to keep its current value.</p>
+      <div id="secret-fields" style="max-width:640px"></div>
+      <div class="row"><button class="primary" id="save-secrets">Save</button><span id="secrets-msg"></span></div>
+      <div class="card" style="max-width:640px">
+        <h3>Add another secret</h3>
+        <p class="help">For your own plugins: read it with <code>ctx.secret("name")</code>.</p>
+        <div class="inline"><input type="text" id="new-secret-name" placeholder="name (lowercase)">
+          <input type="password" id="new-secret-value" placeholder="value"><button id="add-secret" style="flex:0">Add</button></div>
+      </div>
     </div>
   </section>
 </main>
 
+<!-- ===================================================== artwork editor -->
+<div id="modal"><div class="dialog">
+  <div class="row"><h2 class="grow" id="ae-title">Artwork</h2><button id="ae-cancel">Cancel</button><button class="primary" id="ae-save">Save</button></div>
+  <div class="ed-grid" style="margin-top:12px">
+    <div>
+      <div class="row" style="margin-bottom:8px"><b>Crop</b><span class="muted">drag on the picture</span><span class="grow"></span>
+        <button class="small" id="ae-rot-l">↺ 90°</button><button class="small" id="ae-rot-r">↻ 90°</button><button class="small" id="ae-crop-reset">Reset crop</button></div>
+      <div id="crop-wrap"><img id="ae-src" alt="" draggable="false"><div id="crop-box" hidden></div></div>
+      <div class="grid2" style="margin-top:12px">
+        <div>
+          <div class="field"><label class="f">Dithering</label><select id="ae-dither">
+            <option value="floyd">Floyd–Steinberg (smooth)</option><option value="atkinson">Atkinson (crisp, brighter)</option>
+            <option value="ordered">Ordered (regular pattern, print-like)</option><option value="none">None (flat tones)</option></select></div>
+          <div class="field"><label class="f">Fit</label><select id="ae-fit"><option value="contain">Whole picture</option><option value="cover">Fill the screen (crops)</option></select></div>
+          <div class="field"><label class="f">Label</label><select id="ae-caption"><option value="auto">Beside if there's room, else below</option>
+            <option value="side">Beside</option><option value="below">Below</option><option value="none">None</option></select></div>
+          <div class="field"><label class="f">Color filter</label><select id="ae-filter">
+            <option value="none">None</option><option value="red">Red (darker skies, lighter skin)</option><option value="orange">Orange</option>
+            <option value="yellow">Yellow</option><option value="green">Green (lighter foliage)</option><option value="blue">Blue (lighter skies)</option></select>
+            <div class="help">The panel is gray, so saturation can't show; a filter decides which colours turn light or dark.</div></div>
+        </div>
+        <div>
+          <div id="ae-sliders"></div>
+          <label class="muted"><input type="checkbox" id="ae-auto"> stretch contrast automatically</label>
+          <div class="field" style="margin-top:10px"><label class="f">Label text (optional overrides)</label>
+            <input type="text" id="ae-t" placeholder="Title"><input type="text" id="ae-a" placeholder="Artist" style="margin-top:4px">
+            <div class="inline" style="margin-top:4px"><input type="text" id="ae-d" placeholder="Date"><input type="text" id="ae-m" placeholder="Museum"></div></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="row" style="margin-bottom:8px"><b>On the X4</b><span class="muted" id="ae-status"></span></div>
+      <img id="ae-preview" alt="" style="width:100%;background:#fff;border:1px solid var(--line);border-radius:6px">
+    </div>
+  </div>
+</div></div>
+
 <script>
 const $ = s => document.querySelector(s);
-const state = { dash: 0, page: 0, saved: "", status: null, timer: null, boxes: [] };
+const $$ = s => Array.from(document.querySelectorAll(s));
+const S = { status: null, settings: null, preview: null, editing: null, saved: "", page: 0, timer: null,
+            templates: [], collections: {}, col: null, edit: null };
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
@@ -228,8 +375,10 @@ async function api(path, opts = {}) {
   }
   return r;
 }
+const json = (path, opts) => api(path, opts).then(r => r.json());
+const put = (path, body) => json(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function short(s, n = 48) { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
-function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function ago(ts) {
   if (!ts) return "never";
   const s = Date.now() / 1000 - ts;
@@ -238,120 +387,106 @@ function ago(ts) {
   if (s < 129600) return Math.round(s / 3600) + " h ago";
   return Math.round(s / 86400) + " days ago";
 }
+function flash(el, text, kind) { el.innerHTML = text ? `<span class="chip ${kind || "good"}">${esc(text)}</span>` : ""; if (text && kind !== "bad") setTimeout(() => el.innerHTML = "", 3000); }
+const dashName = id => (S.status?.dashboards.find(d => d.id === id) || {}).name || id;
+const thumbUrl = (id, ts) => `/api/preview/${id}.png?scale=0.4&t=${ts || Date.now()}`;
 
-// ---------------------------------------------------------------- tabs
-document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
-  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b));
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === b.dataset.tab));
-  if (b.dataset.tab === "widgets") loadWidgets();
-  if (b.dataset.tab === "secrets") loadSecrets();
-  if (b.dataset.tab === "device-tab") loadDevice();
-});
+// ------------------------------------------------------------------ tabs
+$$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
+function openTab(t) {
+  $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
+  $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
+  ({ dashboards: renderDashboards, schedule: renderSchedule, devtab: loadDevice, art: loadArt,
+     widgets: loadWidgets, secrets: loadSecrets })[t]?.();
+}
 
-// ---------------------------------------------------------------- status
+// ------------------------------------------------------------------ status
 async function loadStatus() {
-  const s = await (await api("/api/status")).json();
-  state.status = s;
+  const s = await json("/api/status");
+  S.status = s;
+  const errs = [s.config_error, ...Object.entries(s.dashboard_errors || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean);
   const cc = $("#chip-config");
-  cc.textContent = s.config_error ? "config error (using last good)" : "config ok";
-  cc.className = "chip " + (s.config_error ? "bad" : "good");
-  cc.title = s.config_error || "";
+  cc.textContent = errs.length ? `${errs.length} config error${errs.length > 1 ? "s" : ""}` : "config ok";
+  cc.className = "chip " + (errs.length ? "bad" : "good");
+  cc.title = errs.join("\n");
   const d = s.device || {};
-  $("#chip-device").textContent = "X4: " + (d.last_seen ? `seen ${ago(d.last_seen)} · fw ${d.fw}` : "never seen");
-  if (d.battery !== undefined) { const b = $("#chip-battery"); b.hidden = false; b.textContent = `battery ${d.battery}%`; }
+  $("#chip-device").textContent = "X4: " + (d.last_seen ? `seen ${ago(d.last_seen)} · fw ${d.fw}` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
+  const ns = s.now_showing || {};
+  const sh = $("#chip-showing");
+  if (ns.dashboard) { sh.hidden = false; sh.textContent = `showing ${dashName(ns.dashboard)}` + (ns.manual ? " (button)" : ns.scheduled ? " (schedule)" : ""); }
   const pe = Object.keys(s.plugin_errors || {});
   $("#chip-plugins").hidden = !pe.length;
   $("#chip-plugins").textContent = `${pe.length} plugin error${pe.length > 1 ? "s" : ""}`;
-  renderDashButtons();
+  renderFront();
 }
 
-function renderDashButtons() {
-  const s = state.status; if (!s) return;
-  const el = $("#dashes"); el.innerHTML = "";
-  s.dashboards.forEach((d, i) => {
+// ------------------------------------------------------------------ preview
+// S.preview = {kind: "dash"|"draft"|"template", id, text}
+function setPreview(p) { S.preview = p; S.page = 0; refreshPreview(); renderFront(); }
+function renderFront() {
+  const s = S.status; if (!s) return;
+  const f = $("#front"); f.innerHTML = "";
+  (s.slots || []).forEach((id, i) => {
     const b = document.createElement("button");
-    b.innerHTML = (d.slot ? `<span class="slot">${d.slot}</span>` : `<span class="slot">–</span>`) + esc(d.name);
-    b.className = i === state.dash ? "on" : "";
-    b.onclick = () => { state.dash = i; state.page = 0; renderDashButtons(); refreshPreview(); };
-    el.appendChild(b);
+    b.textContent = i + 1; b.disabled = !id;
+    b.title = id ? `Button ${i + 1}: ${dashName(id)}` : "No dashboard on this button";
+    b.className = S.preview?.id === id && S.preview?.kind !== "template" ? "cur" : "";
+    b.onclick = () => setPreview({ kind: "dash", id });
+    f.appendChild(b);
   });
-  const front = $("#front"); front.innerHTML = "";
-  for (let slot = 1; slot <= 4; slot++) {
-    const b = document.createElement("button");
-    const i = s.dashboards.findIndex(d => d.slot === slot);
-    b.textContent = slot; b.disabled = i < 0;
-    b.title = i >= 0 ? `Front button ${slot}: ${s.dashboards[i].name}` : "no dashboard on this button";
-    b.onclick = () => { state.dash = i; state.page = 0; renderDashButtons(); refreshPreview(); };
-    front.appendChild(b);
-  }
 }
-
-// ---------------------------------------------------------------- preview
 async function refreshPreview() {
+  const p = S.preview; if (!p) return;
   const scr = $("#screen"); scr.classList.add("loading");
-  const draft = $("#draft-preview").checked && $("#yaml").value !== state.saved;
   try {
-    const url = `/api/preview.png?dash=${state.dash}&page=${state.page}`;
-    const r = draft ? await api(url, { method: "POST", body: $("#yaml").value }) : await api(url);
-    const blob = await r.blob();
+    let r;
+    const q = `page=${S.page}`;
+    if (p.kind === "dash" && !(S.editing === p.id && $("#ed-yaml").value !== S.saved)) r = await api(`/api/preview/${p.id}.png?${q}`);
+    else r = await api(`/api/preview.png?${q}`, { method: "POST", body: p.kind === "draft" || S.editing === p.id ? $("#ed-yaml").value : p.text });
     const img = $("#preview");
-    img.src = URL.createObjectURL(blob);
+    img.src = URL.createObjectURL(await r.blob());
     await img.decode();
     const portrait = img.naturalHeight > img.naturalWidth;
-    const maxH = Math.min(window.innerHeight - 260, 800);
-    const maxW = Math.min(window.innerWidth * 0.62 - 140, 800);
-    const scale = portrait ? Math.min(1, maxH / 800, 440 / 480) : Math.min(1, maxW / 800, (window.innerHeight - 200) / 480);
-    const dev = $("#device");
-    dev.classList.toggle("land", !portrait);
-    dev.classList.toggle("flipped", (state.status?.dashboards[state.dash]?.orientation || "").includes("flipped"));
+    const narrow = window.innerWidth <= 1100;
+    const maxW = narrow ? Math.min(window.innerWidth - 150, 800) : Math.min(window.innerWidth * 0.62 - 150, 800);
+    const scale = portrait ? Math.min(1, (window.innerHeight - 260) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 220) / 480);
     img.style.width = img.naturalWidth * scale + "px";
-    state.page = +r.headers.get("X-Page") || 0;
-    const n = +r.headers.get("X-Page-Count");
-    $("#page-info").textContent = n ? `page ${state.page + 1} of ${n}` : "single page";
-    state.boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => {
-      const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h };
-    });
     img.classList.toggle("native", scale >= 1);
-    drawBoxes(scale);
+    const orient = S.settings?.device?.orientation || "landscape";
+    $("#device").className = portrait ? "portrait" : (orient.includes("flipped") ? "flipped" : "");
+    S.page = +r.headers.get("X-Page") || 0;
+    const n = +r.headers.get("X-Page-Count");
+    $("#page-info").textContent = n ? `page ${S.page + 1} of ${n}` : (S.page ? `page offset ${S.page}` : "");
+    $("#preview-title").textContent = p.kind === "template" ? `Template: ${p.name}` : `${dashName(p.id) || "Draft"}` + (S.editing === p.id && $("#ed-yaml").value !== S.saved ? " (unsaved)" : "");
+    const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
+    const el = $("#boxes"); el.innerHTML = "";
+    if ($("#show-boxes").checked) boxes.forEach((b, i) => {
+      const d = document.createElement("div"); d.className = "box";
+      Object.assign(d.style, { left: b.x * scale + "px", top: b.y * scale + "px", width: b.w * scale + "px", height: b.h * scale + "px" });
+      d.textContent = b.type; d.onclick = () => jumpToWidget(i); el.appendChild(d);
+    });
     $("#preview-msg").innerHTML = "";
   } catch (e) {
     $("#preview-msg").innerHTML = `<div class="msg bad">Preview: ${esc(e.message)}</div>`;
   } finally { scr.classList.remove("loading"); }
 }
-function drawBoxes(scale) {
-  const el = $("#boxes"); el.innerHTML = "";
-  if (!$("#show-boxes").checked) return;
-  state.boxes.forEach((b, i) => {
-    const d = document.createElement("div");
-    d.className = "box";
-    Object.assign(d.style, { left: b.x * scale + "px", top: b.y * scale + "px", width: b.w * scale + "px", height: b.h * scale + "px" });
-    d.textContent = b.type;
-    d.onclick = () => jumpToWidget(i);
-    el.appendChild(d);
-  });
-}
-$("#show-boxes").onchange = () => refreshPreview();
-$("#draft-preview").onchange = () => refreshPreview();
-$("#page-up").onclick = () => { state.page--; refreshPreview(); };
-$("#page-down").onclick = () => { state.page++; refreshPreview(); };
-$("#btn-refresh").onclick = async () => { await api("/api/refresh-data", { method: "POST" }); setTimeout(refreshPreview, 1500); };
+$("#show-boxes").onchange = refreshPreview;
+$("#page-up").onclick = () => { S.page--; refreshPreview(); };
+$("#page-down").onclick = () => { S.page++; refreshPreview(); };
+$("#btn-refresh").onclick = async () => { await api("/api/refresh-data", { method: "POST" }); setTimeout(() => { refreshPreview(); renderDashboards(); }, 1500); };
+window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(refreshPreview, 300); });
 
-// Find the n-th "- type:" line inside the current dashboard and select it.
 function jumpToWidget(n) {
-  const ta = $("#yaml"), lines = ta.value.split("\n");
-  let dash = -1, count = -1, inDashes = false;
+  if (S.preview?.kind !== "dash") return;
+  if (S.editing !== S.preview.id) openEditor(S.preview.id).then(() => jumpToWidget(n));
+  const ta = $("#ed-yaml"), lines = ta.value.split("\n");
+  let count = -1;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (/^dashboards:/.test(l)) inDashes = true;
-    else if (/^\S/.test(l)) inDashes = false;
-    if (!inDashes) continue;
-    if (/^  - /.test(l)) { dash++; count = -1; }
-    if (dash === state.dash && /^\s+- type:/.test(l)) {
+    if (/^\s*- type:/.test(lines[i])) {
       count++;
       if (count === n) {
         const pos = lines.slice(0, i).join("\n").length + 1;
-        document.querySelector('#tabs button[data-tab=layout]').click();
-        ta.focus(); ta.setSelectionRange(pos, pos + l.length);
+        ta.focus(); ta.setSelectionRange(pos, pos + lines[i].length);
         ta.scrollTop = Math.max(0, i * 19.5 - ta.clientHeight / 3);
         return;
       }
@@ -359,163 +494,397 @@ function jumpToWidget(n) {
   }
 }
 
-// ---------------------------------------------------------------- editor
-function setMsg(text, kind) {
-  $("#editor-msg").innerHTML = text ? `<div class="msg ${kind || ""}">${esc(text)}</div>` : "";
-}
-function updateGutter() {
-  const n = $("#yaml").value.split("\n").length;
-  $("#gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
-  $("#dirty").textContent = $("#yaml").value !== state.saved ? "● unsaved changes" : "";
-}
-$("#yaml").addEventListener("scroll", () => { $("#gutter").scrollTop = $("#yaml").scrollTop; });
-$("#yaml").addEventListener("input", () => {
-  updateGutter(); setMsg("");
-  clearTimeout(state.timer);
-  if ($("#draft-preview").checked) state.timer = setTimeout(refreshPreview, 700);
-});
-$("#yaml").addEventListener("keydown", e => {
-  if (e.key === "Tab") {
-    e.preventDefault();
-    const t = e.target, s = t.selectionStart;
-    t.setRangeText("  ", s, t.selectionEnd, "end"); updateGutter();
+// ------------------------------------------------------------------ dashboards tab
+async function renderDashboards() {
+  await loadStatus();
+  const s = S.status, ts = Date.now();
+  // slots
+  $("#slot-cards").innerHTML = (s.slots || []).map((id, i) => `
+    <div class="card slotcard"><div class="row"><b class="grow">Button ${i + 1}</b></div>
+      <select data-slot="${i}"><option value="">(nothing)</option>${s.dashboards.map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>
+      ${id ? `<img class="thumb" loading="lazy" src="${thumbUrl(id, ts)}" data-open="${esc(id)}">` : `<div class="thumb muted" style="display:grid;place-items:center">empty</div>`}</div>`).join("");
+  $$("[data-slot]").forEach(sel => sel.onchange = async () => {
+    const slots = [...S.settings.slots]; while (slots.length < 4) slots.push(null);
+    slots[+sel.dataset.slot] = sel.value || null;
+    S.settings = (await put("/api/settings", { ...S.settings, slots })).settings;
+    renderDashboards();
+  });
+  // library
+  const slotOf = id => (s.slots || []).map((x, i) => x === id ? i + 1 : 0).filter(Boolean);
+  $("#lib-cards").innerHTML = s.dashboards.map(d => `
+    <div class="card"><img class="thumb ${d.orientation.startsWith("portrait") ? "portrait" : ""}" loading="lazy" src="${thumbUrl(d.id, ts)}" data-open="${esc(d.id)}">
+      <div class="row" style="margin-top:8px"><h3 class="grow">${esc(d.name)}</h3>${slotOf(d.id).map(n => `<span class="badge">button ${n}</span>`).join(" ")}</div>
+      <div class="help">${esc(short(d.description, 110))}</div>
+      ${s.dashboard_errors?.[d.id] ? `<div class="msg bad">${esc(s.dashboard_errors[d.id])}</div>` : ""}
+      <div class="row" style="margin-top:8px"><button class="small" data-edit="${esc(d.id)}">Edit</button>
+        <button class="small" data-dup="${esc(d.id)}">Duplicate</button><span class="grow"></span>
+        <button class="small danger" data-del="${esc(d.id)}">Delete</button></div></div>`).join("");
+  $$("[data-open]").forEach(el => el.onclick = () => setPreview({ kind: "dash", id: el.dataset.open }));
+  $$("[data-edit]").forEach(el => el.onclick = () => openEditor(el.dataset.edit));
+  $$("[data-dup]").forEach(el => el.onclick = () => duplicate(el.dataset.dup));
+  $$("[data-del]").forEach(el => el.onclick = async () => {
+    if (!confirm(`Delete the dashboard "${dashName(el.dataset.del)}"? A backup stays in /config/data/backups.`)) return;
+    await json(`/api/dashboards/${el.dataset.del}`, { method: "DELETE" }); await loadSettings(); renderDashboards();
+  });
+  // templates
+  if (!S.templates.length) S.templates = await json("/api/templates");
+  $("#new-from").innerHTML = `<option value="">Blank</option>` + S.templates.map(t => `<option value="${t.id}">From template: ${esc(t.name)}</option>`).join("");
+  if (!$("#tpl-cards").dataset.done) {
+    $("#tpl-cards").dataset.done = "1";
+    $("#tpl-cards").innerHTML = S.templates.map(t => `
+      <div class="card"><img class="thumb" data-tpl="${t.id}" alt="">
+        <h3 style="margin-top:8px">${esc(t.name)}</h3><div class="help">${esc(t.description)}</div>
+        <div class="row" style="margin-top:8px"><button class="small" data-tpl-view="${t.id}">Preview</button><button class="small primary" data-tpl-add="${t.id}">Add to my dashboards</button></div></div>`).join("");
+    for (const t of S.templates) {
+      const text = await (await api(`/api/templates/${t.id}`)).text();
+      t.text = text;
+      api(`/api/preview.png?scale=0.4`, { method: "POST", body: text }).then(r => r.blob()).then(b => { const im = $(`[data-tpl="${t.id}"]`); if (im) im.src = URL.createObjectURL(b); }).catch(() => {});
+    }
+    $$("[data-tpl], [data-tpl-view]").forEach(el => el.onclick = () => { const t = S.templates.find(x => x.id === (el.dataset.tpl || el.dataset.tplView)); setPreview({ kind: "template", id: t.id, name: t.name, text: t.text }); });
+    $$("[data-tpl-add]").forEach(el => el.onclick = () => createFrom(el.dataset.tplAdd));
   }
-  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
-});
-async function loadConfig() {
-  state.saved = await (await api("/api/config")).text();
-  $("#yaml").value = state.saved; updateGutter();
+  if (!S.preview && s.slots.find(Boolean)) setPreview({ kind: "dash", id: s.slots.find(Boolean) });
 }
-async function save() {
-  try {
-    await api("/api/config", { method: "PUT", body: $("#yaml").value });
-    state.saved = $("#yaml").value; updateGutter();
-    setMsg("Saved. The X4 picks it up on its next refresh (or press a button on it).", "good");
-    await loadStatus(); refreshPreview();
-  } catch (e) { setMsg("Not saved: " + e.message, "bad"); }
+function uniqueId(base) { let id = base, n = 2; while (S.status.dashboards.find(d => d.id === id)) id = `${base}-${n++}`; return id; }
+async function createFrom(tid) {
+  let text = "name: New dashboard\ngrid: [12, 8]\nstyle: {padding: 16, gap: 12}\nwidgets:\n  - type: header\n    area: [0, 0, 12, 1]\n  - type: text\n    area: [0, 1, 12, 7]\n    options: {text: \"Hello\"}\n";
+  let base = "new";
+  if (tid) { const t = S.templates.find(x => x.id === tid); text = t.text || await (await api(`/api/templates/${tid}`)).text(); base = tid; }
+  const id = uniqueId(base);
+  await api(`/api/dashboards/${id}`, { method: "PUT", body: text });
+  await renderDashboards(); openEditor(id);
 }
-$("#save").onclick = save;
-$("#revert").onclick = () => { $("#yaml").value = state.saved; updateGutter(); refreshPreview(); };
+async function duplicate(id) {
+  const text = await (await api(`/api/dashboards/${id}`)).text();
+  const nid = uniqueId(id + "-copy");
+  await api(`/api/dashboards/${nid}`, { method: "PUT", body: text.replace(/^name:\s*(.*)$/m, (m, n) => `name: ${n.replace(/^"|"$/g, "")} (copy)`) });
+  renderDashboards();
+}
+$("#new-dash").onclick = () => createFrom($("#new-from").value);
 
-// ---------------------------------------------------------------- widgets
-async function loadWidgets() {
-  const r = await (await api("/api/widgets")).json();
-  const errs = Object.entries(r.errors || {});
-  $("#plugin-errors").innerHTML = errs.map(([f, t]) => `<div class="msg bad"><b>${esc(f)}</b>\n${esc(t)}</div>`).join("");
-  $("#widget-cards").innerHTML = r.widgets.map(w => {
-    const opts = Object.entries(w.options || {});
-    const snippet = `      - type: ${w.name}\n        area: [0, 0, 4, 2]` + (opts.length ? `\n        options:\n` +
-      opts.slice(0, 3).map(([k, o]) => `          ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "");
-    return `<div class="card"><h3>${esc(w.title)} <code>${esc(w.name)}</code></h3>
-      <div class="muted" style="font-size:12px">${w.origin === "builtin" ? "built in" : "plugin: " + esc(w.origin)}
-      ${w.secrets?.length ? " · needs " + w.secrets.map(esc).join(", ") : ""}</div>
-      <p>${esc(w.description)}</p>
-      ${opts.length ? `<table><tr><th>option</th><th>default</th><th></th></tr>${opts.map(([k, o]) =>
-        `<tr><td><code>${esc(k)}</code></td><td><code>${esc(short(JSON.stringify(o.default)))}</code></td><td>${esc(o.help || "")}</td></tr>`).join("")}</table>` : ""}
-      <div class="row" style="justify-content:flex-start;margin-top:8px"><button data-snippet="${esc(snippet)}">Copy YAML snippet</button></div></div>`;
-  }).join("");
-  document.querySelectorAll("[data-snippet]").forEach(b => b.onclick = () => {
-    navigator.clipboard.writeText(b.dataset.snippet); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy YAML snippet", 1200);
+// editor
+async function openEditor(id) {
+  openTab("dashboards");
+  S.editing = id;
+  S.saved = await (await api(`/api/dashboards/${id}`)).text();
+  $("#ed-yaml").value = S.saved; updateGutter();
+  $("#ed-title").textContent = `${dashName(id)}  (${id}.yaml)`;
+  $("#dash-list").hidden = true; $("#dash-editor").hidden = false; $("#ed-msg").innerHTML = "";
+  setPreview({ kind: "dash", id });
+}
+$("#ed-back").onclick = () => {
+  if ($("#ed-yaml").value !== S.saved && !confirm("Discard unsaved changes?")) return;
+  S.editing = null; $("#dash-list").hidden = false; $("#dash-editor").hidden = true; renderDashboards();
+};
+function updateGutter() {
+  const n = $("#ed-yaml").value.split("\n").length;
+  $("#ed-gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+  $("#ed-dirty").textContent = $("#ed-yaml").value !== S.saved ? "● unsaved" : "";
+}
+$("#ed-yaml").addEventListener("scroll", () => { $("#ed-gutter").scrollTop = $("#ed-yaml").scrollTop; });
+$("#ed-yaml").addEventListener("input", () => { updateGutter(); clearTimeout(S.timer); S.timer = setTimeout(refreshPreview, 700); });
+$("#ed-yaml").addEventListener("keydown", e => {
+  if (e.key === "Tab") { e.preventDefault(); const t = e.target; t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end"); updateGutter(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveDash(); }
+});
+async function saveDash() {
+  try {
+    await api(`/api/dashboards/${S.editing}`, { method: "PUT", body: $("#ed-yaml").value });
+    S.saved = $("#ed-yaml").value; updateGutter();
+    $("#ed-msg").innerHTML = `<div class="msg good">Saved. The X4 shows it on its next refresh, or straight away when you press its button.</div>`;
+    setTimeout(() => $("#ed-msg").innerHTML = "", 4000);
+    await loadStatus(); $("#ed-title").textContent = `${dashName(S.editing)}  (${S.editing}.yaml)`; refreshPreview();
+  } catch (e) { $("#ed-msg").innerHTML = `<div class="msg bad">Not saved: ${esc(e.message)}</div>`; }
+}
+$("#ed-save").onclick = saveDash;
+$("#ed-revert").onclick = () => { $("#ed-yaml").value = S.saved; updateGutter(); refreshPreview(); };
+
+// ------------------------------------------------------------------ schedule
+async function loadSettings() { S.settings = await json("/api/settings"); }
+function renderSchedule() {
+  $("#hold").value = S.settings.device.manual_hold_minutes ?? 30;
+  const rules = S.settings.schedule || [];
+  const opts = id => S.status.dashboards.map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+  $("#rules").innerHTML = `<tr><th>Days</th><th>From</th><th>To</th><th>Show</th><th></th></tr>` + rules.map((r, i) => `
+    <tr data-rule="${i}"><td class="days">${DAYS.map(d => `<button class="small ${(!r.days || !r.days.length || r.days.includes(d)) ? "on" : ""}" data-day="${d}">${d[0].toUpperCase() + d[1]}</button>`).join("")}</td>
+      <td><input type="time" value="${esc(r.from)}" data-k="from"></td><td><input type="time" value="${esc(r.to)}" data-k="to"></td>
+      <td><select data-k="dashboard">${opts(r.dashboard)}</select></td><td><button class="small danger" data-rm="${i}">✕</button></td></tr>`).join("")
+    + (rules.length ? "" : `<tr><td colspan="5" class="muted">No rules: the X4 keeps showing the last dashboard you picked.</td></tr>`);
+  $$("#rules [data-day]").forEach(b => b.onclick = () => b.classList.toggle("on"));
+  $$("#rules [data-rm]").forEach(b => b.onclick = () => { collectRules(); S.settings.schedule.splice(+b.dataset.rm, 1); renderSchedule(); });
+  const ns = S.status.now_showing || {};
+  $("#sched-now").textContent = ns.scheduled ? `Right now the schedule says: ${dashName(ns.scheduled)}.` : "No rule matches right now.";
+}
+function collectRules() {
+  S.settings.schedule = $$("#rules tr[data-rule]").map(tr => {
+    const days = $$(`tr[data-rule="${tr.dataset.rule}"] [data-day]`).filter(b => b.classList.contains("on")).map(b => b.dataset.day);
+    return { days: days.length === 7 ? [] : days, from: tr.querySelector("[data-k=from]").value, to: tr.querySelector("[data-k=to]").value,
+             dashboard: tr.querySelector("[data-k=dashboard]").value };
   });
 }
-
-// ---------------------------------------------------------------- secrets
-async function loadSecrets() {
-  const r = await (await api("/api/secrets")).json();
-  $("#secret-fields").innerHTML = r.secrets.filter(s => s.name !== "device_token").map(s => `
-    <div class="field"><label>${esc(s.name)} ${s.set ? `<span class="chip good">set ${esc(s.preview)}</span>` : `<span class="chip">not set</span>`}</label>
-      <input type="password" data-secret="${esc(s.name)}" ${s.from_env ? "disabled placeholder='from environment variable " + esc(s.env) + "'" : "placeholder='" + (s.set ? "unchanged" : "") + "'"}>
-      <div class="help">${esc(s.help)} ${s.from_env ? "" : "· env var: <code>" + esc(s.env) + "</code>"}</div></div>`).join("");
-}
-$("#save-secrets").onclick = async () => {
-  const body = {};
-  document.querySelectorAll("[data-secret]").forEach(i => { if (i.value) body[i.dataset.secret] = i.value; });
-  try {
-    await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    $("#secrets-msg").innerHTML = '<span class="chip good">saved</span>'; loadSecrets(); refreshPreview();
-  } catch (e) { $("#secrets-msg").innerHTML = `<span class="chip bad">${esc(e.message)}</span>`; }
-};
-$("#add-secret").onclick = async () => {
-  const n = $("#new-secret-name").value.trim(), v = $("#new-secret-value").value;
-  if (!n || !v) return;
-  await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [n]: v }) });
-  $("#new-secret-name").value = $("#new-secret-value").value = ""; loadSecrets();
+$("#add-rule").onclick = () => { collectRules(); S.settings.schedule.push({ days: [], from: "07:00", to: "10:00", dashboard: S.status.dashboards[0]?.id }); renderSchedule(); };
+$("#save-sched").onclick = async () => {
+  collectRules();
+  S.settings.device.manual_hold_minutes = +$("#hold").value || 0;
+  try { S.settings = (await put("/api/settings", S.settings)).settings; flash($("#sched-msg"), "saved"); await loadStatus(); renderSchedule(); }
+  catch (e) { flash($("#sched-msg"), e.message, "bad"); }
 };
 
-// ---------------------------------------------------------------- device
+// ------------------------------------------------------------------ device
 async function loadDevice() {
-  const sec = await (await api("/api/secrets")).json();
+  await loadSettings(); await loadStatus();
+  const d = S.settings.device, st = S.settings;
+  $("#s-orientation").value = d.orientation; $("#s-colors").value = String(d.colors);
+  $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
+  $("#s-refresh").value = d.refresh_minutes;
+  const q = (d.quiet_hours || "").split("-");
+  $("#s-quiet-off").checked = !d.quiet_hours; $("#s-quiet-from").value = q[0] || "00:30"; $("#s-quiet-to").value = q[1] || "07:00";
+  $("#s-loc-name").value = st.location?.name || ""; $("#s-lat").value = st.location?.latitude ?? ""; $("#s-lon").value = st.location?.longitude ?? "";
+  $("#s-tz").value = d.timezone || ""; $("#s-units").value = st.units || "metric";
+  $("#s-days").value = (st.locale?.days || []).join(", "); $("#s-months").value = (st.locale?.months || []).join(", ");
+  $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
+  if (!$("#tz-list").children.length) json("/api/timezones").then(z => $("#tz-list").innerHTML = z.map(x => `<option value="${x}">`).join(""));
+  const sec = await json("/api/secrets");
   $("#device-token").value = sec.device_token || "(set by environment variable)";
   $("#server-url").value = location.origin;
-  await loadStatus();
-  const d = state.status.device || {};
-  const rows = [["Last seen", d.last_seen ? `${ago(d.last_seen)} (${esc(d.last_seen_local)})` : "never"],
-    ["Woke by", d.wake], ["Battery", d.battery !== undefined ? `${d.battery}% · ${d.mv} mV` : "–"],
-    ["WiFi", d.rssi ? `${d.rssi} dBm` : "–"], ["Firmware", d.fw], ["Showing", d.slot !== undefined ? `button ${d.slot + 1}, page ${d.page + 1}` : "–"],
-    ["IP", d.ip]];
+  $("#ingest-example").textContent = `curl -X POST ${location.origin}/api/ingest/reading \\\n  -H "Authorization: Bearer ${sec.device_token || "<token>"}" \\\n  -H "Content-Type: application/json" -d '{"words": 1200}'`;
+  const t = S.status.device || {};
+  const rows = [["Last seen", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"], ["Woke by", t.wake],
+    ["Showing", t.dashboard ? dashName(t.dashboard) : "–"], ["Battery", t.battery !== undefined ? `${t.battery}% · ${t.mv} mV` : "–"],
+    ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
   $("#telemetry").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v ?? "–")}</td></tr>`).join("");
-  drawBattery(d.battery_history || []);
-  const fw = state.status.firmware;
-  $("#fw-current").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, uploaded ${fw.uploaded})` : "No firmware offered.";
-  $("#ingest-example").textContent = `curl -X POST ${location.origin}/api/ingest/reading \\\n  -H "Authorization: Bearer ${sec.device_token || "<token>"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"words": 1200}'`;
+  drawBattery(t.battery_history || []);
+  const fw = S.status.firmware;
+  $("#fw-offered").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, ${fw.uploaded})` : "No firmware offered to the X4.";
 }
+function collectSettings() {
+  const st = structuredClone(S.settings), d = st.device;
+  d.orientation = $("#s-orientation").value; d.colors = +$("#s-colors").value;
+  d.gray_levels = $$("[data-g]").map(i => +i.value);
+  d.refresh_minutes = +$("#s-refresh").value;
+  d.quiet_hours = $("#s-quiet-off").checked ? "" : `${$("#s-quiet-from").value}-${$("#s-quiet-to").value}`;
+  d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
+  st.location = { name: $("#s-loc-name").value.trim(), latitude: +$("#s-lat").value, longitude: +$("#s-lon").value };
+  st.units = $("#s-units").value;
+  const list = v => v.split(",").map(x => x.trim()).filter(Boolean);
+  st.locale = {};
+  if (list($("#s-days").value).length === 7) st.locale.days = list($("#s-days").value);
+  if (list($("#s-months").value).length === 12) st.locale.months = list($("#s-months").value);
+  return st;
+}
+$("#save-settings").onclick = async () => {
+  try { S.settings = (await put("/api/settings", collectSettings())).settings; flash($("#settings-msg"), "saved"); refreshPreview(); }
+  catch (e) { flash($("#settings-msg"), e.message, "bad"); }
+};
+$("#s-fw-auto").onchange = () => $("#save-settings").click();
+$("#s-loc-go").onclick = async () => {
+  const q = $("#s-loc-q").value.trim(); if (!q) return;
+  const res = await json(`/api/geocode?q=${encodeURIComponent(q)}`);
+  $("#s-loc-results").innerHTML = res.map((r, i) => `<button class="small" data-geo="${i}">${esc(r.name)}, ${esc(r.admin || "")} ${esc(r.country || "")} · ${r.timezone}</button>`).join("") || `<span class="muted">Nothing found.</span>`;
+  $$("[data-geo]").forEach(b => b.onclick = () => { const r = res[+b.dataset.geo];
+    $("#s-loc-name").value = r.name; $("#s-lat").value = r.latitude; $("#s-lon").value = r.longitude; if (r.timezone) $("#s-tz").value = r.timezone;
+    $("#s-loc-results").innerHTML = ""; });
+};
+$("#s-loc-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#s-loc-go").click(); });
 function drawBattery(h) {
   if (h.length < 2) { $("#battery-graph").innerHTML = '<div class="help">Battery history appears after a few refreshes.</div>'; return; }
   const W = 420, H = 90, t0 = h[0][0], t1 = h[h.length - 1][0] || t0 + 1;
   const pts = h.map(([t, p]) => `${((t - t0) / (t1 - t0 || 1) * W).toFixed(1)},${(H - p / 100 * H).toFixed(1)}`).join(" ");
   const days = (t1 - t0) / 86400, drop = h[0][1] - h[h.length - 1][1];
   const est = days > 0.5 && drop > 1 ? ` · about ${Math.round(h[h.length - 1][1] / (drop / days))} days left at this rate` : "";
-  $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px">
-    <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg>
-    <div class="help">${days.toFixed(1)} days shown${est}</div>`;
+  $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg><div class="help">${days.toFixed(1)} days shown${est}</div>`;
 }
 $("#new-token").onclick = async () => {
-  if (!confirm("Generate a new device token? The X4 will need the new one (hold POWER → WiFi setup).")) return;
+  if (!confirm("Generate a new device token? The X4 will need it (hold POWER → WiFi setup).")) return;
   const t = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("");
-  await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device_token: t }) });
+  await put("/api/secrets", { device_token: t }); loadDevice();
+};
+$("#fw-check").onclick = async () => {
+  $("#fw-latest").textContent = "Checking…";
+  const r = await json("/api/firmware/latest");
+  if (r.error) { $("#fw-latest").innerHTML = `<div class="msg bad">${esc(r.error)}</div>`; $("#fw-fetch").disabled = true; return; }
+  $("#fw-latest").innerHTML = `Latest release: <b>${esc(r.version)}</b> (${esc((r.published || "").slice(0, 10))})` + (r.newer ? "" : " · already offered");
+  $("#fw-fetch").disabled = !r.newer;
+};
+$("#fw-fetch").onclick = async () => {
+  try { const r = await json("/api/firmware/fetch", { method: "POST" }); $("#fw-msg").innerHTML = `<div class="msg good">Firmware ${esc(r.version)} downloaded; the X4 installs it on its next wake.</div>`; }
+  catch (e) { $("#fw-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
   loadDevice();
 };
 $("#fw-upload").onclick = async () => {
   const f = $("#fw-file").files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
-  try {
-    const r = await (await api("/api/firmware", { method: "POST", body: fd })).json();
-    $("#fw-msg").innerHTML = `<div class="msg good">Version ${esc(r.version)} will be installed on the X4's next wake.</div>`;
-  } catch (e) { $("#fw-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+  try { const r = await json("/api/firmware", { method: "POST", body: fd }); $("#fw-msg").innerHTML = `<div class="msg good">Version ${esc(r.version)} offered to the X4.</div>`; }
+  catch (e) { $("#fw-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
   loadDevice();
 };
-$("#fw-delete").onclick = async () => { await api("/api/firmware", { method: "DELETE" }); loadDevice(); };
+$("#fw-delete").onclick = async () => { await json("/api/firmware", { method: "DELETE" }); loadDevice(); };
 
-// ---------------------------------------------------------------- art finder
-const collection = [];
-function renderCollection() {
-  $("#art-yaml").textContent = "items:\n" + (collection.length ? collection.map(c => `  - "${c.ref}"   # ${c.title}`).join("\n") : "  []");
+// ------------------------------------------------------------------ art
+const ART_W = 772, ART_H = 434;
+async function loadArt() {
+  const r = await json("/api/art/collections");
+  S.collections = r.collections || {};
+  if (!S.col || !S.collections[S.col]) S.col = Object.keys(S.collections)[0] || null;
+  renderCollections();
 }
+async function saveCollections() { await put("/api/art/collections", { collections: S.collections }); }
+function renderCollections() {
+  $("#col-list").innerHTML = Object.entries(S.collections).map(([id, c]) => `<button class="${id === S.col ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">(${(c.items || []).length})</span></button>`).join("") || `<span class="muted">No collections yet.</span>`;
+  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; renderCollections(); });
+  const c = S.collections[S.col];
+  $("#col-title").textContent = c ? `${c.name || S.col}  ·  id: ${S.col}` : "";
+  const items = c?.items || [];
+  $("#col-items").innerHTML = items.map((it, i) => `<div class="card artitem"><img data-ai="${i}" alt="" loading="lazy">
+    <div class="help" style="margin-top:6px">${esc(it.title || it.ref)}</div>
+    <div class="row" style="margin-top:6px"><button class="small" data-mv="${i}:-1" ${i ? "" : "disabled"}>◀</button><button class="small" data-mv="${i}:1" ${i < items.length - 1 ? "" : "disabled"}>▶</button>
+      <span class="grow"></span><button class="small" data-ae="${i}">Edit</button><button class="small danger" data-rmi="${i}">✕</button></div></div>`).join("")
+    || `<p class="muted">Empty. Search below or upload your own images.</p>`;
+  items.forEach((it, i) => renderArtThumb(it, $(`[data-ai="${i}"]`)));
+  $$("[data-ae], [data-ai]").forEach(b => b.onclick = () => openArtEditor(+(b.dataset.ae ?? b.dataset.ai)));
+  $$("[data-rmi]").forEach(b => b.onclick = async () => { items.splice(+b.dataset.rmi, 1); await saveCollections(); renderCollections(); });
+  $$("[data-mv]").forEach(b => b.onclick = async () => { const [i, d] = b.dataset.mv.split(":").map(Number); [items[i], items[i + d]] = [items[i + d], items[i]]; await saveCollections(); renderCollections(); });
+}
+async function renderArtThumb(item, img) {
+  try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}&scale=0.5`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item }) });
+        img.src = URL.createObjectURL(await r.blob()); }
+  catch (e) { img.alt = e.message; img.title = e.message; img.style.border = "1px solid var(--bad)"; }
+}
+$("#col-new").onclick = async () => {
+  const name = $("#col-new-name").value.trim(); if (!name) return;
+  let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
+  while (S.collections[id]) id += "-2";
+  S.collections[id] = { name, items: [] }; S.col = id; $("#col-new-name").value = "";
+  await saveCollections(); renderCollections();
+};
+$("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = prompt("Collection name", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
+$("#col-delete").onclick = async () => { if (!S.col || !confirm(`Delete the collection "${S.collections[S.col].name || S.col}"?`)) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
 $("#art-go").onclick = async () => {
   const q = $("#art-q").value.trim(); if (!q) return;
   $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
   try {
-    const r = await (await api(`/api/art/search?source=${$("#art-source").value}&q=${encodeURIComponent(q)}`)).json();
-    $("#art-results").innerHTML = r.results.map((a, i) => `<div class="card"><img loading="lazy" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}">
-      <div><b>${esc(a.title)}</b></div><div class="muted">${esc(a.artist || "")} ${esc(a.date || "")}</div>
-      <button data-i="${i}" style="margin-top:6px;width:100%">Add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
-    document.querySelectorAll("#art-results [data-i]").forEach(b => b.onclick = () => {
-      const a = r.results[+b.dataset.i];
-      if (!collection.find(c => c.ref === a.ref)) collection.push({ ref: a.ref, title: (a.title || "").replace(/\n/g, " ").slice(0, 60) });
-      b.textContent = "Added"; renderCollection();
+    const r = await json(`/api/art/search?source=${$("#art-source").value}&q=${encodeURIComponent(q)}`);
+    $("#art-results").innerHTML = r.results.map((a, i) => `<div class="card"><img loading="lazy" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
+      <div style="margin-top:6px"><b>${esc(short(a.title, 60))}</b></div><div class="help">${esc(a.artist || "")} ${esc(a.date || "")}</div>
+      <button class="small" data-add="${i}" style="margin-top:6px;width:100%">Add to ${esc(S.collections[S.col]?.name || "collection")}</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
+    $$("[data-add]").forEach(b => b.onclick = async () => {
+      if (!S.col) { alert("Create a collection first."); return; }
+      const a = r.results[+b.dataset.add];
+      S.collections[S.col].items.push({ ref: a.ref });
+      await saveCollections(); b.textContent = "Added"; b.disabled = true; renderCollections();
     });
   } catch (e) { $("#art-results").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 };
 $("#art-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-go").click(); });
-$("#art-copy").onclick = () => navigator.clipboard.writeText($("#art-yaml").textContent);
-$("#art-clear").onclick = () => { collection.length = 0; renderCollection(); };
+$("#art-upload").onchange = async () => {
+  const f = $("#art-upload").files[0]; if (!f || !S.col) return;
+  const fd = new FormData(); fd.append("file", f);
+  try { const r = await json("/api/art/upload", { method: "POST", body: fd }); S.collections[S.col].items.push({ ref: r.ref }); await saveCollections(); renderCollections(); }
+  catch (e) { alert(e.message); }
+  $("#art-upload").value = "";
+};
 
-// ---------------------------------------------------------------- boot
-window.addEventListener("resize", () => refreshPreview());
+// artwork editor
+const SLIDERS = [["brightness", 0.5, 1.6, 0.01, 1.05], ["contrast", 0.5, 2.0, 0.01, 1.1], ["gamma", 0.4, 2.2, 0.01, 1.0], ["sharpness", 0, 3, 0.05, 1.2]];
+$("#ae-sliders").innerHTML = SLIDERS.map(([k, mn, mx, st]) => `<div class="slider"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-adj="${k}"><span class="muted" data-val="${k}"></span></div>`).join("");
+function openArtEditor(i) {
+  const it = JSON.parse(JSON.stringify(S.collections[S.col].items[i]));
+  S.edit = { i, item: it };
+  const adj = Object.assign({ brightness: 1.05, contrast: 1.1, gamma: 1.0, sharpness: 1.2, filter: "none", autocontrast: true }, it.adjust || {});
+  SLIDERS.forEach(([k]) => { $(`[data-adj=${k}]`).value = adj[k]; $(`[data-val=${k}]`).textContent = (+adj[k]).toFixed(2); });
+  $("#ae-filter").value = adj.filter; $("#ae-auto").checked = adj.autocontrast !== false;
+  $("#ae-dither").value = it.dither || "floyd"; $("#ae-fit").value = it.fit || "contain"; $("#ae-caption").value = it.caption || "auto";
+  $("#ae-t").value = it.title || ""; $("#ae-a").value = it.artist || ""; $("#ae-d").value = it.date || ""; $("#ae-m").value = it.museum || "";
+  $("#ae-title").textContent = it.title || it.ref;
+  $("#ae-src").src = `/api/art/source.jpg?ref=${encodeURIComponent(it.ref)}`;
+  $("#ae-src").onload = drawCrop;
+  $("#modal").classList.add("open");
+  aePreview();
+}
+function aeCollect() {
+  const it = S.edit.item;
+  it.adjust = { filter: $("#ae-filter").value, autocontrast: $("#ae-auto").checked };
+  SLIDERS.forEach(([k]) => { it.adjust[k] = +$(`[data-adj=${k}]`).value; $(`[data-val=${k}]`).textContent = it.adjust[k].toFixed(2); });
+  it.dither = $("#ae-dither").value; it.fit = $("#ae-fit").value; it.caption = $("#ae-caption").value;
+  for (const [k, sel] of [["title", "#ae-t"], ["artist", "#ae-a"], ["date", "#ae-d"], ["museum", "#ae-m"]]) { const v = $(sel).value.trim(); if (v) it[k] = v; else delete it[k]; }
+  return it;
+}
+let aeTimer = null;
+function aePreview() {
+  clearTimeout(aeTimer);
+  aeTimer = setTimeout(async () => {
+    $("#ae-status").textContent = "rendering…";
+    try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item: aeCollect() }) });
+          $("#ae-preview").src = URL.createObjectURL(await r.blob()); $("#ae-status").textContent = ""; }
+    catch (e) { $("#ae-status").textContent = e.message; }
+  }, 350);
+}
+$$("#modal select, #modal input").forEach(el => el.addEventListener("input", aePreview));
+$("#ae-cancel").onclick = () => $("#modal").classList.remove("open");
+$("#ae-save").onclick = async () => { S.collections[S.col].items[S.edit.i] = aeCollect(); await saveCollections(); $("#modal").classList.remove("open"); renderCollections(); };
+$("#ae-rot-l").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 270) % 360; aePreview(); };
+$("#ae-rot-r").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 90) % 360; aePreview(); };
+$("#ae-crop-reset").onclick = () => { delete S.edit.item.crop; drawCrop(); aePreview(); };
+function drawCrop() {
+  const box = $("#crop-box"), c = S.edit?.item.crop, img = $("#ae-src");
+  if (!c) { box.hidden = true; return; }
+  box.hidden = false;
+  Object.assign(box.style, { left: c[0] * img.clientWidth + "px", top: c[1] * img.clientHeight + "px",
+    width: (c[2] - c[0]) * img.clientWidth + "px", height: (c[3] - c[1]) * img.clientHeight + "px" });
+}
+(() => {
+  const wrap = $("#crop-wrap"); let start = null;
+  const pos = e => { const r = $("#ae-src").getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  wrap.addEventListener("pointerdown", e => { e.preventDefault(); start = pos(e); wrap.setPointerCapture(e.pointerId); });
+  wrap.addEventListener("dragstart", e => e.preventDefault());
+  wrap.addEventListener("pointermove", e => { if (!start) return; const p = pos(e);
+    S.edit.item.crop = [Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1])].map(v => +v.toFixed(4)); drawCrop(); });
+  wrap.addEventListener("pointerup", () => { if (!start) return; start = null;
+    const c = S.edit.item.crop; if (c && (c[2] - c[0] < 0.03 || c[3] - c[1] < 0.03)) delete S.edit.item.crop; drawCrop(); aePreview(); });
+})();
+
+// ------------------------------------------------------------------ widgets
+async function loadWidgets() {
+  const r = await json("/api/widgets");
+  $("#plugin-errors").innerHTML = Object.entries(r.errors || {}).map(([f, t]) => `<div class="msg bad"><b>${esc(f)}</b>\n${esc(t)}</div>`).join("");
+  $("#widget-cards").innerHTML = r.widgets.map(w => {
+    const opts = Object.entries(w.options || {});
+    const snippet = `  - type: ${w.name}\n    area: [0, 0, 6, 4]` + (opts.length ? `\n    options:\n` + opts.slice(0, 3).map(([k, o]) => `      ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "");
+    return `<div class="card"><h3>${esc(w.title)} <code>${esc(w.name)}</code></h3>
+      <div class="muted" style="font-size:12px">${w.origin === "builtin" ? "built in" : "plugin: " + esc(w.origin)}${w.secrets?.length ? " · needs " + w.secrets.map(esc).join(", ") : ""}</div>
+      <p>${esc(w.description)}</p>
+      ${opts.length ? `<table><tr><th>option</th><th>default</th><th></th></tr>${opts.map(([k, o]) => `<tr><td><code>${esc(k)}</code></td><td><code>${esc(short(JSON.stringify(o.default)))}</code></td><td>${esc(o.help || "")}</td></tr>`).join("")}</table>` : ""}
+      <button class="small" style="margin-top:8px" data-snippet="${esc(snippet)}">Copy YAML snippet</button></div>`;
+  }).join("");
+  $$("[data-snippet]").forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.snippet); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy YAML snippet", 1200); });
+}
+
+// ------------------------------------------------------------------ secrets
+async function loadSecrets() {
+  const r = await json("/api/secrets");
+  $("#secret-fields").innerHTML = r.secrets.map(s => `
+    <div class="field"><label class="f">${esc(s.name)} ${s.secret ? (s.set ? `<span class="chip good">set ${esc(s.preview)}</span>` : `<span class="chip">not set</span>`) : ""}</label>
+      <input type="${s.secret ? "password" : "text"}" data-secret="${esc(s.name)}" data-plain="${s.secret ? "" : "1"}" value="${s.secret ? "" : esc(s.value)}"
+        ${s.from_env ? `disabled placeholder="from environment variable ${esc(s.env)}"` : (s.secret && s.set ? `placeholder="unchanged"` : "")}>
+      <div class="help">${esc(s.help)}</div></div>`).join("");
+}
+$("#save-secrets").onclick = async () => {
+  const body = {};
+  $$("[data-secret]").forEach(i => { if (i.disabled) return; if (i.dataset.plain || i.value) body[i.dataset.secret] = i.value; });
+  try { await put("/api/secrets", body); flash($("#secrets-msg"), "saved"); loadSecrets(); refreshPreview(); }
+  catch (e) { flash($("#secrets-msg"), e.message, "bad"); }
+};
+$("#add-secret").onclick = async () => {
+  const n = $("#new-secret-name").value.trim(), v = $("#new-secret-value").value;
+  if (!n || !v) return;
+  await put("/api/secrets", { [n]: v }); $("#new-secret-name").value = $("#new-secret-value").value = ""; loadSecrets();
+};
+
+// ------------------------------------------------------------------ boot
 (async () => {
-  await loadConfig();
-  await loadStatus();
-  refreshPreview();
+  await loadSettings();
+  await renderDashboards();
   setInterval(loadStatus, 30000);
 })();
 </script>

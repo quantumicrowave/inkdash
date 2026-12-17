@@ -42,7 +42,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -51,7 +51,8 @@ static const char INKDASH_FW_MARKER[] = "INKDASH_FW_VERSION=" FW_VERSION ";";
 // ---- tuning ---------------------------------------------------------------
 static constexpr uint32_t FRAME_BYTES = 800 / 8 * 480;  // 48000: one 1-bit plane
 static constexpr uint32_t GRAY_FRAME_BYTES = 3 * FRAME_BYTES;  // B/W base + LSB + MSB planes (4 grays)
-static constexpr uint8_t SLOTS = 4;
+static constexpr uint8_t SLOTS = 4;        // front buttons
+static constexpr uint8_t CACHE_SLOTS = 5;  // + one for a scheduled dashboard that has no button
 static constexpr uint32_t INTERACTIVE_TIMEOUT_MS = 45000;
 static constexpr uint32_t WIFI_TIMEOUT_MS = 12000;
 static constexpr uint32_t DEFAULT_SLEEP_S = 1800;
@@ -72,12 +73,17 @@ FbGfx gfx(display);
 Preferences prefs;
 
 // ---- state kept across deep sleep (RTC memory) ----------------------------
+enum class Status : uint8_t { None, Asleep, Awake, Loading, Offline };
+
 struct RtcState {
   uint32_t magic;
-  uint8_t slot;
+  uint8_t slot;  // dashboard on screen: 0-3 = front button, 4 = scheduled (no button)
   uint8_t slotCount;
-  int16_t page[SLOTS];
-  char etag[SLOTS][40];
+  int16_t page[CACHE_SLOTS];
+  char etag[CACHE_SLOTS][40];
+  char names[SLOTS][24];  // dashboard names per button, for the status line
+  bool grayOnScreen;
+  Status status;  // what the status line in the top corner currently shows
   uint32_t sleepS;
   uint8_t sinceFull;
   uint8_t failures;
@@ -85,7 +91,7 @@ struct RtcState {
   uint8_t wifiBssid[6];
   bool onScreenIsDash;  // false when a menu/error screen is showing
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D01;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D02;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -248,7 +254,104 @@ static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
   f.close();
   if (!shown) refresh(mode);  // 1-bit frame, or the panel can't do 4 grays: show the B/W plane
   st.onScreenIsDash = true;
+  st.grayOnScreen = shown;
+  st.status = Status::None;  // the server keeps the status corner blank
   return true;
+}
+
+// ---- status line -------------------------------------------------------------------
+// A small strip in the top-right corner (as held) shows whether the X4 is asleep,
+// awake or loading. It is redrawn with a windowed update, which on the SSD1677
+// keeps the gray tones of the rest of the screen.
+static constexpr int16_t STATUS_W = 264, STATUS_H = 20;
+
+static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_t& x, uint16_t& y, uint16_t& w,
+                         uint16_t& h) {
+  int16_t xs[2] = {lx, static_cast<int16_t>(lx + lw - 1)}, ys[2] = {ly, static_cast<int16_t>(ly + lh - 1)};
+  int16_t minx = 799, miny = 479, maxx = 0, maxy = 0;
+  for (int16_t cx : xs)
+    for (int16_t cy : ys) {
+      int16_t px, py;
+      switch (gfxRotation()) {
+        case 1: px = cy; py = 479 - cx; break;
+        case 2: px = 799 - cx; py = 479 - cy; break;
+        case 3: px = 799 - cy; py = cx; break;
+        default: px = cx; py = cy; break;
+      }
+      minx = min(minx, px), maxx = max(maxx, px), miny = min(miny, py), maxy = max(maxy, py);
+    }
+  minx &= ~7;                     // windows start on a byte boundary
+  maxx = min<int16_t>(799, maxx | 7);
+  x = minx, y = miny, w = maxx - minx + 1, h = maxy - miny + 1;
+}
+
+static void drawStatus(Status s, const String& text = String()) {
+  if (!st.onScreenIsDash) return;
+  if (s == st.status && text.isEmpty()) return;
+  if (st.grayOnScreen && !display.canUpdateGrayscaleWindow()) return;  // would wipe the grays
+  gfx.setRotation(gfxRotation());
+  const int16_t lx = gfx.width() - STATUS_W, ly = 0;
+  gfx.fillRect(lx, ly, STATUS_W, STATUS_H, 0);
+  const int16_t cx = gfx.width() - 12, cy = 10;
+  switch (s) {
+    case Status::Asleep:  // crescent moon
+      gfx.fillCircle(cx, cy, 6, 1);
+      gfx.fillCircle(cx + 3, cy - 2, 5, 0);
+      break;
+    case Status::Awake:  // open eye: ring with a pupil
+      gfx.drawCircle(cx, cy, 6, 1);
+      gfx.fillCircle(cx, cy, 2, 1);
+      break;
+    case Status::Loading:  // three dots
+      for (int i = -1; i <= 1; i++) gfx.fillCircle(cx + i * 5, cy, 2, 1);
+      break;
+    case Status::Offline:  // cross
+      gfx.drawLine(cx - 5, cy - 5, cx + 5, cy + 5, 1);
+      gfx.drawLine(cx - 5, cy + 5, cx + 5, cy - 5, 1);
+      break;
+    default:
+      break;
+  }
+  if (!text.isEmpty()) {
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.setTextColor(1);
+    int16_t bx, by;
+    uint16_t bw, bh;
+    gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
+    gfx.setCursor(gfx.width() - 26 - bw - bx, 15);
+    gfx.print(text);
+  }
+  uint16_t x, y, w, h;
+  physicalRect(lx, ly, STATUS_W, STATUS_H, x, y, w, h);
+  if (st.grayOnScreen) {
+    if (!display.displayGrayscaleWindow(x, y, w, h)) return;
+  } else {
+    display.displayWindow(x, y, w, h);
+  }
+  st.status = s;
+}
+
+static String slotName(uint8_t slot) {
+  if (slot < SLOTS && st.names[slot][0]) return String(st.names[slot]);
+  return slot < SLOTS ? String("Dashboard ") + (slot + 1) : String("Scheduled");
+}
+
+static void parseSlotNames(const String& hdr) {
+  // "Today|Reading|..." with %XX escapes
+  uint8_t i = 0;
+  String cur;
+  for (size_t k = 0; k <= hdr.length() && i < SLOTS; k++) {
+    const char c = k < hdr.length() ? hdr[k] : '|';
+    if (c == '|') {
+      strlcpy(st.names[i++], cur.c_str(), sizeof(st.names[0]));
+      cur = "";
+    } else if (c == '%' && k + 2 < hdr.length()) {
+      cur += static_cast<char>(strtol(hdr.substring(k + 1, k + 3).c_str(), nullptr, 16));
+      k += 2;
+    } else {
+      cur += c;
+    }
+  }
 }
 
 // ---- networking ----------------------------------------------------------------
@@ -332,7 +435,8 @@ static void maybeUpdateFirmware(const String& advertised) {
   }
 }
 
-static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::RefreshMode mode) {
+static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::RefreshMode mode,
+                              bool redirected = false) {
   if (serverUrl.isEmpty()) return FetchResult::Failed;
   WiFiClient* client = makeClient();
   HTTPClient http;
@@ -348,18 +452,36 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   http.addHeader("Authorization", "Bearer " + deviceToken);
   const bool haveCache = LittleFS.exists(cachePath(slot));
   if (st.etag[slot][0] && haveCache) http.addHeader("If-None-Match", st.etag[slot]);
-  static const char* hdrs[] = {"ETag", "X-Sleep", "X-Slot-Count", "X-Page", "X-Refresh", "X-Firmware", "X-Orientation"};
-  http.collectHeaders(hdrs, 7);
+  static const char* hdrs[] = {"ETag",      "X-Sleep",       "X-Slot-Count", "X-Page",   "X-Refresh",
+                               "X-Firmware", "X-Orientation", "X-Slot",       "X-Slot-Names", "Location"};
+  http.collectHeaders(hdrs, 10);
 
   const int code = http.GET();
   FetchResult result = FetchResult::Failed;
 
+  // http:// entered but the server (e.g. SWAG) redirects to https://: switch for good.
+  if ((code == 301 || code == 302 || code == 307 || code == 308) && !redirected &&
+      http.header("Location").startsWith("https://") && serverUrl.startsWith("http://")) {
+    String loc = http.header("Location");
+    const int api = loc.indexOf("/api/");
+    if (api > 0) {
+      serverUrl = loc.substring(0, api);
+      saveSettings(serverUrl, deviceToken);
+    }
+    http.end();
+    delete client;
+    return api > 0 ? fetchFrame(slot, userInitiated, mode, true) : FetchResult::Failed;
+  }
+
+  uint8_t target = slot;  // the server may answer with another dashboard (schedule, button hold)
   if (code == 200 || code == 304) {
+    if (http.hasHeader("X-Slot")) target = constrain(http.header("X-Slot").toInt(), 0L, (long)CACHE_SLOTS - 1);
+    if (http.hasHeader("X-Slot-Names")) parseSlotNames(http.header("X-Slot-Names"));
     const long sleepS = http.header("X-Sleep").toInt();
     if (sleepS > 0) st.sleepS = constrain(sleepS, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
     const long slots = http.header("X-Slot-Count").toInt();
     if (slots > 0) st.slotCount = min<long>(slots, SLOTS);
-    if (http.hasHeader("X-Page")) st.page[slot] = http.header("X-Page").toInt();
+    if (http.hasHeader("X-Page")) st.page[target] = http.header("X-Page").toInt();
     setOrientation(http.header("X-Orientation"));
     const String hint = http.header("X-Refresh");
     if (hint == "full") mode = EInkDisplay::FULL_REFRESH;
@@ -370,7 +492,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES)) {
     // Download into a temporary file first: a dropped connection never leaves a
     // half-drawn screen or a corrupt cache entry.
-    const String tmp = cachePath(slot) + ".tmp";
+    const String tmp = cachePath(target) + ".tmp";
     File f = LittleFS.open(tmp, "w");
     WiFiClient* stream = http.getStreamPtr();
     static uint8_t chunk[2048];
@@ -389,16 +511,21 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
     }
     if (f) f.close();
     if (got == (size_t)size) {
-      LittleFS.remove(cachePath(slot));
-      LittleFS.rename(tmp, cachePath(slot));
+      LittleFS.remove(cachePath(target));
+      LittleFS.rename(tmp, cachePath(target));
       const String etag = http.header("ETag");
-      strlcpy(st.etag[slot], etag.c_str(), sizeof(st.etag[slot]));
-      if (showCached(slot, mode)) result = FetchResult::Updated;
+      strlcpy(st.etag[target], etag.c_str(), sizeof(st.etag[target]));
+      st.slot = target;
+      if (showCached(target, mode)) result = FetchResult::Updated;
     } else {
       LittleFS.remove(tmp);
     }
   } else if (code == 304) {
     result = FetchResult::Unchanged;
+    if (target != st.slot || !st.onScreenIsDash) {  // e.g. the schedule switched to a cached dashboard
+      st.slot = target;
+      if (showCached(target, mode)) result = FetchResult::Updated;
+    }
   } else if (code == 401 || code == 403) {
     messageScreen("Not authorised", "The server rejected this", "device token.", "Hold POWER > WiFi setup", "to change it.");
   }
@@ -415,6 +542,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
+  drawStatus(Status::Asleep);
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
 
@@ -570,6 +698,7 @@ static void interactive(bool wokeByPower) {
     }
   }
   input.update();
+  drawStatus(Status::Loading, WiFi.status() == WL_CONNECTED ? "awake" : "awake - connecting");
 
   bool pendingFetch = true;  // the user woke the device: show fresh data
   uint32_t lastActivity = millis();
@@ -578,6 +707,7 @@ static void interactive(bool wokeByPower) {
   bool wifiRemembered = false;
 
   uint8_t front[SLOTS];
+  String pendingLabel = "updating";
 
   while (millis() - lastActivity < INTERACTIVE_TIMEOUT_MS) {
     input.update();
@@ -586,21 +716,29 @@ static void interactive(bool wokeByPower) {
     for (uint8_t i = 0; i < SLOTS; i++) {
       if (!input.wasPressed(front[i])) continue;
       lastActivity = millis();
-      if (i >= st.slotCount) break;  // no dashboard on that button
+      if (i >= st.slotCount) break;
+      pendingLabel = slotName(i);
+      // immediate feedback in the corner, then the cached copy while fresh data loads
+      drawStatus(Status::Loading, pendingLabel + (WiFi.status() == WL_CONNECTED ? "" : " - connecting"));
       if (i != st.slot) {
         st.slot = i;
-        showCached(i, EInkDisplay::FAST_REFRESH);  // instant, may be stale
+        st.page[i] = 0;
+        if (showCached(i, EInkDisplay::FAST_REFRESH)) drawStatus(Status::Loading, pendingLabel + " - updating");
       }
       pendingFetch = true;
     }
     if (input.wasPressed(prevPageButton())) {
       st.page[st.slot]--;
       pendingFetch = true;
+      pendingLabel = "previous";
+      drawStatus(Status::Loading, "previous");
       lastActivity = millis();
     }
     if (input.wasPressed(nextPageButton())) {
       st.page[st.slot]++;
       pendingFetch = true;
+      pendingLabel = "next";
+      drawStatus(Status::Loading, "next");
       lastActivity = millis();
     }
 
@@ -627,8 +765,14 @@ static void interactive(bool wokeByPower) {
         wifiRemembered = true;
       }
       pendingFetch = false;
-      fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
+      const FetchResult r = fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
       st.sinceFull++;
+      if (r == FetchResult::Failed) drawStatus(Status::Offline, "offline");
+      else drawStatus(Status::Awake, "awake");
+    }
+    if (pendingFetch && millis() - lastActivity > WIFI_TIMEOUT_MS && WiFi.status() != WL_CONNECTED) {
+      pendingFetch = false;
+      drawStatus(Status::Offline, "no WiFi");
     }
     delay(10);
   }

@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # firmware releases
   packages: write
 jobs:
   image:
@@ -39,3 +39,18 @@ jobs:
         with:
           name: firmware
           path: firmware/.pio/build/x4/firmware.bin
+      # One release per firmware version; the inkdash server finds the newest
+      # firmware-v* release and offers it to the X4 over WiFi.
+      - name: Publish firmware release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' firmware/src/main.cpp)
+          if gh release view "firmware-v$V" >/dev/null 2>&1; then
+            echo "firmware-v$V already released"
+          else
+            cp firmware/.pio/build/x4/firmware.bin "inkdash-x4-$V.bin"
+            gh release create "firmware-v$V" "inkdash-x4-$V.bin" --title "X4 firmware $V" \
+              --notes "Flash over USB (web flasher, Custom .bin at 0x10000), or let the inkdash server offer it over WiFi (Device tab)."
+          fi

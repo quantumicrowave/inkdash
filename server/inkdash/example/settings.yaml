@@ -1,0 +1,21 @@
+# inkdash settings: edited on the Device and Schedule tabs (hand edits work too).
+device:
+  orientation: landscape        # landscape = buttons on the right; landscape_flipped = on the left
+  colors: 4                     # 4 grays, or 2 for black/white (faster button presses)
+  gray_levels: [0, 85, 170, 255]
+  refresh_minutes: 30
+  quiet_hours: "00:30-07:00"
+  timezone: Europe/Madrid
+  manual_hold_minutes: 30       # after a button press, keep that dashboard this long before the schedule resumes
+  firmware_auto_update: false
+  firmware_repo: quantumicrowave/xteink-dashboard
+location:
+  name: Madrid
+  latitude: 40.4168
+  longitude: -3.7038
+units: metric
+locale: {}
+# Dashboards on the four front buttons (ids of files in /config/dashboards)
+slots: [today, reading, highlights, art]
+# What to show on timed refreshes, first match wins. Nothing matching: the last dashboard stays.
+schedule: []

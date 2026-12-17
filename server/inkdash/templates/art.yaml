@@ -1,0 +1,10 @@
+name: Art
+description: "A different artwork from your Favourites collection every day, with its museum label."
+tags: [art]
+refresh: full
+refresh_minutes: 180
+grid: [1, 1]
+style: {padding: 14}
+widgets:
+  - type: art
+    options: {collection: favourites, rotate: daily}

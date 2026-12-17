@@ -1,0 +1,8 @@
+name: Weather
+description: "The full forecast across the whole screen."
+tags: [weather]
+grid: [1, 1]
+style: {padding: 20}
+widgets:
+  - type: weather
+    options: {variant: full}

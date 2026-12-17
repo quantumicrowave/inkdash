@@ -15,13 +15,13 @@ def battery_icon(pct: int | None) -> str:
 class Header(Widget):
     name = "header"
     title = "Header"
-    description = "Today's date, optional title, the X4's battery and when this frame was drawn."
+    description = "Today's date, an optional title (defaults to your location) and the X4's battery."
     options = {
         "title": {"default": "", "help": "Text shown under the date (defaults to the location name)."},
         "date_format": {"default": "%A", "help": "strftime format of the big line."},
         "sub_format": {"default": "%-d %B", "help": "strftime format of the small line."},
         "show_battery": {"default": True, "type": "bool"},
-        "show_updated": {"default": True, "type": "bool", "help": "Show the time this frame was rendered."},
+        "show_updated": {"default": False, "type": "bool", "help": "Show the time this frame was rendered."},
     }
     ttl = 3600
 
