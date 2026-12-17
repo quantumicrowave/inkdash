@@ -83,15 +83,16 @@ After that, updates come over WiFi: on the X4, open the menu → *Firmware* (it 
 
 ### Buttons and the status corner
 
-The top-right corner of the screen, as you hold it, always tells you the X4's state:
+The top-right corner of the screen, as you hold it, shows the X4's state with an icon, never words:
 
 | Corner | Means |
 |---|---|
 | moon | **Asleep.** Press POWER first |
-| eye | Awake: the buttons work for 45 s after the last press |
-| three dots | Busy (connecting, loading); the buttons are already read |
-| ✕ "no WiFi" | The X4 couldn't join your WiFi |
-| ✕ "no server" | WiFi works, but the server didn't answer (down, wrong URL, or a rejected token) |
+| eye | Awake: the buttons work, from the SD card, for 45 s after the last press |
+| WiFi | Awake and connected (after *Sync now*, for instance) |
+| ! | What you pressed for isn't there: a frame not on the card yet, or an empty button |
+
+Working without WiFi is normal, so nothing marks it. When a sync goes wrong, the menu's *Sync now* and the Device tab's wake log say what happened.
 
 On a gray frame the corner is drawn into the picture and the whole screen refreshes, because the X4's panel can't update a small window without losing the grays, so waking up doesn't redraw at once: the buttons work immediately and the corner changes with the first new frame. On a black-and-white dashboard only the corner flashes.
 

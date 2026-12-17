@@ -371,22 +371,19 @@ static bool readPlane(FsFile& f, uint8_t plane, uint8_t* dst) {
 static Status liveBadge = Status::Asleep;  // badge for frames drawn by the next fetch
 static String liveText;
 
-static void drawBadgeInto(Status s, const String& label) {
+// The corner badge: an icon, never words. Moon: asleep (the timer or a press wakes it).
+// Eye: awake, buttons work from the SD card. WiFi: awake and connected. "!": something
+// you asked for isn't there (a frame not on the card yet, an empty button); the menu and
+// the Device tab say more.
+static void drawBadgeInto(Status s, const String&) {
   if (s == Status::None) return;
   gfx.setRotation(gfxRotation());
-  gfx.setFont(&FreeSans9pt7b);
-  gfx.setTextColor(1);
-  // the icon says asleep / awake / busy by itself; only problems get words
-  const bool counter = s == Status::Loading && (label.startsWith("+") || label.startsWith("-"));
-  const String text = s == Status::Offline || counter ? label : String();
-  int16_t bx = 0, by = 0;
-  uint16_t bw = 0, bh = 0;
-  if (text.length()) gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
-  const int16_t w = 26 + (text.length() ? bw + 8 : 0), h = 20;
+  if (s == Status::Awake && WiFi.status() == WL_CONNECTED) s = Status::Loading;  // shown as WiFi
+  const int16_t w = 26, h = 20;
   const int16_t x = gfx.width() - w - 2, y = 1;
   gfx.fillRoundRect(x, y, w, h, 7, 0);  // white
   gfx.drawRoundRect(x, y, w, h, 7, 1);
-  const int16_t cx = x + w - 13, cy = y + h / 2;
+  const int16_t cx = x + w / 2, cy = y + h / 2;
   switch (s) {
     case Status::Asleep:  // crescent moon
       gfx.fillCircle(cx, cy, 6, 1);
@@ -396,19 +393,22 @@ static void drawBadgeInto(Status s, const String& label) {
       gfx.drawCircle(cx, cy, 6, 1);
       gfx.fillCircle(cx, cy, 2, 1);
       break;
-    case Status::Loading:  // three dots
-      for (int k = -1; k <= 1; k++) gfx.fillCircle(cx + k * 5, cy, 2, 1);
+    case Status::Loading: {  // WiFi: a dot and two arcs
+      const int16_t by = cy + 5;
+      gfx.fillCircle(cx, by - 1, 1, 1);
+      for (int r : {5, 6, 9, 10})
+        for (int deg = -135; deg <= -45; deg += 4) {
+          const float a = deg * 0.0174533f;
+          gfx.drawPixel(cx + lroundf(r * cosf(a)), by + lroundf(r * sinf(a)), 1);
+        }
       break;
-    case Status::Offline:  // cross
-      gfx.drawLine(cx - 5, cy - 5, cx + 5, cy + 5, 1);
-      gfx.drawLine(cx - 5, cy + 5, cx + 5, cy - 5, 1);
+    }
+    case Status::Offline:  // "!"
+      gfx.fillRect(cx - 1, cy - 6, 3, 8, 1);
+      gfx.fillRect(cx - 1, cy + 4, 3, 3, 1);
       break;
     default:
       break;
-  }
-  if (text.length()) {
-    gfx.setCursor(x + 9 - bx, y + 15);
-    gfx.print(text);
   }
 }
 
@@ -528,8 +528,8 @@ static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_
 
 // Changes the badge on the dashboard that is on screen.
 static void drawStatus(Status s, const String& label = String()) {
-  const bool counter = s == Status::Loading && (label.startsWith("+") || label.startsWith("-"));
-  const String text = s == Status::Offline || counter ? label : String();  // the icon says the rest
+  const String text;  // icons only
+  if (s == Status::Awake && WiFi.status() == WL_CONNECTED) s = Status::Loading;  // the WiFi icon
   liveBadge = s;
   liveText = text;
   if (!st.onScreenIsDash) return;
