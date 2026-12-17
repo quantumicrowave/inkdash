@@ -1,0 +1,672 @@
+// inkdash — Xteink X4 dashboard client.
+//
+// The device does three things: keep WiFi credentials and a server address,
+// fetch finished 800x480 1-bit frames from the server, and sleep. Everything
+// about what a dashboard shows lives on the server, so layouts and data
+// sources change without reflashing.
+//
+// Orientation comes from the server (device.orientation, default landscape with
+// the buttons on the right). Front buttons are numbered in reading order: top to
+// bottom in landscape, left to right in portrait.
+//   front 1..4   show dashboard slot 1..4 (press the current one again to refresh)
+//   side buttons previous / next page inside the current dashboard
+//   power short  go back to sleep now
+//   power hold   device menu (WiFi setup, refresh, info, power off)
+// From deep sleep only the power button can wake the device (the front and
+// side buttons sit on resistor-ladder ADC pins that cannot wake the ESP32-C3),
+// so: press power, then navigate. The device stays awake for
+// INTERACTIVE_TIMEOUT_MS after the last press, then sleeps.
+
+#include <Arduino.h>
+#include <BatteryMonitor.h>
+#include <BoardConfig.h>
+#include <EInkDisplay.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSansBold18pt7b.h>
+#include <HTTPClient.h>
+#include <HTTPUpdate.h>
+#include <InputManager.h>
+#include <LittleFS.h>
+#include <PowerManager.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <WiFiManager.h>
+#include <XteinkDetect.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
+#include <esp_wifi.h>
+
+#include "FbGfx.h"
+
+#ifndef FW_VERSION
+#define FW_VERSION "1.1.0"
+#endif
+// The server reads this marker out of an uploaded firmware.bin to learn its
+// version, so OTA never needs a hand-typed version number.
+static const char INKDASH_FW_MARKER[] = "INKDASH_FW_VERSION=" FW_VERSION ";";
+
+// ---- tuning ---------------------------------------------------------------
+static constexpr uint32_t FRAME_BYTES = 800 / 8 * 480;  // 48000: one 1-bit plane
+static constexpr uint32_t GRAY_FRAME_BYTES = 3 * FRAME_BYTES;  // B/W base + LSB + MSB planes (4 grays)
+static constexpr uint8_t SLOTS = 4;
+static constexpr uint32_t INTERACTIVE_TIMEOUT_MS = 45000;
+static constexpr uint32_t WIFI_TIMEOUT_MS = 12000;
+static constexpr uint32_t DEFAULT_SLEEP_S = 1800;
+static constexpr uint32_t MIN_SLEEP_S = 60;
+static constexpr uint32_t MAX_SLEEP_S = 24 * 3600;
+static constexpr uint32_t LONG_PRESS_MS = 1200;
+static constexpr uint8_t FULL_REFRESH_EVERY = 12;  // timer refreshes between full (de-ghosting) refreshes
+static constexpr const char* PORTAL_SSID = "inkdash-setup";
+
+// ---- hardware (Xteink X4 pinout) -----------------------------------------
+static constexpr int8_t EPD_SCLK = 8, EPD_MOSI = 10, EPD_CS = 21, EPD_DC = 4, EPD_RST = 5, EPD_BUSY = 6;
+static constexpr int8_t SPI_MISO = 7;
+static constexpr gpio_num_t BATTERY_LATCH = GPIO_NUM_13;  // HIGH keeps the battery connected
+
+EInkDisplay display(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
+InputManager input;
+FbGfx gfx(display);
+Preferences prefs;
+
+// ---- state kept across deep sleep (RTC memory) ----------------------------
+struct RtcState {
+  uint32_t magic;
+  uint8_t slot;
+  uint8_t slotCount;
+  int16_t page[SLOTS];
+  char etag[SLOTS][40];
+  uint32_t sleepS;
+  uint8_t sinceFull;
+  uint8_t failures;
+  uint8_t wifiChannel;
+  uint8_t wifiBssid[6];
+  bool onScreenIsDash;  // false when a menu/error screen is showing
+};
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D01;
+RTC_DATA_ATTR RtcState st;
+
+String serverUrl;
+String deviceToken;
+String orientation = "landscape";  // landscape | landscape_flipped | portrait | portrait_flipped
+
+// ---- small helpers ---------------------------------------------------------
+static uint16_t batteryPercent() {
+  static BatteryMonitor bat;
+  return bat.readPercentage();
+}
+static uint16_t batteryMv() {
+  static BatteryMonitor bat;
+  return bat.readMillivolts();
+}
+
+static void resetState() {
+  memset(&st, 0, sizeof(st));
+  st.magic = RTC_MAGIC;
+  st.slotCount = SLOTS;
+  st.sleepS = DEFAULT_SLEEP_S;
+}
+
+static String cachePath(uint8_t slot) { return String("/slot") + slot + ".bin"; }
+
+static void loadSettings() {
+  prefs.begin("inkdash", true);
+  serverUrl = prefs.getString("server", "");
+  deviceToken = prefs.getString("token", "");
+  orientation = prefs.getString("orient", "landscape");
+  prefs.end();
+  while (serverUrl.endsWith("/")) serverUrl.remove(serverUrl.length() - 1);
+}
+
+static void saveSettings(const String& server, const String& token) {
+  prefs.begin("inkdash", false);
+  prefs.putString("server", server);
+  prefs.putString("token", token);
+  prefs.end();
+}
+
+// ---- orientation -------------------------------------------------------------
+static uint8_t gfxRotation() {
+  if (orientation == "portrait") return 1;
+  if (orientation == "landscape_flipped") return 2;
+  if (orientation == "portrait_flipped") return 3;
+  return 0;  // landscape: panel native, buttons on the right
+}
+static bool buttonsOnSide() { return gfxRotation() == 0 || gfxRotation() == 2; }
+
+// Physical front buttons in reading order (slot 1..4) for the current orientation.
+static void frontButtons(uint8_t out[SLOTS]) {
+  static const uint8_t ltr[SLOTS] = {InputManager::BTN_BACK, InputManager::BTN_CONFIRM, InputManager::BTN_LEFT,
+                                     InputManager::BTN_RIGHT};
+  const bool reversed = gfxRotation() == 0 || gfxRotation() == 3;
+  for (uint8_t i = 0; i < SLOTS; i++) out[i] = ltr[reversed ? SLOTS - 1 - i : i];
+}
+// Side button that means "previous page" (the one nearer the top / left as held).
+static uint8_t prevPageButton() {
+  return (gfxRotation() == 2 || gfxRotation() == 3) ? InputManager::BTN_DOWN : InputManager::BTN_UP;
+}
+static uint8_t nextPageButton() {
+  return prevPageButton() == InputManager::BTN_UP ? InputManager::BTN_DOWN : InputManager::BTN_UP;
+}
+
+static void setOrientation(const String& o) {
+  if (o.isEmpty() || o == orientation) return;
+  if (o != "landscape" && o != "landscape_flipped" && o != "portrait" && o != "portrait_flipped") return;
+  orientation = o;
+  prefs.begin("inkdash", false);
+  prefs.putString("orient", o);
+  prefs.end();
+}
+
+// ---- display ----------------------------------------------------------------
+static void refresh(EInkDisplay::RefreshMode mode) {
+  display.displayBuffer(mode);
+}
+
+static void drawFooterLabels(const char* a, const char* b, const char* c, const char* d) {
+  // Four labels next to the four front buttons, in slot order.
+  const char* labels[4] = {a, b, c, d};
+  gfx.setFont(&FreeSans9pt7b);
+  const uint8_t r = gfxRotation();
+  for (int i = 0; i < 4; i++) {
+    if (!labels[i] || !*labels[i]) continue;
+    int16_t bx, by;
+    uint16_t bw, bh;
+    gfx.getTextBounds(labels[i], 0, 0, &bx, &by, &bw, &bh);
+    if (buttonsOnSide()) {
+      // a column of labels along the button edge (right for landscape, left when flipped)
+      const int16_t rowH = gfx.height() / 4;
+      const int16_t y = i * rowH + rowH / 2 + bh / 2;
+      const int16_t x = r == 0 ? gfx.width() - 16 - bw - bx : 16 - bx;
+      gfx.setCursor(x, y);
+      gfx.print(labels[i]);
+      if (i) gfx.drawFastHLine(r == 0 ? gfx.width() - 170 : 0, i * rowH, 170, 1);
+    } else {
+      const int16_t colW = gfx.width() / 4;
+      const int16_t y = r == 1 ? gfx.height() - 14 : 28;
+      gfx.setCursor(i * colW + (colW - bw) / 2 - bx, y);
+      gfx.print(labels[i]);
+    }
+  }
+  if (buttonsOnSide()) gfx.drawFastVLine(r == 0 ? gfx.width() - 172 : 171, 0, gfx.height(), 1);
+  else gfx.drawFastHLine(0, r == 1 ? gfx.height() - 36 : 40, gfx.width(), 1);
+}
+
+static void messageScreen(const char* title, const char* l1, const char* l2 = nullptr, const char* l3 = nullptr,
+                          const char* l4 = nullptr) {
+  gfx.setRotation(gfxRotation());
+  gfx.setTextColor(1);
+  gfx.clear();
+  gfx.setFont(&FreeSansBold18pt7b);
+  gfx.centered(title, buttonsOnSide() ? 100 : 120);
+  gfx.setFont(&FreeSans9pt7b);
+  int16_t y = buttonsOnSide() ? 170 : 200;
+  for (const char* l : {l1, l2, l3, l4}) {
+    if (!l) continue;
+    gfx.centered(l, y);
+    y += 34;
+  }
+  refresh(EInkDisplay::HALF_REFRESH);
+  st.onScreenIsDash = false;
+}
+
+static bool readPlane(File& f, uint8_t plane, uint8_t* dst) {
+  return f.seek(static_cast<uint32_t>(plane) * FRAME_BYTES) && f.read(dst, FRAME_BYTES) == FRAME_BYTES;
+}
+
+// Shows a cached frame. 1-bit frames are one plane; 4-gray frames carry a B/W
+// plane plus the absolute LSB/MSB planes (black 00, dark 01, light 10, white 11),
+// pushed through the framebuffer one plane at a time so no extra RAM is needed.
+static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
+  File f = LittleFS.open(cachePath(slot), "r");
+  if (!f) return false;
+  const size_t size = f.size();
+  uint8_t* fb = display.getFrameBuffer();
+  if ((size != FRAME_BYTES && size != GRAY_FRAME_BYTES) || !readPlane(f, 0, fb)) {
+    f.close();
+    return false;
+  }
+  bool shown = false;
+  if (size == GRAY_FRAME_BYTES && display.grayscaleCapabilities(freeink::GrayscaleMode::Absolute).supported() &&
+      display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute)) {
+    // SSD1677 shows nothing yet (one combined activation); UC8179 conditions with the B/W base.
+    if (readPlane(f, 1, fb)) {
+      display.copyGrayscaleLsbBuffers(fb);
+      if (readPlane(f, 2, fb)) {
+        display.copyGrayscaleMsbBuffers(fb);
+        display.displayGrayBuffer();
+        shown = true;
+      }
+    }
+    // Restore the B/W baseline in controller RAM and the framebuffer (also cancels
+    // an incomplete pass), so the next ordinary refresh starts from a known image.
+    readPlane(f, 0, fb);
+    display.cleanupGrayscaleBuffers(shown ? fb : nullptr);
+  }
+  f.close();
+  if (!shown) refresh(mode);  // 1-bit frame, or the panel can't do 4 grays: show the B/W plane
+  st.onScreenIsDash = true;
+  return true;
+}
+
+// ---- networking ----------------------------------------------------------------
+// WiFi.SSID() only reports the network while connected; the credentials saved by
+// the setup portal are read from the WiFi driver's NVS config instead.
+static String storedSsid() {
+  WiFi.mode(WIFI_STA);
+  wifi_config_t conf;
+  if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) return String();
+  return String(reinterpret_cast<const char*>(conf.sta.ssid));
+}
+
+static bool wifiConnect(bool blocking) {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  const String ssid = storedSsid();
+  const String psk = WiFi.psk();
+  if (ssid.length() && st.wifiChannel) {
+    WiFi.begin(ssid.c_str(), psk.c_str(), st.wifiChannel, st.wifiBssid);  // fast path: skip the scan
+  } else {
+    WiFi.begin();
+  }
+  if (!blocking) return false;
+  const uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < WIFI_TIMEOUT_MS) delay(50);
+  if (WiFi.status() != WL_CONNECTED && st.wifiChannel) {
+    // Router moved channel or AP changed: forget the hint and do a normal scan.
+    st.wifiChannel = 0;
+    WiFi.disconnect();
+    WiFi.begin();
+    const uint32_t s2 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - s2 < WIFI_TIMEOUT_MS) delay(50);
+  }
+  return WiFi.status() == WL_CONNECTED;
+}
+
+static void rememberWifi() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  st.wifiChannel = WiFi.channel();
+  memcpy(st.wifiBssid, WiFi.BSSID(), 6);
+}
+
+static bool hasStoredWifi() { return storedSsid().length() > 0; }
+
+static WiFiClient* makeClient() {
+  if (serverUrl.startsWith("https://")) {
+    auto* c = new WiFiClientSecure();
+    // The server is your own, reached on your LAN or through SWAG. Certificate
+    // pinning would break on every Let's Encrypt renewal, so TLS here gives
+    // encryption without identity checks. Prefer the plain LAN URL.
+    c->setInsecure();
+    return c;
+  }
+  return new WiFiClient();
+}
+
+enum class FetchResult { Updated, Unchanged, Failed };
+
+static void maybeUpdateFirmware(const String& advertised) {
+  if (advertised.isEmpty() || advertised == FW_VERSION) return;
+  if (batteryPercent() < 30) return;
+  // Try each advertised version once; a broken image must not cause a boot loop.
+  prefs.begin("inkdash", false);
+  const String tried = prefs.getString("ota_tried", "");
+  if (tried == advertised) {
+    prefs.end();
+    return;
+  }
+  prefs.putString("ota_tried", advertised);
+  prefs.end();
+  messageScreen("Updating", ("Firmware " + advertised).c_str(), "Do not turn off");
+  WiFiClient* client = makeClient();
+  httpUpdate.rebootOnUpdate(true);
+  const String url = serverUrl + "/api/device/firmware?token=" + deviceToken;
+  const auto r = httpUpdate.update(*client, url);
+  delete client;
+  if (r == HTTP_UPDATE_FAILED) {
+    messageScreen("Update failed", httpUpdate.getLastErrorString().c_str(), "Continuing with", FW_VERSION);
+    delay(3000);
+  }
+}
+
+static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::RefreshMode mode) {
+  if (serverUrl.isEmpty()) return FetchResult::Failed;
+  WiFiClient* client = makeClient();
+  HTTPClient http;
+  String url = serverUrl + "/api/device/frame?slot=" + slot + "&page=" + st.page[slot] + "&bat=" + batteryPercent() +
+               "&mv=" + batteryMv() + "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&fmt=gray4&wake=" +
+               (userInitiated ? "button" : "timer");
+  if (!http.begin(*client, url)) {
+    delete client;
+    return FetchResult::Failed;
+  }
+  http.setTimeout(20000);
+  http.setReuse(false);
+  http.addHeader("Authorization", "Bearer " + deviceToken);
+  const bool haveCache = LittleFS.exists(cachePath(slot));
+  if (st.etag[slot][0] && haveCache) http.addHeader("If-None-Match", st.etag[slot]);
+  static const char* hdrs[] = {"ETag", "X-Sleep", "X-Slot-Count", "X-Page", "X-Refresh", "X-Firmware", "X-Orientation"};
+  http.collectHeaders(hdrs, 7);
+
+  const int code = http.GET();
+  FetchResult result = FetchResult::Failed;
+
+  if (code == 200 || code == 304) {
+    const long sleepS = http.header("X-Sleep").toInt();
+    if (sleepS > 0) st.sleepS = constrain(sleepS, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
+    const long slots = http.header("X-Slot-Count").toInt();
+    if (slots > 0) st.slotCount = min<long>(slots, SLOTS);
+    if (http.hasHeader("X-Page")) st.page[slot] = http.header("X-Page").toInt();
+    setOrientation(http.header("X-Orientation"));
+    const String hint = http.header("X-Refresh");
+    if (hint == "full") mode = EInkDisplay::FULL_REFRESH;
+    else if (hint == "half" && mode == EInkDisplay::FAST_REFRESH) mode = EInkDisplay::HALF_REFRESH;
+  }
+
+  const int size = http.getSize();
+  if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES)) {
+    // Download into a temporary file first: a dropped connection never leaves a
+    // half-drawn screen or a corrupt cache entry.
+    const String tmp = cachePath(slot) + ".tmp";
+    File f = LittleFS.open(tmp, "w");
+    WiFiClient* stream = http.getStreamPtr();
+    static uint8_t chunk[2048];
+    size_t got = 0;
+    uint32_t lastData = millis();
+    while (f && got < (size_t)size && millis() - lastData < 10000) {
+      const int avail = stream->available();
+      if (avail > 0) {
+        const size_t n = stream->readBytes(chunk, min<size_t>(min<size_t>(avail, sizeof(chunk)), size - got));
+        if (f.write(chunk, n) != n) break;
+        got += n;
+        lastData = millis();
+      } else {
+        delay(2);
+      }
+    }
+    if (f) f.close();
+    if (got == (size_t)size) {
+      LittleFS.remove(cachePath(slot));
+      LittleFS.rename(tmp, cachePath(slot));
+      const String etag = http.header("ETag");
+      strlcpy(st.etag[slot], etag.c_str(), sizeof(st.etag[slot]));
+      if (showCached(slot, mode)) result = FetchResult::Updated;
+    } else {
+      LittleFS.remove(tmp);
+    }
+  } else if (code == 304) {
+    result = FetchResult::Unchanged;
+  } else if (code == 401 || code == 403) {
+    messageScreen("Not authorised", "The server rejected this", "device token.", "Hold POWER > WiFi setup", "to change it.");
+  }
+
+  const String fw = http.header("X-Firmware");
+  http.end();
+  delete client;
+  if (result != FetchResult::Failed) maybeUpdateFirmware(fw);
+  return result;
+}
+
+// ---- sleep -----------------------------------------------------------------
+[[noreturn]] static void goToSleep(uint32_t seconds) {
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  freeink::PowerManager::waitForPowerButtonRelease();
+  display.deepSleep();
+  freeink::PowerManager::powerDownRailsForSleep();
+
+  // Keep the battery MOSFET latched on so the RTC timer can wake us. (CrossPoint
+  // drives this LOW on sleep, which is a real power-off.)
+  gpio_hold_dis(BATTERY_LATCH);
+  gpio_set_direction(BATTERY_LATCH, GPIO_MODE_OUTPUT);
+  gpio_set_level(BATTERY_LATCH, 1);
+  gpio_hold_en(BATTERY_LATCH);
+
+  if (seconds > 0) esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);
+  freeink::PowerManager::armPowerButtonWakeup();
+  freeink::PowerManager::deepSleep();
+}
+
+[[noreturn]] static void powerOff() {
+  messageScreen("Off", "Hold POWER to turn on.");
+  WiFi.mode(WIFI_OFF);
+  freeink::PowerManager::waitForPowerButtonRelease();
+  display.deepSleep();
+  freeink::PowerManager::powerDownRailsForSleep();
+  // Drop the battery latch: true off on battery, wake only by power button.
+  gpio_hold_dis(BATTERY_LATCH);
+  gpio_set_direction(BATTERY_LATCH, GPIO_MODE_OUTPUT);
+  gpio_set_level(BATTERY_LATCH, 0);
+  gpio_hold_en(BATTERY_LATCH);
+  freeink::PowerManager::armPowerButtonWakeup();
+  freeink::PowerManager::deepSleep();
+}
+
+// ---- WiFi / server setup portal ---------------------------------------------
+static void runSetupPortal() {
+  messageScreen("Setup", "1. Join WiFi network", PORTAL_SSID, "2. Open http://192.168.4.1", "3. Pick WiFi, enter server + token");
+
+  WiFiManager wm;
+  wm.setDebugOutput(false);
+  wm.setConfigPortalTimeout(600);
+  wm.setTitle("inkdash");
+  WiFiManagerParameter pServer("server", "Server URL (e.g. http://192.168.1.20:8080)", serverUrl.c_str(), 120);
+  WiFiManagerParameter pToken("token", "Device token (from the inkdash web UI)", deviceToken.c_str(), 64);
+  wm.addParameter(&pServer);
+  wm.addParameter(&pToken);
+  bool saved = false;
+  wm.setSaveParamsCallback([&]() { saved = true; });
+  wm.setSaveConfigCallback([&]() { saved = true; });
+  wm.setBreakAfterConfig(true);
+
+  const bool ok = wm.startConfigPortal(PORTAL_SSID);
+  if (saved || ok) {
+    String s = pServer.getValue();
+    s.trim();
+    if (s.length() && !s.startsWith("http")) s = "http://" + s;
+    String t = pToken.getValue();
+    t.trim();
+    saveSettings(s, t);
+  }
+  resetState();
+  ESP.restart();
+}
+
+// ---- device menu --------------------------------------------------------------
+static void drawMenu() {
+  gfx.setRotation(gfxRotation());
+  gfx.setTextColor(1);
+  gfx.clear();
+  gfx.setFont(&FreeSansBold18pt7b);
+  gfx.setCursor(gfxRotation() == 2 ? 200 : 30, buttonsOnSide() ? 60 : 80);
+  gfx.print("inkdash");
+  gfx.setFont(&FreeSans9pt7b);
+  char line[96];
+  int16_t y = buttonsOnSide() ? 120 : 150;
+  const int16_t x0 = gfxRotation() == 2 ? 200 : 30;
+  auto row = [&](const char* k, const String& v) {
+    gfx.setCursor(x0, y);
+    gfx.print(k);
+    gfx.setCursor(x0 + 130, y);
+    gfx.print(v);
+    y += 32;
+  };
+  row("Firmware", FW_VERSION);
+  snprintf(line, sizeof line, "%u%%  (%u mV)", batteryPercent(), batteryMv());
+  row("Battery", line);
+  row("WiFi", WiFi.status() == WL_CONNECTED ? WiFi.SSID() + "  " + WiFi.RSSI() + " dBm" : String("not connected"));
+  row("IP", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("-"));
+  String srv = serverUrl.length() > 34 ? serverUrl.substring(0, 32) + ".." : serverUrl;
+  row("Server", srv.length() ? srv : String("(not set)"));
+  snprintf(line, sizeof line, "%u of %u  (page %d)", st.slot + 1, st.slotCount, st.page[st.slot]);
+  row("Dashboard", line);
+  snprintf(line, sizeof line, "every %lu min", (unsigned long)(st.sleepS / 60));
+  row("Refresh", line);
+  drawFooterLabels("Back", "WiFi setup", "Refresh", "Power off");
+  refresh(EInkDisplay::HALF_REFRESH);
+  st.onScreenIsDash = false;
+}
+
+// Returns when the user leaves the menu.
+static void runMenu() {
+  drawMenu();
+  uint32_t last = millis();
+  while (millis() - last < INTERACTIVE_TIMEOUT_MS) {
+    input.update();
+    uint8_t fb[SLOTS];
+    frontButtons(fb);
+    if (input.wasPressed(fb[0])) break;
+    if (input.wasPressed(fb[1])) runSetupPortal();
+    if (input.wasPressed(fb[2])) {
+      memset(st.etag, 0, sizeof(st.etag));
+      break;  // caller refetches
+    }
+    if (input.wasPressed(fb[3])) powerOff();
+    if (input.wasAnyPressed()) last = millis();
+    delay(10);
+  }
+  if (!showCached(st.slot, EInkDisplay::HALF_REFRESH)) {
+    display.clearScreen(0xFF);
+    refresh(EInkDisplay::HALF_REFRESH);
+  }
+}
+
+// ---- modes ----------------------------------------------------------------------
+static void scheduledRefresh() {
+  if (!wifiConnect(true)) {
+    st.failures = min<uint8_t>(st.failures + 1, 6);
+    return;
+  }
+  rememberWifi();
+  st.sinceFull++;
+  const auto mode = st.sinceFull >= FULL_REFRESH_EVERY || !st.onScreenIsDash ? EInkDisplay::FULL_REFRESH
+                                                                              : EInkDisplay::HALF_REFRESH;
+  const FetchResult r = fetchFrame(st.slot, false, mode);
+  if (r == FetchResult::Updated && mode == EInkDisplay::FULL_REFRESH) st.sinceFull = 0;
+  st.failures = r == FetchResult::Failed ? min<uint8_t>(st.failures + 1, 6) : 0;
+}
+
+static void interactive(bool wokeByPower) {
+  // Connect in the background while the user looks at the screen.
+  wifiConnect(false);
+
+  // The press that woke us is still in progress: a long hold opens the menu.
+  if (wokeByPower) {
+    const uint32_t t0 = millis();
+    bool menu = false;
+    while (input.isPowerButtonPhysicallyPressed()) {
+      if (millis() - t0 > LONG_PRESS_MS) {
+        menu = true;
+        break;
+      }
+      delay(10);
+    }
+    if (menu) {
+      runMenu();
+      freeink::PowerManager::waitForPowerButtonRelease();
+    }
+  }
+  input.update();
+
+  bool pendingFetch = true;  // the user woke the device: show fresh data
+  uint32_t lastActivity = millis();
+  uint32_t powerDownAt = 0;
+  bool powerLongHandled = false;
+  bool wifiRemembered = false;
+
+  uint8_t front[SLOTS];
+
+  while (millis() - lastActivity < INTERACTIVE_TIMEOUT_MS) {
+    input.update();
+    frontButtons(front);  // orientation can change after a fetch
+
+    for (uint8_t i = 0; i < SLOTS; i++) {
+      if (!input.wasPressed(front[i])) continue;
+      lastActivity = millis();
+      if (i >= st.slotCount) break;  // no dashboard on that button
+      if (i != st.slot) {
+        st.slot = i;
+        showCached(i, EInkDisplay::FAST_REFRESH);  // instant, may be stale
+      }
+      pendingFetch = true;
+    }
+    if (input.wasPressed(prevPageButton())) {
+      st.page[st.slot]--;
+      pendingFetch = true;
+      lastActivity = millis();
+    }
+    if (input.wasPressed(nextPageButton())) {
+      st.page[st.slot]++;
+      pendingFetch = true;
+      lastActivity = millis();
+    }
+
+    // Power: short press sleeps, long press opens the menu.
+    if (input.wasPressed(InputManager::BTN_POWER)) {
+      powerDownAt = millis();
+      powerLongHandled = false;
+    }
+    if (powerDownAt && input.isPressed(InputManager::BTN_POWER) && !powerLongHandled &&
+        millis() - powerDownAt > LONG_PRESS_MS) {
+      powerLongHandled = true;
+      runMenu();
+      pendingFetch = true;
+      lastActivity = millis();
+    }
+    if (input.wasReleased(InputManager::BTN_POWER)) {
+      if (!powerLongHandled && powerDownAt) return;  // short press: sleep
+      powerDownAt = 0;
+    }
+
+    if (pendingFetch && WiFi.status() == WL_CONNECTED) {
+      if (!wifiRemembered) {
+        rememberWifi();
+        wifiRemembered = true;
+      }
+      pendingFetch = false;
+      fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
+      st.sinceFull++;
+    }
+    delay(10);
+  }
+}
+
+// ---- entry ----------------------------------------------------------------------
+void setup() {
+  BoardConfig::holdPowerRails();
+  Serial.begin(115200);
+  Serial.println(INKDASH_FW_MARKER);  // also keeps the marker in the binary
+
+  const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  if (st.magic != RTC_MAGIC || cause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+    // Cold boot keeps the cache but forgets etags so the first fetch repaints.
+    const uint8_t slot = st.magic == RTC_MAGIC ? st.slot : 0;
+    resetState();
+    st.slot = slot;
+  }
+
+  freeink::applyXteinkDisplayController();  // SSD1677 or the newer UC8179 panel
+  SPI.begin(EPD_SCLK, SPI_MISO, EPD_MOSI, EPD_CS);
+  input.begin();
+  display.begin();
+  LittleFS.begin(true, "/littlefs", 10, "spiffs");
+  loadSettings();
+
+  if (serverUrl.isEmpty() || !hasStoredWifi()) runSetupPortal();  // does not return
+
+  if (cause == ESP_SLEEP_WAKEUP_TIMER) {
+    scheduledRefresh();
+  } else {
+    if (!st.onScreenIsDash) showCached(st.slot, EInkDisplay::HALF_REFRESH);
+    interactive(cause == ESP_SLEEP_WAKEUP_GPIO || cause == ESP_SLEEP_WAKEUP_UNDEFINED);
+  }
+
+  // Back off on repeated failures (no WiFi, server down): 1x, 2x, 4x ... capped.
+  uint32_t sleepS = st.sleepS << min<uint8_t>(st.failures, 3);
+  goToSleep(constrain(sleepS, MIN_SLEEP_S, MAX_SLEEP_S));
+}
+
+void loop() {}

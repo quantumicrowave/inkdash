@@ -1,0 +1,86 @@
+# inkdash configuration
+#
+# Saved from the web UI or edited by hand: changes are picked up automatically
+# (the X4 shows them on its next refresh, or straight away if you press its button).
+# Tokens and passwords live on the Secrets tab (secrets.yaml), not here.
+
+device:
+  orientation: landscape       # landscape = buttons on the right; landscape_flipped = buttons on the left
+                               # (portrait / portrait_flipped also work, per dashboard too)
+  colors: 4                    # 4 = the panel's four grays (anti-aliased text, smooth photos)
+                               # 2 = pure black/white: faster, flicker-free button presses
+                               # (dashboards can set their own `colors:`)
+  timezone: Europe/Madrid
+  refresh_minutes: 30          # wake-up interval; aligned to the clock (:00, :30)
+  quiet_hours: "00:30-07:00"   # no timed refreshes at night
+  presence:                    # optional: refresh rarely while the room is empty
+    entity: ""                 # e.g. binary_sensor.bedroom_presence
+    away_refresh_minutes: 120
+    skip_refresh_when_away: true
+
+location:
+  name: Madrid
+  latitude: 40.4168
+  longitude: -3.7038
+
+units: metric                  # metric | imperial
+
+# Optional translations for dates:
+# locale:
+#   days: [Lunes, Martes, Miércoles, Jueves, Viernes, Sábado, Domingo]
+#   months: [enero, febrero, marzo, abril, mayo, junio, julio, agosto, septiembre, octubre, noviembre, diciembre]
+
+# Up to four dashboards are bound to the X4's four front buttons, in order
+# (or set `button: 1..4` on each). Side buttons change pages inside one.
+#
+# Layout: each dashboard is a grid of `grid: [columns, rows]` cells; a widget
+# takes `area: [column, row, width, height]` in cells, counted from 0.
+# Landscape is 800x480 px, portrait 480x800 px. Dashboards use device.orientation
+# unless they set their own `orientation:`.
+
+dashboards:
+  - name: Today
+    grid: [12, 8]
+    style: {padding: 16, gap: 12}
+    widgets:
+      - type: header
+        area: [0, 0, 12, 1]
+      - type: weather
+        area: [0, 1, 7, 7]
+      - type: ha_sensors
+        area: [7, 1, 5, 3]
+        options:
+          style: list
+          entities:
+            - {entity: sensor.bedroom_temperature, label: Bedroom}
+            - {entity: sensor.bedroom_humidity, label: Humidity}
+            - {entity: sensor.bedroom_co2, label: CO₂, icon: molecule-co2}
+      - type: readwise_highlight
+        area: [7, 4, 5, 4]
+        title: From today's review
+        options: {source: review, show_cover: false}
+
+  - name: Reading
+    grid: [12, 8]
+    style: {padding: 16, gap: 12}
+    widgets:
+      - type: readwise_book
+        area: [0, 0, 12, 5]
+      - type: reading_streak
+        area: [0, 5, 12, 3]
+
+  - name: Highlights
+    grid: [1, 1]
+    style: {padding: 36}
+    widgets:
+      - type: readwise_highlight
+        options: {source: favorites, rotate: daily}
+
+  - name: Art
+    refresh: full              # photos look best with a full refresh
+    refresh_minutes: 180
+    grid: [1, 1]
+    style: {padding: 12}
+    widgets:
+      - type: art
+        options: {source: collection, rotate: daily, prefer: landscape}

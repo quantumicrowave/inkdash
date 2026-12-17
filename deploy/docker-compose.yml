@@ -1,0 +1,30 @@
+# Option A: Unraid "Compose Manager" plugin (or any docker host). Builds the
+# image from this repo on the server itself; no registry needed.
+#   docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  inkdash:
+    build: ../server
+    image: inkdash:local
+    container_name: inkdash
+    restart: unless-stopped
+    ports:
+      - "8080:8080"            # LAN port the X4 talks to
+    environment:
+      - TZ=Europe/Madrid
+      - PUID=99
+      - PGID=100
+      # Optional instead of the Secrets tab:
+      # - READWISE_TOKEN=...
+      # - HA_URL=http://192.168.1.10:8123
+      # - HA_TOKEN=...
+      # Optional: password for the web UI (any user name)
+      # - INKDASH_UI_PASSWORD=...
+    volumes:
+      - /mnt/user/appdata/inkdash:/config
+    networks:
+      - swag                   # same network as SWAG so it can reach "inkdash:8080"
+
+networks:
+  swag:
+    external: true
+    name: proxynet              # change to the network your SWAG container uses

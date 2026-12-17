@@ -1,0 +1,178 @@
+"""Renders every example dashboard with canned API responses (no network).
+
+    INKDASH_CONFIG=/tmp/inkdash-test python tests/render_samples.py out_dir
+"""
+import asyncio
+import math
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("INKDASH_CONFIG", "/tmp/inkdash-test")
+
+from PIL import Image, ImageDraw  # noqa: E402
+
+from inkdash import plugins, render  # noqa: E402
+from inkdash.config import Config  # noqa: E402
+from inkdash.store import Http, State  # noqa: E402
+
+NOW = datetime.now().replace(minute=0, second=0, microsecond=0)
+
+
+def meteo():
+    times = [NOW.replace(hour=0) + timedelta(hours=i) for i in range(48)]
+    temp = [9 + 7 * math.sin((t.hour - 9) / 24 * 2 * math.pi) for t in times]
+    prob = [0 if t.hour < 13 else 70 if t.hour < 18 else 20 for t in times]
+    code = [2 if p < 30 else 61 for p in prob]
+    return {
+        "current": {"time": NOW.isoformat(timespec="minutes"), "temperature_2m": 11.4, "apparent_temperature": 9.8,
+                    "relative_humidity_2m": 71, "weather_code": 2, "wind_speed_10m": 12, "is_day": 1},
+        "hourly": {"time": [t.isoformat(timespec="minutes") for t in times], "temperature_2m": temp,
+                   "apparent_temperature": [v - 2 for v in temp], "precipitation_probability": prob,
+                   "precipitation": [0.6 if p > 50 else 0 for p in prob], "weather_code": code,
+                   "wind_speed_10m": [14] * 48, "uv_index": [2] * 48,
+                   "is_day": [1 if 8 <= t.hour < 18 else 0 for t in times]},
+        "daily": {"weather_code": [61, 3], "temperature_2m_max": [16.2, 14], "temperature_2m_min": [5.1, 4],
+                  "precipitation_probability_max": [70, 20], "precipitation_sum": [3.1, 0],
+                  "sunrise": ["", ""], "sunset": ["", ""], "uv_index_max": [2, 2], "wind_speed_10m_max": [20, 15]},
+    }
+
+
+HA_STATES = [
+    {"entity_id": "sensor.bedroom_temperature", "state": "20.6",
+     "attributes": {"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom"}},
+    {"entity_id": "sensor.bedroom_humidity", "state": "48",
+     "attributes": {"unit_of_measurement": "%", "device_class": "humidity"}},
+    {"entity_id": "sensor.bedroom_co2", "state": "612", "attributes": {"unit_of_measurement": "ppm"}},
+]
+
+EXPORT = {"count": 2, "nextPageCursor": None, "results": [
+    {"user_book_id": 1, "title": "The Overstory", "author": "Richard Powers", "category": "books",
+     "cover_image_url": "cover://1", "highlights": [
+        {"id": 11, "text": "The best time to plant a tree was twenty years ago. The second-best time is now.",
+         "is_favorite": True, "highlighted_at": (NOW - timedelta(days=1)).isoformat() + "Z", "tags": []},
+        {"id": 12, "text": "What you make from a tree should be at least as miraculous as what you cut down.",
+         "note": "Use this in the talk.", "is_favorite": True,
+         "highlighted_at": (NOW - timedelta(days=2)).isoformat() + "Z", "tags": []}]},
+    {"user_book_id": 2, "title": "Four Thousand Weeks", "author": "Oliver Burkeman", "category": "books",
+     "highlights": [{"id": 21 + i, "text": f"Highlight number {i} about time and finitude.",
+                     "highlighted_at": (NOW - timedelta(days=i * 2)).isoformat() + "Z", "tags": []}
+                    for i in range(30)]},
+]}
+
+READER = {"results": [{"id": "a", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin",
+                       "category": "epub", "summary": "An envoy from a galactic union visits the ice planet Gethen, "
+                       "whose people have no fixed sex, and must learn to trust a disgraced politician on a long "
+                       "journey across the glacier.",
+                       "reading_progress": 0.62, "word_count": 96000, "image_url": "cover://2",
+                       "last_opened_at": (NOW - timedelta(hours=20)).isoformat() + "Z",
+                       "updated_at": (NOW - timedelta(hours=20)).isoformat() + "Z"}], "nextPageCursor": None}
+
+
+def fake_cover(seed):
+    im = Image.new("RGB", (300, 450), (180, 120, 90) if seed == 1 else (60, 90, 140))
+    d = ImageDraw.Draw(im)
+    for i in range(0, 450, 30):
+        d.ellipse((150 - i // 2, 225 - i // 3, 150 + i // 2, 225 + i // 3), outline=(250, 230, 200), width=3)
+    import io
+    b = io.BytesIO()
+    im.save(b, "JPEG")
+    return b.getvalue()
+
+
+BOOK = {"id": 7, "title": "Middlemarch", "author": "George Eliot", "status": "currently_reading", "progress": 0.447,
+        "product": {"word_count": 316059, "page_count": 880, "cover_thumbnail_url": "cover://1",
+                    "summary": "A novel of provincial life in an English Midlands town, following the idealistic "
+                               "Dorothea Brooke and the ambitious young doctor Tertius Lydgate as marriage, money "
+                               "and reform test their hopes."}}
+
+
+def books_api(url, params):
+    if url.endswith("/books"):
+        return {"results": [BOOK], "next": None}
+    if url.endswith("/sessions"):
+        out, pct = [], 0.0
+        for i in range(150, -1, -1):
+            if i % 7 in (3,):
+                continue
+            d = (NOW - timedelta(days=i))
+            step = 0.002 + 0.006 * abs(math.sin(i))
+            out.append({"id": 1000 + i, "book_id": 7, "format": "ebook", "local_date": d.date().isoformat(),
+                        "started_at": d.isoformat() + "Z", "ended_at": (d + timedelta(minutes=40)).isoformat() + "Z",
+                        "percent_at_start": pct, "percent_at_end": pct + step, "total_time_seconds": 2400,
+                        "total_xp": 9000})
+            pct += step
+        return {"results": out, "next": None}
+    if "sessions-by-day" in url:
+        frm = datetime.fromisoformat(params["from"]).date()
+        to = datetime.fromisoformat(params["to"]).date()
+        res, d = [], frm
+        while d <= to:
+            i = (NOW.date() - d).days
+            on = i <= 150 and i % 7 != 3
+            res.append({"date": d.isoformat(), "session_count": int(on), "total_time_seconds": 2400 * on,
+                        "total_xp": 9000 * on, "book_ids": [7] if on else []})
+            d += timedelta(days=1)
+        return {"results": res}
+    if "stats/summary" in url:
+        return {"period": "year", "year": NOW.year, "books_finished": 17, "target_books_read": 24}
+    raise AssertionError(url)
+
+
+async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", body=None):
+    if "/books/api/v1" in url:
+        return books_api(url, params or {})
+    if "open-meteo" in url:
+        return meteo()
+    if url.endswith("/api/states"):
+        return HA_STATES
+    if "/v2/review/" in url:
+        return {"highlights": [{"text": "We are the cosmos made conscious and life is the means by which the "
+                                        "universe understands itself.", "title": "Cosmos", "author": "Carl Sagan"},
+                               {"text": "Short one.", "title": "Book", "author": "Someone"}]}
+    if "/v2/export/" in url:
+        return EXPORT
+    if "/v3/list/" in url:
+        return READER
+    return await ORIG_JSON(self, url, params=params, headers=headers, ttl=ttl, method=method, body=body)
+
+
+async def fake_bytes(self, url, headers=None, ttl=86400):
+    if url.startswith("cover://"):
+        return fake_cover(int(url[-1]))
+    return await ORIG_BYTES(self, url, headers=headers, ttl=ttl)
+
+
+ORIG_JSON, ORIG_BYTES = Http.json, Http.bytes
+Http.json, Http.bytes = fake_json, fake_bytes
+
+
+async def main(out: Path):
+    out.mkdir(parents=True, exist_ok=True)
+    cfg = Config()
+    cfg.secrets |= {"readwise_token": "x", "home_assistant_url": "http://ha", "home_assistant_token": "x"}
+    http, state = Http(), State()
+    plugins.load_builtins()
+    for i, dash in enumerate(cfg.dashboards):
+        logical, panel, page, n, levels = await render.render(cfg, http, state, dash, 0)
+        logical.save(out / f"{i}_{dash['name']}.png")
+        panel.save(out / f"{i}_{dash['name']}_panel.png")
+        data = render.pack(panel, levels)
+        assert len(data) == (144000 if levels else 48000)
+        if levels:  # decode the three planes back and compare with the panel image
+            bw, lsb, msb = (Image.frombytes("1", (800, 480), data[k * 48000:(k + 1) * 48000]) for k in range(3))
+            lv = sorted(levels)
+            lp, mp, pp = lsb.load(), msb.load(), panel.load()
+            for x, y in [(i * 37 % 800, i * 53 % 480) for i in range(4000)]:
+                idx = (1 if mp[x, y] else 0) * 2 + (1 if lp[x, y] else 0)
+                assert lv[idx] == pp[x, y], (x, y, idx, pp[x, y])
+        bw_logical, *_ = await render.render(cfg, http, state, dash, 0, allow_gray=False)
+        bw_logical.convert("L").save(out / f"{i}_{dash['name']}_bw.png")
+        print(dash["name"], "pages:", n, "format:", "gray4" if levels else "bw")
+    await http.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(Path(sys.argv[1] if len(sys.argv) > 1 else "samples")))

@@ -1,0 +1,297 @@
+"""Turns a dashboard definition into a frame for the X4."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import time
+import traceback
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from PIL import Image
+
+from . import plugins
+from .canvas import GRAY4, Canvas, nearest
+from .config import DEVICE_H, DEVICE_W, Config
+from .store import Http, State
+
+log = logging.getLogger("inkdash.render")
+
+FETCH_TIMEOUT = 20
+
+
+@dataclass
+class Context:
+    """Everything a widget may need besides its options."""
+    cfg: Config
+    http: Http
+    state: State
+    now: datetime
+    page: int = 0
+    dashboard: dict = field(default_factory=dict)
+    device: dict = field(default_factory=dict)  # last telemetry from the X4
+    preview: bool = False
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return self.now.tzinfo  # type: ignore[return-value]
+
+    @property
+    def location(self) -> dict:
+        return self.cfg.data.get("location") or {}
+
+    @property
+    def units(self) -> str:
+        return self.cfg.data.get("units", "metric")
+
+    @property
+    def locale(self) -> dict:
+        return self.cfg.data.get("locale") or {}
+
+    def secret(self, name: str, default: str = "") -> str:
+        return self.cfg.secret(name, default)
+
+    def require(self, *names: str) -> list[str]:
+        missing = [n for n in names if not self.secret(n)]
+        if missing:
+            raise MissingSecret(", ".join(missing))
+        return [self.secret(n) for n in names]
+
+    def page_index(self, n: int) -> int:
+        return self.page % n if n > 0 else 0
+
+
+class MissingSecret(Exception):
+    pass
+
+
+@dataclass
+class CacheEntry:
+    data: Any = None
+    fetched: float = 0
+    expires: float = 0
+    error: str | None = None
+
+
+class DataCache:
+    """Widget data, keyed by widget type + options. Stale data is kept and used
+    when a refresh fails, so a flaky API never blanks the screen."""
+
+    def __init__(self):
+        self.entries: dict[str, CacheEntry] = {}
+        self.locks: dict[str, asyncio.Lock] = {}
+
+    @staticmethod
+    def key(widget: plugins.Widget, ctx: Context) -> str:
+        # global settings that change what fetch() returns are part of the key
+        glob = [ctx.units, ctx.location, ctx.cfg.timezone]
+        raw = json.dumps([widget.name, widget.opts, widget.cache_key(ctx), glob], sort_keys=True, default=str)
+        return hashlib.sha1(raw.encode()).hexdigest()
+
+    async def get(self, widget: plugins.Widget, ctx: Context, force: bool = False) -> CacheEntry:
+        k = self.key(widget, ctx)
+        e = self.entries.get(k)
+        if e and not force and e.expires > time.time():
+            return e
+        lock = self.locks.setdefault(k, asyncio.Lock())
+        async with lock:
+            e = self.entries.get(k) or CacheEntry()
+            if not force and e.expires > time.time():
+                return e
+            try:
+                data = await asyncio.wait_for(widget.fetch(ctx), FETCH_TIMEOUT)
+                e = CacheEntry(data=data, fetched=time.time(), expires=time.time() + max(5, widget.ttl))
+            except MissingSecret as ex:
+                e.error = f"Missing secret: {ex}. Add it on the Secrets tab."
+                e.expires = time.time() + 30
+            except Exception as ex:  # keep stale data, retry soon
+                e.error = f"{type(ex).__name__}: {ex}" if str(ex) else type(ex).__name__
+                e.expires = time.time() + min(300, max(30, widget.ttl // 4))
+                log.warning("%s fetch failed: %s", widget.name, e.error)
+            self.entries[k] = e
+            return e
+
+
+def make_context(cfg: Config, http: Http, state: State, page: int = 0, dashboard: dict | None = None,
+                 preview: bool = False) -> Context:
+    try:
+        tz = ZoneInfo(cfg.timezone)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    return Context(cfg=cfg, http=http, state=state, now=datetime.now(tz), page=page, dashboard=dashboard or {},
+                   device=dict(state("device")), preview=preview)
+
+
+def logical_size(dash: dict) -> tuple[int, int]:
+    return (DEVICE_H, DEVICE_W) if dash.get("orientation", "landscape").startswith("portrait") else (DEVICE_W, DEVICE_H)
+
+
+def layout(dash: dict) -> list[tuple[dict, tuple[int, int, int, int]]]:
+    W, H = logical_size(dash)
+    style = dash.get("style") or {}
+    pad = int(style.get("padding", 14))
+    gap = int(style.get("gap", 10))
+    cols, rows = dash.get("grid", [4, 8])
+    cw = (W - 2 * pad - (cols - 1) * gap) / cols
+    rh = (H - 2 * pad - (rows - 1) * gap) / rows
+    out = []
+    for w in dash.get("widgets") or []:
+        c, r, sw, sh = w.get("area", [0, 0, cols, rows])
+        x = pad + c * (cw + gap)
+        y = pad + r * (rh + gap)
+        out.append((w, (round(x), round(y), round(sw * cw + (sw - 1) * gap), round(sh * rh + (sh - 1) * gap))))
+    return out
+
+
+def instantiate(spec: dict) -> plugins.Widget | None:
+    cls = plugins.REGISTRY.get(spec.get("type"))
+    return cls(spec.get("options") or {}) if cls else None
+
+
+async def fetch_all(dash: dict, ctx: Context, wait: bool = True) -> list[tuple[dict, tuple, Any, CacheEntry | None]]:
+    items = []
+    for spec, box in layout(dash):
+        items.append((spec, box, instantiate(spec)))
+    entries = await asyncio.gather(*[
+        CACHE.get(w, ctx) if w else _none() for _, _, w in items
+    ]) if wait else [CACHE.entries.get(DataCache.key(w, ctx)) if w else None for _, _, w in items]
+    return [(s, b, w, e) for (s, b, w), e in zip(items, entries)]
+
+
+async def _none():
+    return None
+
+
+def page_count(items) -> int | None:
+    counts = []
+    for _, _, w, e in items:
+        if w and e and e.data is not None:
+            try:
+                n = w.page_count(e.data)
+            except Exception:
+                n = None
+            if n:
+                counts.append(int(n))
+    return max(counts) if counts else None
+
+
+def tone_levels(cfg: Config, dash: dict) -> tuple | None:
+    """The panel tones a dashboard renders with: 4 grays (default) or None for 1-bit."""
+    colors = int(dash.get("colors") or cfg.device.get("colors", 4))
+    if colors <= 2:
+        return None
+    lv = cfg.device.get("gray_levels") or GRAY4
+    return tuple(int(v) for v in lv)
+
+
+def draw(dash: dict, items, ctx: Context, levels=GRAY4) -> Image.Image:
+    W, H = logical_size(dash)
+    page = Canvas(W, H, levels)
+    style = dash.get("style") or {}
+    for spec, (x, y, w, h), widget, entry in items:
+        c = Canvas(w, h, levels)
+        title = spec.get("title")
+        inner_y = 0
+        try:
+            if spec.get("border", style.get("borders", False)):
+                c.rect((0, 0, w, h), radius=int(style.get("radius", 8)), width=1)
+            if title:
+                size = int(style.get("title_size", 13))
+                c.text((8 if spec.get("border") else 0, 2), str(title).upper(), size=size, weight="bold")
+                inner_y = size + 10
+                c.hline(inner_y - 4, 8 if spec.get("border") else 0, w - (8 if spec.get("border") else 0),
+                        dotted=True)
+            inner = Canvas(w - (16 if spec.get("border") else 0), h - inner_y - (8 if spec.get("border") else 0),
+                           levels)
+            if widget is None:
+                inner.error(f"Unknown widget '{spec.get('type')}'",
+                            "Not a builtin and not found in /config/plugins. Check the Widgets tab.")
+            elif entry is None:
+                inner.error(widget.title or widget.name, "No data yet.")
+            elif entry.data is None and entry.error:
+                inner.error(widget.title or widget.name, entry.error)
+            else:
+                widget.draw(inner, entry.data, ctx)
+            c.paste(inner, (8 if spec.get("border") else 0, inner_y + (4 if spec.get("border") else 0)))
+        except Exception as ex:
+            log.error("draw %s failed:\n%s", spec.get("type"), traceback.format_exc(limit=5))
+            c = Canvas(w, h, levels)
+            c.error(f"{spec.get('type')} crashed", f"{type(ex).__name__}: {ex}")
+        page.paste(c, (x, y))
+    if style.get("dividers"):
+        _dividers(page, items)
+    return page.img
+
+
+def _dividers(page: Canvas, items):
+    for _, (x, y, w, h), _, _ in items:
+        if y > 20:
+            page.hline(y - 6, x, x + w, dotted=True)
+
+
+def snap(img: Image.Image, levels) -> Image.Image:
+    """Every pixel onto a panel tone: 4 grays (mode L) or black/white (mode 1)."""
+    if levels:
+        return nearest(img, levels)
+    return img.point(lambda v: 255 if v >= 128 else 0).convert("1")
+
+
+def to_device(img: Image.Image, orientation: str, levels=None) -> Image.Image:
+    """Logical image -> 800x480 panel image in the X4's native orientation."""
+    rot = {"portrait": 90, "portrait_flipped": -90, "landscape": 0, "landscape_flipped": 180}[orientation]
+    out = img.rotate(rot, expand=True) if rot else img
+    assert out.size == (DEVICE_W, DEVICE_H), out.size
+    return snap(out, levels)
+
+
+def pack(panel: Image.Image, levels=None) -> bytes:
+    """FreeInk framebuffer format: 1 bit per pixel, MSB = leftmost, 1 = white.
+
+    1-bit frames are that one plane (48,000 bytes). 4-gray frames are three planes
+    (144,000 bytes): the black/white image (used as the base and after the gray
+    pass), then the absolute LSB and MSB planes, where black = 00, dark gray = 01,
+    light gray = 10, white = 11 as (MSB, LSB), i.e. bit = tone index bits."""
+    if panel.mode == "1":
+        data = panel.tobytes()
+        assert len(data) == DEVICE_W * DEVICE_H // 8
+        return data
+    lv = sorted(levels or GRAY4)
+    index = {v: i for i, v in enumerate(lv)}
+    idx = panel.point([index.get(v, 0) * 85 for v in range(256)])  # 0,85,170,255 = tone index 0..3
+    bw = idx.point(lambda v: 255 if v >= 170 else 0).convert("1")
+    lsb = idx.point(lambda v: 255 if v in (85, 255) else 0).convert("1")
+    msb = idx.point(lambda v: 255 if v >= 170 else 0).convert("1")
+    return bw.tobytes() + lsb.tobytes() + msb.tobytes()
+
+
+CACHE = DataCache()
+
+
+async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 0, preview: bool = False,
+                 allow_gray: bool = True):
+    """Returns (logical image snapped to panel tones, panel image, normalised page, page count, levels)."""
+    plugins.sync_plugins_cached()
+    ctx = make_context(cfg, http, state, page, dash, preview)
+    items = await fetch_all(dash, ctx)
+    n = page_count(items)
+    if n:
+        ctx.page = page % n
+    levels = tone_levels(cfg, dash) if allow_gray else None
+    img = draw(dash, items, ctx, levels)
+    return snap(img, levels), to_device(img, dash.get("orientation", "landscape"), levels), ctx.page, n, levels
+
+
+async def warm(cfg: Config, http: Http, state: State) -> None:
+    """Refresh every widget's data in the background so device requests are fast."""
+    for dash in cfg.dashboards:
+        if dash.get("disabled"):
+            continue
+        ctx = make_context(cfg, http, state, 0, dash)
+        try:
+            await fetch_all(dash, ctx)
+        except Exception:
+            log.exception("warming %s failed", dash.get("name"))

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>inkdash</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='2' width='20' height='28' rx='3' fill='%232f5d50'/%3E%3Crect x='9' y='5' width='14' height='18' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f4f2ee; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #dedbd4;
+    --accent: #2f5d50; --accent-ink: #fff; --bad: #b3261e; --good: #2f6d3a; --chip: #ecebe6;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
+      --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2a2a27; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg);
+    color: var(--ink); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; letter-spacing: .02em; }
+  .chip { background: var(--chip); border-radius: 99px; padding: 3px 10px; font-size: 12.5px; color: var(--muted); }
+  .chip.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .chip.good { color: var(--good); }
+  main { flex: 1; display: grid; grid-template-columns: minmax(360px, max-content) 1fr; min-height: 0; }
+  #left { max-width: 62vw; padding: 16px; border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column;
+    align-items: center; gap: 12px; }
+  #right { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .dashes { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  button:disabled { opacity: .5; cursor: default; }
+  .slot { font-size: 11px; opacity: .7; margin-right: 4px; }
+  #device { background: #d9d6cf; border-radius: 22px; padding: 18px 18px 14px; box-shadow: 0 4px 18px rgba(0,0,0,.12);
+    display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  @media (prefers-color-scheme: dark) { #device { background: #3a3935; } }
+  #screen { position: relative; background: #fff; line-height: 0; border: 1px solid #b9b5ac; }
+  #screen img { display: block; }
+  #screen img.native { image-rendering: pixelated; }
+  #screen.loading img { opacity: .55; transition: opacity .2s; }
+  .box { position: absolute; border: 1.5px dashed rgba(47,93,80,.85); background: rgba(47,93,80,.06);
+    font: 11px/1.2 var(--mono); color: #2f5d50; padding: 2px 4px; pointer-events: auto; cursor: pointer; }
+  .box:hover { background: rgba(47,93,80,.16); }
+  .hw { display: flex; gap: 8px; align-items: center; }
+  #device.land { flex-direction: row; }
+  #device.land.flipped { flex-direction: row-reverse; }
+  #device.land .hw, #device.land .hw .row { flex-direction: column; }
+  #device.land .hw { flex-direction: column-reverse; gap: 18px; }
+  .hw button { width: 54px; padding: 5px 0; border-radius: 6px; background: #c4c0b7; border-color: #aaa59b; color: #222; }
+  .hw .side button { width: 36px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .muted { color: var(--muted); }
+  nav { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
+  nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; }
+  nav button.active { border-bottom-color: var(--accent); font-weight: 600; }
+  .tab { display: none; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  .tab.active { display: flex; flex-direction: column; gap: 12px; }
+  #editor-wrap { flex: 1; display: flex; min-height: 300px; border: 1px solid var(--line); border-radius: 8px;
+    overflow: hidden; background: var(--panel); }
+  #gutter { font: 13px/1.5 var(--mono); color: var(--muted); text-align: right; padding: 10px 8px; user-select: none;
+    background: var(--chip); overflow: hidden; white-space: pre; min-width: 42px; }
+  #yaml { flex: 1; border: 0; resize: none; padding: 10px 12px; font: 13px/1.5 var(--mono); background: var(--panel);
+    color: var(--ink); outline: none; tab-size: 2; white-space: pre; overflow: auto; }
+  .msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; white-space: pre-wrap; }
+  .msg.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+  .msg.good { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card h3 { margin: 0 0 2px; font-size: 15px; }
+  .card code, code { font-family: var(--mono); font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; table-layout: fixed; }
+  td code { word-break: break-word; white-space: normal; }
+  td:first-child, th:first-child { width: 28%; } td:nth-child(2), th:nth-child(2) { width: 30%; }
+  td, th { text-align: left; padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  input[type=text], input[type=password], select { font: inherit; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); width: 100%; }
+  .field { margin-bottom: 14px; }
+  .help { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  pre { background: var(--chip); padding: 10px; border-radius: 8px; overflow: auto; font: 12px/1.45 var(--mono); }
+  .art-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .art-grid .card { padding: 8px; font-size: 12px; }
+  .art-grid img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: var(--chip); }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } #left { border-right: 0; } .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>inkdash</h1>
+  <span id="chip-config" class="chip">config</span>
+  <span id="chip-device" class="chip">device: never seen</span>
+  <span id="chip-battery" class="chip" hidden></span>
+  <span id="chip-plugins" class="chip bad" hidden></span>
+  <span style="flex:1"></span>
+  <button id="btn-refresh" title="Throw away cached data and fetch everything again">Refetch data</button>
+</header>
+<main>
+  <section id="left">
+    <div class="dashes" id="dashes"></div>
+    <div id="device">
+      <div id="screen"><img id="preview" alt="preview"><div id="boxes"></div></div>
+      <div class="hw">
+        <div class="row" id="front"></div>
+        <div class="row side"><button id="page-up" title="Side button: previous page">▲</button><button id="page-down" title="Side button: next page">▼</button></div>
+      </div>
+    </div>
+    <div id="preview-msg" style="max-width:460px"></div>
+    <div class="row">
+      <span class="muted" id="page-info">page 1</span>
+      <label class="muted" style="font-weight:400"><input type="checkbox" id="show-boxes" checked> widget areas</label>
+      <label class="muted" style="font-weight:400"><input type="checkbox" id="draft-preview" checked> preview unsaved edits</label>
+    </div>
+  </section>
+
+  <section id="right">
+    <nav id="tabs">
+      <button data-tab="layout" class="active">Layout</button>
+      <button data-tab="widgets">Widgets</button>
+      <button data-tab="secrets">Secrets</button>
+      <button data-tab="device-tab">Device</button>
+      <button data-tab="art">Art finder</button>
+    </nav>
+
+    <div class="tab active" id="layout">
+      <div class="row" style="justify-content:flex-start">
+        <button class="primary" id="save">Save</button>
+        <button id="revert">Revert</button>
+        <span class="muted" id="dirty"></span>
+        <span style="flex:1"></span>
+        <span class="muted">Ctrl/⌘+S saves · click a widget area to jump to it</span>
+      </div>
+      <div id="editor-msg"></div>
+      <div id="editor-wrap"><div id="gutter">1</div><textarea id="yaml" spellcheck="false"></textarea></div>
+    </div>
+
+    <div class="tab" id="widgets">
+      <p class="muted" style="margin:0">Use a widget by adding it to a dashboard's <code>widgets:</code> list. Your own
+        widgets go in <code>/config/plugins/*.py</code> and appear here as soon as the file is saved
+        (see <code>_example_plugin.py</code> there).</p>
+      <div id="plugin-errors"></div>
+      <div class="cards" id="widget-cards"></div>
+    </div>
+
+    <div class="tab" id="secrets">
+      <p class="muted" style="margin:0">Stored in <code>/config/secrets.yaml</code>, never in the layout. Leave a field
+        empty to keep its current value. Values set through container environment variables win and can't be edited here.</p>
+      <div id="secret-fields" style="max-width:620px"></div>
+      <div class="row" style="justify-content:flex-start"><button class="primary" id="save-secrets">Save secrets</button><span id="secrets-msg"></span></div>
+      <div class="card" style="max-width:620px">
+        <h3>Add another secret</h3>
+        <p class="help">For your own plugins: read it with <code>ctx.secret("name")</code>.</p>
+        <div class="row" style="justify-content:flex-start"><input type="text" id="new-secret-name" placeholder="name (lowercase)" style="max-width:200px">
+          <input type="password" id="new-secret-value" placeholder="value" style="max-width:260px"><button id="add-secret">Add</button></div>
+      </div>
+    </div>
+
+    <div class="tab" id="device-tab">
+      <div class="split">
+        <div class="card">
+          <h3>Connect the X4</h3>
+          <ol style="padding-left:18px;margin:8px 0">
+            <li>Flash the inkdash firmware once over USB (see README).</li>
+            <li>The X4 shows a setup screen and opens a WiFi network named <code>inkdash-setup</code>. Join it from your phone.</li>
+            <li>In the page that opens, choose your WiFi and fill in:</li>
+          </ol>
+          <div class="field"><label>Server URL</label><input type="text" id="server-url" readonly>
+            <div class="help">Prefer the LAN address of your Unraid box (e.g. <code>http://192.168.1.20:8080</code>): faster, so less battery,
+              and it keeps working if SWAG is down. The SWAG https address works too.</div></div>
+          <div class="field"><label>Device token</label><input type="text" id="device-token" readonly>
+            <div class="help">Later: hold POWER on the X4 → <b>WiFi setup</b> to change either value.</div></div>
+          <button id="new-token">Generate a new token</button>
+        </div>
+        <div class="card">
+          <h3>Last report from the X4</h3>
+          <table id="telemetry"></table>
+          <div id="battery-graph" style="margin-top:10px"></div>
+        </div>
+        <div class="card">
+          <h3>Firmware updates over WiFi</h3>
+          <p class="help">Upload a <code>firmware.bin</code> built from the inkdash firmware folder. The X4 installs it on
+            its next wake (battery ≥ 30%), once per version. Its version is read from the file.</p>
+          <div id="fw-current" class="muted"></div>
+          <div class="row" style="justify-content:flex-start;margin-top:8px"><input type="file" id="fw-file" accept=".bin">
+            <button id="fw-upload">Upload</button><button id="fw-delete">Remove</button></div>
+          <div id="fw-msg"></div>
+        </div>
+        <div class="card">
+          <h3>Push reading data</h3>
+          <p class="help">For the reading streak, anything can add words read for a day:</p>
+          <pre id="ingest-example"></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab" id="art">
+      <p class="muted" style="margin:0">Search public-domain works at the Art Institute of Chicago or the Met, click to
+        add them to your collection, then paste the list into an <code>art</code> widget's <code>items:</code>.
+        Your own images go in <code>/config/art</code> as <code>file:name.jpg</code> (optional <code>name.txt</code>: title, artist, date on 3 lines).</p>
+      <div class="row" style="justify-content:flex-start">
+        <select id="art-source" style="max-width:220px"><option value="aic">Art Institute of Chicago</option><option value="met">The Met</option></select>
+        <input type="text" id="art-q" placeholder="hokusai, monet, still life…" style="max-width:320px">
+        <button class="primary" id="art-go">Search</button>
+      </div>
+      <div class="card"><label>Collection</label><pre id="art-yaml">items: []</pre>
+        <div class="row" style="justify-content:flex-start"><button id="art-copy">Copy</button><button id="art-clear">Clear</button></div></div>
+      <div class="art-grid" id="art-results"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { dash: 0, page: 0, saved: "", status: null, timer: null, boxes: [] };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = j.error || j.detail || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return r;
+}
+function short(s, n = 48) { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Date.now() / 1000 - ts;
+  if (s < 90) return "just now";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 129600) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === b.dataset.tab));
+  if (b.dataset.tab === "widgets") loadWidgets();
+  if (b.dataset.tab === "secrets") loadSecrets();
+  if (b.dataset.tab === "device-tab") loadDevice();
+});
+
+// ---------------------------------------------------------------- status
+async function loadStatus() {
+  const s = await (await api("/api/status")).json();
+  state.status = s;
+  const cc = $("#chip-config");
+  cc.textContent = s.config_error ? "config error (using last good)" : "config ok";
+  cc.className = "chip " + (s.config_error ? "bad" : "good");
+  cc.title = s.config_error || "";
+  const d = s.device || {};
+  $("#chip-device").textContent = "X4: " + (d.last_seen ? `seen ${ago(d.last_seen)} · fw ${d.fw}` : "never seen");
+  if (d.battery !== undefined) { const b = $("#chip-battery"); b.hidden = false; b.textContent = `battery ${d.battery}%`; }
+  const pe = Object.keys(s.plugin_errors || {});
+  $("#chip-plugins").hidden = !pe.length;
+  $("#chip-plugins").textContent = `${pe.length} plugin error${pe.length > 1 ? "s" : ""}`;
+  renderDashButtons();
+}
+
+function renderDashButtons() {
+  const s = state.status; if (!s) return;
+  const el = $("#dashes"); el.innerHTML = "";
+  s.dashboards.forEach((d, i) => {
+    const b = document.createElement("button");
+    b.innerHTML = (d.slot ? `<span class="slot">${d.slot}</span>` : `<span class="slot">–</span>`) + esc(d.name);
+    b.className = i === state.dash ? "on" : "";
+    b.onclick = () => { state.dash = i; state.page = 0; renderDashButtons(); refreshPreview(); };
+    el.appendChild(b);
+  });
+  const front = $("#front"); front.innerHTML = "";
+  for (let slot = 1; slot <= 4; slot++) {
+    const b = document.createElement("button");
+    const i = s.dashboards.findIndex(d => d.slot === slot);
+    b.textContent = slot; b.disabled = i < 0;
+    b.title = i >= 0 ? `Front button ${slot}: ${s.dashboards[i].name}` : "no dashboard on this button";
+    b.onclick = () => { state.dash = i; state.page = 0; renderDashButtons(); refreshPreview(); };
+    front.appendChild(b);
+  }
+}
+
+// ---------------------------------------------------------------- preview
+async function refreshPreview() {
+  const scr = $("#screen"); scr.classList.add("loading");
+  const draft = $("#draft-preview").checked && $("#yaml").value !== state.saved;
+  try {
+    const url = `/api/preview.png?dash=${state.dash}&page=${state.page}`;
+    const r = draft ? await api(url, { method: "POST", body: $("#yaml").value }) : await api(url);
+    const blob = await r.blob();
+    const img = $("#preview");
+    img.src = URL.createObjectURL(blob);
+    await img.decode();
+    const portrait = img.naturalHeight > img.naturalWidth;
+    const maxH = Math.min(window.innerHeight - 260, 800);
+    const maxW = Math.min(window.innerWidth * 0.62 - 140, 800);
+    const scale = portrait ? Math.min(1, maxH / 800, 440 / 480) : Math.min(1, maxW / 800, (window.innerHeight - 200) / 480);
+    const dev = $("#device");
+    dev.classList.toggle("land", !portrait);
+    dev.classList.toggle("flipped", (state.status?.dashboards[state.dash]?.orientation || "").includes("flipped"));
+    img.style.width = img.naturalWidth * scale + "px";
+    state.page = +r.headers.get("X-Page") || 0;
+    const n = +r.headers.get("X-Page-Count");
+    $("#page-info").textContent = n ? `page ${state.page + 1} of ${n}` : "single page";
+    state.boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => {
+      const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h };
+    });
+    img.classList.toggle("native", scale >= 1);
+    drawBoxes(scale);
+    $("#preview-msg").innerHTML = "";
+  } catch (e) {
+    $("#preview-msg").innerHTML = `<div class="msg bad">Preview: ${esc(e.message)}</div>`;
+  } finally { scr.classList.remove("loading"); }
+}
+function drawBoxes(scale) {
+  const el = $("#boxes"); el.innerHTML = "";
+  if (!$("#show-boxes").checked) return;
+  state.boxes.forEach((b, i) => {
+    const d = document.createElement("div");
+    d.className = "box";
+    Object.assign(d.style, { left: b.x * scale + "px", top: b.y * scale + "px", width: b.w * scale + "px", height: b.h * scale + "px" });
+    d.textContent = b.type;
+    d.onclick = () => jumpToWidget(i);
+    el.appendChild(d);
+  });
+}
+$("#show-boxes").onchange = () => refreshPreview();
+$("#draft-preview").onchange = () => refreshPreview();
+$("#page-up").onclick = () => { state.page--; refreshPreview(); };
+$("#page-down").onclick = () => { state.page++; refreshPreview(); };
+$("#btn-refresh").onclick = async () => { await api("/api/refresh-data", { method: "POST" }); setTimeout(refreshPreview, 1500); };
+
+// Find the n-th "- type:" line inside the current dashboard and select it.
+function jumpToWidget(n) {
+  const ta = $("#yaml"), lines = ta.value.split("\n");
+  let dash = -1, count = -1, inDashes = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^dashboards:/.test(l)) inDashes = true;
+    else if (/^\S/.test(l)) inDashes = false;
+    if (!inDashes) continue;
+    if (/^  - /.test(l)) { dash++; count = -1; }
+    if (dash === state.dash && /^\s+- type:/.test(l)) {
+      count++;
+      if (count === n) {
+        const pos = lines.slice(0, i).join("\n").length + 1;
+        document.querySelector('#tabs button[data-tab=layout]').click();
+        ta.focus(); ta.setSelectionRange(pos, pos + l.length);
+        ta.scrollTop = Math.max(0, i * 19.5 - ta.clientHeight / 3);
+        return;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- editor
+function setMsg(text, kind) {
+  $("#editor-msg").innerHTML = text ? `<div class="msg ${kind || ""}">${esc(text)}</div>` : "";
+}
+function updateGutter() {
+  const n = $("#yaml").value.split("\n").length;
+  $("#gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+  $("#dirty").textContent = $("#yaml").value !== state.saved ? "● unsaved changes" : "";
+}
+$("#yaml").addEventListener("scroll", () => { $("#gutter").scrollTop = $("#yaml").scrollTop; });
+$("#yaml").addEventListener("input", () => {
+  updateGutter(); setMsg("");
+  clearTimeout(state.timer);
+  if ($("#draft-preview").checked) state.timer = setTimeout(refreshPreview, 700);
+});
+$("#yaml").addEventListener("keydown", e => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const t = e.target, s = t.selectionStart;
+    t.setRangeText("  ", s, t.selectionEnd, "end"); updateGutter();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
+});
+async function loadConfig() {
+  state.saved = await (await api("/api/config")).text();
+  $("#yaml").value = state.saved; updateGutter();
+}
+async function save() {
+  try {
+    await api("/api/config", { method: "PUT", body: $("#yaml").value });
+    state.saved = $("#yaml").value; updateGutter();
+    setMsg("Saved. The X4 picks it up on its next refresh (or press a button on it).", "good");
+    await loadStatus(); refreshPreview();
+  } catch (e) { setMsg("Not saved: " + e.message, "bad"); }
+}
+$("#save").onclick = save;
+$("#revert").onclick = () => { $("#yaml").value = state.saved; updateGutter(); refreshPreview(); };
+
+// ---------------------------------------------------------------- widgets
+async function loadWidgets() {
+  const r = await (await api("/api/widgets")).json();
+  const errs = Object.entries(r.errors || {});
+  $("#plugin-errors").innerHTML = errs.map(([f, t]) => `<div class="msg bad"><b>${esc(f)}</b>\n${esc(t)}</div>`).join("");
+  $("#widget-cards").innerHTML = r.widgets.map(w => {
+    const opts = Object.entries(w.options || {});
+    const snippet = `      - type: ${w.name}\n        area: [0, 0, 4, 2]` + (opts.length ? `\n        options:\n` +
+      opts.slice(0, 3).map(([k, o]) => `          ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "");
+    return `<div class="card"><h3>${esc(w.title)} <code>${esc(w.name)}</code></h3>
+      <div class="muted" style="font-size:12px">${w.origin === "builtin" ? "built in" : "plugin: " + esc(w.origin)}
+      ${w.secrets?.length ? " · needs " + w.secrets.map(esc).join(", ") : ""}</div>
+      <p>${esc(w.description)}</p>
+      ${opts.length ? `<table><tr><th>option</th><th>default</th><th></th></tr>${opts.map(([k, o]) =>
+        `<tr><td><code>${esc(k)}</code></td><td><code>${esc(short(JSON.stringify(o.default)))}</code></td><td>${esc(o.help || "")}</td></tr>`).join("")}</table>` : ""}
+      <div class="row" style="justify-content:flex-start;margin-top:8px"><button data-snippet="${esc(snippet)}">Copy YAML snippet</button></div></div>`;
+  }).join("");
+  document.querySelectorAll("[data-snippet]").forEach(b => b.onclick = () => {
+    navigator.clipboard.writeText(b.dataset.snippet); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy YAML snippet", 1200);
+  });
+}
+
+// ---------------------------------------------------------------- secrets
+async function loadSecrets() {
+  const r = await (await api("/api/secrets")).json();
+  $("#secret-fields").innerHTML = r.secrets.filter(s => s.name !== "device_token").map(s => `
+    <div class="field"><label>${esc(s.name)} ${s.set ? `<span class="chip good">set ${esc(s.preview)}</span>` : `<span class="chip">not set</span>`}</label>
+      <input type="password" data-secret="${esc(s.name)}" ${s.from_env ? "disabled placeholder='from environment variable " + esc(s.env) + "'" : "placeholder='" + (s.set ? "unchanged" : "") + "'"}>
+      <div class="help">${esc(s.help)} ${s.from_env ? "" : "· env var: <code>" + esc(s.env) + "</code>"}</div></div>`).join("");
+}
+$("#save-secrets").onclick = async () => {
+  const body = {};
+  document.querySelectorAll("[data-secret]").forEach(i => { if (i.value) body[i.dataset.secret] = i.value; });
+  try {
+    await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("#secrets-msg").innerHTML = '<span class="chip good">saved</span>'; loadSecrets(); refreshPreview();
+  } catch (e) { $("#secrets-msg").innerHTML = `<span class="chip bad">${esc(e.message)}</span>`; }
+};
+$("#add-secret").onclick = async () => {
+  const n = $("#new-secret-name").value.trim(), v = $("#new-secret-value").value;
+  if (!n || !v) return;
+  await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [n]: v }) });
+  $("#new-secret-name").value = $("#new-secret-value").value = ""; loadSecrets();
+};
+
+// ---------------------------------------------------------------- device
+async function loadDevice() {
+  const sec = await (await api("/api/secrets")).json();
+  $("#device-token").value = sec.device_token || "(set by environment variable)";
+  $("#server-url").value = location.origin;
+  await loadStatus();
+  const d = state.status.device || {};
+  const rows = [["Last seen", d.last_seen ? `${ago(d.last_seen)} (${esc(d.last_seen_local)})` : "never"],
+    ["Woke by", d.wake], ["Battery", d.battery !== undefined ? `${d.battery}% · ${d.mv} mV` : "–"],
+    ["WiFi", d.rssi ? `${d.rssi} dBm` : "–"], ["Firmware", d.fw], ["Showing", d.slot !== undefined ? `button ${d.slot + 1}, page ${d.page + 1}` : "–"],
+    ["IP", d.ip]];
+  $("#telemetry").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v ?? "–")}</td></tr>`).join("");
+  drawBattery(d.battery_history || []);
+  const fw = state.status.firmware;
+  $("#fw-current").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, uploaded ${fw.uploaded})` : "No firmware offered.";
+  $("#ingest-example").textContent = `curl -X POST ${location.origin}/api/ingest/reading \\\n  -H "Authorization: Bearer ${sec.device_token || "<token>"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"words": 1200}'`;
+}
+function drawBattery(h) {
+  if (h.length < 2) { $("#battery-graph").innerHTML = '<div class="help">Battery history appears after a few refreshes.</div>'; return; }
+  const W = 420, H = 90, t0 = h[0][0], t1 = h[h.length - 1][0] || t0 + 1;
+  const pts = h.map(([t, p]) => `${((t - t0) / (t1 - t0 || 1) * W).toFixed(1)},${(H - p / 100 * H).toFixed(1)}`).join(" ");
+  const days = (t1 - t0) / 86400, drop = h[0][1] - h[h.length - 1][1];
+  const est = days > 0.5 && drop > 1 ? ` · about ${Math.round(h[h.length - 1][1] / (drop / days))} days left at this rate` : "";
+  $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px">
+    <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg>
+    <div class="help">${days.toFixed(1)} days shown${est}</div>`;
+}
+$("#new-token").onclick = async () => {
+  if (!confirm("Generate a new device token? The X4 will need the new one (hold POWER → WiFi setup).")) return;
+  const t = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("");
+  await api("/api/secrets", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device_token: t }) });
+  loadDevice();
+};
+$("#fw-upload").onclick = async () => {
+  const f = $("#fw-file").files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  try {
+    const r = await (await api("/api/firmware", { method: "POST", body: fd })).json();
+    $("#fw-msg").innerHTML = `<div class="msg good">Version ${esc(r.version)} will be installed on the X4's next wake.</div>`;
+  } catch (e) { $("#fw-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+  loadDevice();
+};
+$("#fw-delete").onclick = async () => { await api("/api/firmware", { method: "DELETE" }); loadDevice(); };
+
+// ---------------------------------------------------------------- art finder
+const collection = [];
+function renderCollection() {
+  $("#art-yaml").textContent = "items:\n" + (collection.length ? collection.map(c => `  - "${c.ref}"   # ${c.title}`).join("\n") : "  []");
+}
+$("#art-go").onclick = async () => {
+  const q = $("#art-q").value.trim(); if (!q) return;
+  $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
+  try {
+    const r = await (await api(`/api/art/search?source=${$("#art-source").value}&q=${encodeURIComponent(q)}`)).json();
+    $("#art-results").innerHTML = r.results.map((a, i) => `<div class="card"><img loading="lazy" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}">
+      <div><b>${esc(a.title)}</b></div><div class="muted">${esc(a.artist || "")} ${esc(a.date || "")}</div>
+      <button data-i="${i}" style="margin-top:6px;width:100%">Add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
+    document.querySelectorAll("#art-results [data-i]").forEach(b => b.onclick = () => {
+      const a = r.results[+b.dataset.i];
+      if (!collection.find(c => c.ref === a.ref)) collection.push({ ref: a.ref, title: (a.title || "").replace(/\n/g, " ").slice(0, 60) });
+      b.textContent = "Added"; renderCollection();
+    });
+  } catch (e) { $("#art-results").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+};
+$("#art-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-go").click(); });
+$("#art-copy").onclick = () => navigator.clipboard.writeText($("#art-yaml").textContent);
+$("#art-clear").onclick = () => { collection.length = 0; renderCollection(); };
+
+// ---------------------------------------------------------------- boot
+window.addEventListener("resize", () => refreshPreview());
+(async () => {
+  await loadConfig();
+  await loadStatus();
+  refreshPreview();
+  setInterval(loadStatus, 30000);
+})();
+</script>
+</body>
+</html>
