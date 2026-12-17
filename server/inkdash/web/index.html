@@ -640,7 +640,11 @@ async function loadStatus() {
   cc.textContent = errs.length ? `${errs.length} config error${errs.length > 1 ? "s" : ""}` : "config ok";
   cc.className = "chip " + (errs.length ? "bad" : "good"); cc.title = errs.join("\n");
   const d = s.device || {};
-  $("#chip-device").textContent = "X4: " + (d.last_seen ? `seen ${ago(d.last_seen)} · fw ${d.fw}` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
+  // 1.8+ syncs every few hours: say when it comes back, so "seen 2 h ago" doesn't look like a fault
+  const next = d.next_wake && d.next_wake * 1000 > Date.now()
+    ? ` · next sync ${new Date(d.next_wake * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
+  $("#chip-device").textContent = "X4: " + (d.last_seen ? `synced ${ago(d.last_seen)}${next} · fw ${d.fw}` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
+  $("#chip-device").title = "Changes you make here reach the X4 at its next sync, or at once with Sync now in its menu.";
   const ns = s.now_showing || {}, sh = $("#chip-showing");
   if (ns.dashboard) { sh.hidden = false; sh.textContent = `showing ${dashName(ns.dashboard)}` + (ns.manual ? " (button)" : ns.scheduled ? " (schedule)" : ""); }
   const pe = Object.keys(s.plugin_errors || {});

@@ -169,7 +169,7 @@ async def build(cfg: Config, http: Http, state: State, force: bool = False) -> d
         progress["running"] = False
 
 
-STEP = 15 * 60  # how finely the timeline looks ahead
+STEP = 5 * 60  # how finely the timeline looks ahead (rotations on any 5-minute multiple are on time)
 
 
 def horizon_hours(cfg: Config) -> int:
