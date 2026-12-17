@@ -7,11 +7,11 @@ variables:
   sessions: {label: Reading sessions, type: number, screens: true, default: 3, help: "How many recent sessions the side buttons step through (each is a screen on the X4)."}
 widgets:
   - type: reading_session
-    area: [0, 0, 12, 5]
+    area: [0, 0, 12, 4]
     options: {sessions: "${sessions}"}
   - type: reading_streak
-    area: [0, 5, 12, 3]
-    options: {layout: heatmap, weeks: 26, metric: minutes}
+    area: [0, 4, 12, 4]
+    options: {layout: heatmap, weeks: 18, metric: minutes}
 # used when the X4 is held upright (Device settings → Orientation)
 portrait:
   grid: [1, 10]
