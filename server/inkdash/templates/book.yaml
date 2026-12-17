@@ -3,5 +3,8 @@ description: "The book you're reading: cover, progress, last session and its sum
 tags: [reading]
 grid: [1, 1]
 style: {padding: 20}
+variables:
+  books: {label: Books, type: number, screens: true, default: 5, help: "How many recent books the side buttons step through (each is a screen on the X4)."}
 widgets:
   - type: readwise_book
+    options: {books: "${books}"}

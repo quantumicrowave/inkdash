@@ -107,6 +107,9 @@
     font: 11px/1.2 var(--mono); color: #2f5d50; padding: 2px 4px; cursor: pointer; }
   .box:hover { background: rgba(47,93,80,.16); }
   #side-legend { font-size: 12.5px; }
+  .x4-store { font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; max-width: 560px; text-align: center; }
+  .x4-store b { color: var(--ink); font-weight: 600; }
+  .screens { display: inline-flex; gap: 6px; align-items: center; background: var(--chip); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
 
   /* ---------- tabs ---------- */
   nav.tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: var(--panel);
@@ -252,6 +255,7 @@
       </div>
     </div>
     <div class="muted" id="side-legend"></div>
+    <div class="x4-store" id="x4-store" title="What the X4 keeps on its SD card: every dashboard it can show, with every screen its side buttons reach"></div>
     <div id="preview-msg" style="max-width:560px"></div>
     <label class="muted"><input type="checkbox" id="show-boxes"> show widget areas</label>
   </section>
@@ -298,6 +302,7 @@
           <button class="small" id="pane-dup">Duplicate</button><button class="small" id="pane-astpl">Save as template</button>
           <button class="small danger" id="pane-del">Delete</button></div>
         <div id="pane-origin" class="help"></div>
+        <div id="pane-screens" style="margin-top:8px"></div>
         <div id="vars" style="margin-top:12px"></div>
         <div class="grid2" style="margin-top:12px">
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
@@ -634,6 +639,25 @@ async function loadStatus() {
   layoutX4();
 }
 
+// ------------------------------------------------------------------ what the X4 keeps
+const mb = b => b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+async function loadSummary() {
+  try { S.summary = await json("/api/sync/summary"); } catch (e) { return; }
+  const s = S.summary, el = $("#x4-store");
+  if (s.building) { el.textContent = "Working out what the X4 keeps…"; setTimeout(loadSummary, 5000); return; }
+  el.innerHTML = `On the X4: <b>${s.frames} frame${s.frames === 1 ? "" : "s"}</b> · <b>${mb(s.bytes)}</b> on its SD card · ${mb(s.download)} to download from scratch`;
+  if (S.cur && !$("#dash-pane").hidden) renderScreens(dash(S.cur));
+}
+function renderScreens(d) {
+  if (!d) return;
+  const per = (S.summary?.dashboards || []).find(x => x.id === d.id);
+  const n = per ? per.screens : (S.preview?.id === d.id ? S.pages : 0) || 1;
+  const setting = Object.entries(d.variable_specs || {}).find(([, v]) => v.screens);
+  const what = !d.side_help.length ? "" : setting ? ` · set with “${setting[1].label}” below`
+    : " · follows what it shows, not a setting";
+  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or scheduled)"}</span><span class="help">${esc(what)}</span>`;
+}
+
 // ------------------------------------------------------------------ X4 + preview
 function layoutX4() {
   const o = S.settings?.device?.orientation || "landscape";
@@ -676,7 +700,11 @@ async function refreshPreview() {
     $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
     S.side = (r.headers.get("X-Side-Buttons") || "previous,next").split(",");
     S.sideHelp = decodeURIComponent(r.headers.get("X-Side-Help") || "");
-    $("#side-legend").textContent = S.sideHelp ? `Side buttons: ${S.sideHelp} (left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])})` : "Side buttons do nothing on this dashboard";
+    const pages = +(r.headers.get("X-Page-Count") || 0), at = +(r.headers.get("X-Page") || 0);
+    S.pages = pages;
+    $("#side-legend").textContent = S.sideHelp && pages > 1
+      ? `Screen ${at + 1} of ${pages} · side buttons: ${S.sideHelp} (left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])})`
+      : S.sideHelp ? `One screen for now · side buttons: ${S.sideHelp}` : "One screen · side buttons do nothing here";
     const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
     const el = $("#boxes"); el.innerHTML = "";
     if ($("#show-boxes").checked) boxes.forEach((b, i) => {
@@ -820,6 +848,7 @@ async function openPane(id) {
   $("#ed-note").hidden = d.kind !== "template";
   $("#ed-note").textContent = "This layout comes from the template. Saving a changed layout makes the dashboard your own: it stops following the template and moves to Your dashboards.";
   await renderVars(d);
+  renderScreens(d);
   setPreview({ id });
   renderWref();
 }
@@ -886,7 +915,7 @@ $("#m-save").onclick = async () => {
       refresh_minutes: +$("#m-refresh").value || null };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
-    flash($("#m-msg"), "saved"); await loadStatus(); renderSeg();
+    flash($("#m-msg"), "saved"); await loadStatus(); renderSeg(); setTimeout(loadSummary, 4000);
     await openPane(S.cur);
     if (S.view === "lib") renderLibrary();
   } catch (e) { flash($("#m-msg"), e.message, "bad"); }
@@ -1409,7 +1438,9 @@ $("#fw-delete").onclick = async () => { await json("/api/firmware", { method: "D
 (async () => {
   S.settings = await json("/api/settings");
   await renderDashboards();
+  loadSummary();
   setInterval(loadStatus, 30000);
+  setInterval(loadSummary, 60000);
 })();
 </script>
 </body>

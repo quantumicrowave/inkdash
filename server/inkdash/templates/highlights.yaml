@@ -3,9 +3,12 @@ description: "One highlight, large. Daily Review in the morning, favourites the 
 grid: [1, 1]
 style: {padding: 36}
 side_buttons: {left: random, right: next}
+variables:
+  limit: {label: Highlights, type: number, screens: true, default: 500, help: "How many the side buttons step through and the X4 keeps (up to 500). Fewer means a lighter first sync."}
 widgets:
   - type: readwise_highlight
     options:
+      limit: "${limit}"
       source: favorites
       rotate_minutes: 60
       rules:

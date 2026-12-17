@@ -156,6 +156,7 @@ class ReadwiseHighlight(Widget):
                   "help": "First match wins: {days: [mon..sun], from: '07:00', to: '11:00', source: review, "
                           "book: 'title part', tag: name}"},
         "rotate_minutes": {"default": 60, "type": "int", "help": "How often the highlight changes on its own."},
+        "limit": {"default": 500, "type": "int", "help": "Most highlights to step through (and keep on the X4), up to 500."},
         "book": {"default": "", "help": "For source=book: part of the book title."},
         "tag": {"default": "", "help": "For source=tag: highlight tag name."},
         "categories": {"default": [], "type": "list", "help": "Only these: books, articles, tweets, podcasts…"},
@@ -176,6 +177,9 @@ class ReadwiseHighlight(Widget):
 
     def _bucket(self, ctx) -> int:
         return int(ctx.now.timestamp() // (max(1, int(self.opts["rotate_minutes"])) * 60))
+
+    def _limit(self) -> int:
+        return max(1, min(500, int(self.opts["limit"] or 500)))
 
     def cache_key(self, ctx):
         if ctx.absolute:  # the item doesn't depend on the hour, only which one is current does
@@ -209,10 +213,10 @@ class ReadwiseHighlight(Widget):
             pool = [h for h in pool if rule["tag"] in h.get("tags", [])]
         if src == "recent":
             pool.sort(key=lambda h: h.get("at") or "", reverse=True)
-            return src, pool[:200]
+            return src, pool[:self._limit()]
         pool.sort(key=lambda h: h["id"])
         random.Random(ctx.now.date().isoformat() + src).shuffle(pool)
-        return src, pool[:500]
+        return src, pool[:self._limit()]
 
     async def fetch(self, ctx):
         rule = self._rule(ctx)
@@ -233,7 +237,7 @@ class ReadwiseHighlight(Widget):
             current = 0
         cover = await cover_bytes(ctx, sel.get("cover")) if self.opts["show_cover"] else None
         return {"item": {k: sel.get(k) for k in ("text", "note", "title", "author")}, "cover": cover, "source": src,
-                "count": n if ctx.absolute else None, "current": current}
+                "count": n, "current": current}
 
     def page_count(self, data):
         return data.get("count")
@@ -295,6 +299,7 @@ class ReadwiseBook(Widget):
                                                 "falls back to summary)"},
         "categories": {"default": ["epub", "pdf"], "type": "list", "help": "Reader categories counted as books."},
         "recap_highlights": {"default": 3, "type": "int", "help": "Highlights used as the recap for Readwise books."},
+        "books": {"default": 5, "type": "int", "help": "How many recent books the side buttons step through."},
     }
     secrets = ["readwise_token"]
     ttl = 1800
@@ -380,6 +385,7 @@ class ReadwiseBook(Widget):
             books = await self._reader_books(ctx)
         if not books and src in ("auto", "readwise"):
             books = await self._readwise_books(ctx)
+        books = books[:max(1, int(self.opts["books"] or 5))]
         if not books:
             return {"books": []}
         i = ctx.page_index(len(books))

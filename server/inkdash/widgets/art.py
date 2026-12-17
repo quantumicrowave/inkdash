@@ -79,7 +79,7 @@ class Art(Widget):
             item = items[k]
             try:
                 meta, raw = await artlib.resolve_image(ctx.http, item["ref"])
-                return {"item": item, "meta": meta, "raw": raw, "count": n if ctx.absolute else None,
+                return {"item": item, "meta": meta, "raw": raw, "count": n,
                         "current": current}
             except Exception as e:
                 last_err = e

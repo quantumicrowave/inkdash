@@ -70,6 +70,7 @@ class Weather(Widget):
     options = {
         "variant": {"default": "auto", "help": "auto | full | compact | advice"},
         "hours": {"default": 0, "type": "int", "help": "Points in the hourly strip (0 = as many as fit)."},
+        "days": {"default": 7, "type": "int", "help": "Days the side buttons step through: today plus the next ones (1-7)."},
         "step": {"default": 2, "type": "int", "help": "Hours between points in the strip."},
         "day_start": {"default": 7, "type": "int", "help": "Advice covers day_start..day_end today (tomorrow after day_end)."},
         "day_end": {"default": 21, "type": "int"},
@@ -109,7 +110,8 @@ class Weather(Widget):
         ]
 
     def page_count(self, data):
-        return len((data.get("daily") or {}).get("time") or []) or None
+        n = len((data.get("daily") or {}).get("time") or [])
+        return min(n, max(1, min(7, int(self.opts["days"] or 7)))) or None
 
     def advice(self, data, ctx, offset: int = 0) -> dict:
         imperial = ctx.units == "imperial"

@@ -3,9 +3,12 @@ description: "Your last Readwise Books session (words, pace, what you highlighte
 grid: [12, 8]
 style: {padding: 16, gap: 16}
 side_buttons: {left: previous, right: next}
+variables:
+  sessions: {label: Reading sessions, type: number, screens: true, default: 3, help: "How many recent sessions the side buttons step through (each is a screen on the X4)."}
 widgets:
   - type: reading_session
     area: [0, 0, 12, 4]
+    options: {sessions: "${sessions}"}
   - type: reading_streak
     area: [0, 4, 12, 4]
     options: {layout: heatmap, weeks: 18, metric: minutes}
@@ -15,6 +18,7 @@ portrait:
   widgets:
     - type: reading_session
       area: [0, 0, 1, 5]
+      options: {sessions: "${sessions}"}
     - type: reading_streak
       area: [0, 5, 1, 5]
       options: {layout: heatmap, weeks: 13, metric: minutes}

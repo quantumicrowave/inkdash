@@ -30,6 +30,7 @@
 #include <HTTPUpdate.h>
 #include <InputManager.h>
 #include <SDCardManager.h>
+#include <SdFat.h>  // FsFormatter
 #include <PowerManager.h>
 #include <Preferences.h>
 #include <SPI.h>
@@ -996,9 +997,32 @@ static String deviceApi(const char* method, const String& path, int& code) {
   return body;
 }
 
-enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_REFRESH, M_UPDATE, M_WEBUI, M_WIFI, M_RESTART, M_OFF, M_COUNT };
+// Erase and reformat the SD card (SdFat picks FAT32 or exFAT by size), then mount it
+// again and forget what was synced so the next sync starts over.
+static bool formatCard() {
+  messageScreen("Formatting the SD card", "Don't remove it.");
+  FsBlockDeviceInterface* dev = SdMan.detachFilesystemForRawAccess();
+  bool ok = false;
+  if (dev) {
+    uint8_t* buf = (uint8_t*)malloc(512);
+    if (buf) {
+      FsFormatter formatter;
+      ok = formatter.format(dev, buf);
+      free(buf);
+    }
+  }
+  const bool mounted = SdMan.begin() && SdMan.ready();
+  st.lastSync = 0;
+  st.curKey[0] = 0;
+  st.onScreenIsDash = false;
+  if (mounted) SdMan.mkdir("/inkdash/f");
+  Serial.printf("[sd] format %s, mount %s\n", ok ? "ok" : "FAILED", mounted ? "ok" : "FAILED");
+  return ok && mounted;
+}
+
+enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_REFRESH, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
 static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Colours",  "Refresh every", "Firmware",
-                                                 "Web UI",     "WiFi setup",  "Restart",  "Power off"};
+                                                 "Web UI",     "WiFi setup",  "Format SD card", "Restart",  "Power off"};
 // section headings shown above these items
 static const char* menuSection(uint8_t i) {
   return i == M_CONNECT ? "DATA" : i == M_ORIENT ? "DISPLAY" : i == M_UPDATE ? "SYSTEM" : nullptr;
@@ -1014,6 +1038,7 @@ struct MenuState {
   String note;
   String installable;  // a firmware version ready to install after "Check for updates"
   bool resync = false;  // a setting changed: sync on the way out
+  bool formatArmed = false;  // "Format SD card" pressed once; the second press erases
 };
 static MenuState menu;
 
@@ -1061,6 +1086,11 @@ static String menuValue(uint8_t i) {
       return menu.haveSettings ? menu.refresh + " min" : "-";
     case M_UPDATE:
       return menu.installable.length() ? "install " + menu.installable : String(FW_VERSION);
+    case M_FORMAT: {
+      if (menu.formatArmed) return "press again";
+      const uint64_t total = SdMan.sdTotalBytes();
+      return total ? String((uint32_t)(SdMan.sdUsedBytes() >> 20)) + " / " + String((uint32_t)(total >> 20)) + " MB" : String();
+    }
     default:
       return String();
   }
@@ -1240,6 +1270,18 @@ static void drawMenu() {
       line("Opens the inkdash-setup network");
       line("to change WiFi, server or token.");
       break;
+    case M_FORMAT:
+      line("Erases the whole card, not just");
+      line("inkdash's frames, and formats it");
+      line("(FAT32, or exFAT above 32 GB).");
+      dy += 6;
+      line("The next sync downloads every");
+      line("frame again; the menu syncs");
+      line("when you close it.");
+      dy += 6;
+      line(menu.formatArmed ? "Select again to erase. Any other" : "Select twice to format.");
+      if (menu.formatArmed) line("button cancels.");
+      break;
     case M_RESTART:
       line("Starts the firmware again.");
       break;
@@ -1360,6 +1402,7 @@ static void checkForUpdates() {
 // Runs until Back (or POWER) leaves, or a minute without a press. True when a long
 // POWER press asked to sleep.
 static bool runMenu() {
+  menu.formatArmed = false;
   menu.note = "";
   menu.installable = "";
   if (WiFi.status() == WL_CONNECTED) loadServerSettings();
@@ -1374,11 +1417,13 @@ static bool runMenu() {
     if (input.wasPressed(up) || input.wasPressed(prevPageButton())) {
       menu.sel = (menu.sel + M_COUNT - 1) % M_COUNT;
       menu.note = "";
+      menu.formatArmed = false;
       redraw = true;
     }
     if (input.wasPressed(down) || input.wasPressed(nextPageButton())) {
       menu.sel = (menu.sel + 1) % M_COUNT;
       menu.note = "";
+      menu.formatArmed = false;
       redraw = true;
     }
     if (input.wasPressed(InputManager::BTN_BACK)) break;
@@ -1423,6 +1468,15 @@ static bool runMenu() {
           runSetupPortal();
           break;
         case M_WEBUI:
+          break;
+        case M_FORMAT:
+          if (!menu.formatArmed) {
+            menu.formatArmed = true;
+          } else {
+            menu.formatArmed = false;
+            menu.note = formatCard() ? "Card formatted" : "Formatting failed";
+            menu.resync = true;
+          }
           break;
         case M_RESTART:
           messageScreen("Restarting", "");

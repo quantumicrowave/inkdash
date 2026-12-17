@@ -105,7 +105,9 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 
 Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). What you pick is told to the server at the next sync and kept for the **button hold** (30 min by default, Settings tab); after that the X4 goes back to the schedule and every dashboard to its current item.
 
-**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was); the X4 otherwise syncs on its timed wakes only. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Restart* and *Power off*.
+**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was); the X4 otherwise syncs on its timed wakes only. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
+
+Each dashboard's settings say how many screens it puts on the X4 and how much space they take; templates where that number is a choice (reading sessions, books, highlights, weather days) have a setting for it. Under the preview is the total: frames on the X4, their size on the SD card, and what a sync from scratch downloads.
 
 **Low battery:** below 5 % the X4 shows an empty battery and a reminder, stops fetching, and checks every three hours until it is above 10 %.
 

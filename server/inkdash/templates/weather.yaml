@@ -3,6 +3,8 @@ description: "The full forecast across the whole screen."
 tags: [weather]
 grid: [1, 1]
 style: {padding: 20}
+variables:
+  days: {label: Days, type: number, screens: true, default: 7, help: "Today plus the following days, one screen each for the side buttons (1-7)."}
 widgets:
   - type: weather
-    options: {variant: full}
+    options: {variant: full, days: "${days}"}

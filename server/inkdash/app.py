@@ -400,6 +400,28 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     return sync.manifest_text(manifest, show, extra)
 
 
+@app.get("/api/sync/summary")
+async def sync_summary():
+    """What the X4 keeps on its SD card: frames, their size there, and per dashboard."""
+    st = state("sync")
+    manifest = st.get("manifest")
+    if not manifest or sync.due(600):
+        if not manifest:
+            asyncio.create_task(sync.build(cfg, http, state))
+            return {"building": True}
+        asyncio.create_task(sync.build(cfg, http, state))
+    frame = 4 * 48000 if int(cfg.device.get("colors", 4)) == 4 else 48000
+    keys, per = set(), []
+    for d in manifest.get("dashboards") or []:
+        if not d:
+            continue
+        keys |= set(d["keys"])
+        per.append({"n": d["n"], "id": d["id"], "screens": len(d["keys"]), "bytes": len(set(d["keys"])) * frame})
+    packed = sum(sync.frame_path(k).stat().st_size for k in keys if sync.frame_path(k).exists())
+    return {"frames": len(keys), "bytes": len(keys) * frame, "download": packed, "dashboards": per,
+            "built": manifest.get("built"), "synced": state("device").get("last_seen") if st.get("active") else None}
+
+
 @app.get("/api/device/item/{key}")
 async def device_item(key: str):
     """One frame of the manifest, zlib-compressed (the X4 inflates it onto its SD card)."""
