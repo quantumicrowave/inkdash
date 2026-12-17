@@ -453,7 +453,8 @@ class ReadingSession(Widget):
                    "expose the in-app AI recap, so your highlights stand in for it; with none, the book's own "
                    "summary is shown.) Side buttons step back through earlier sessions.")
     options = {
-        "recap_fallback": {"default": "summary", "help": "With no highlights in the session: summary | caption | none"},
+        "recap_fallback": {"default": "latest", "help": "With no highlights in the session: latest (newest highlight "
+                                                      "from the book) | summary | caption | none"},
         "max_highlights": {"default": 4, "type": "int"},
     }
     secrets = ["readwise_token"]
@@ -474,18 +475,26 @@ class ReadingSession(Widget):
         book = books.get(int(sess["book_id"])) or {}
         product = book.get("product") or {}
         title = book.get("title") or product.get("title") or ""
-        # highlights made while this session was running (Readwise syncs Books highlights)
+        # highlights made while this session was running (Readwise syncs Books highlights),
+        # else the latest highlight from the same book
         hl: list[str] = []
-        if sess.get("total_highlights") or sess.get("total_highlights") is None:
-            try:
-                mirror = await sync_mirror(ctx)
-                t0 = _ts(sess.get("started_at")) - 120
-                t1 = _ts(sess.get("ended_at") or sess.get("started_at")) + 900
-                cands = [h for h in all_highlights(mirror) if h.get("at") and t0 <= _ts(h["at"]) <= t1]
-                same = [h for h in cands if title and _same_book(title, h.get("title") or "")]
-                hl = [h["text"] for h in sorted(same or cands, key=lambda h: h["at"])]
-            except Exception:
-                hl = []
+        latest = None
+        try:
+            mirror = await sync_mirror(ctx)
+            everything = all_highlights(mirror)
+            t0 = _ts(sess.get("started_at")) - 120
+            t1 = _ts(sess.get("ended_at") or sess.get("started_at")) + 900
+            cands = [h for h in everything if h.get("at") and t0 <= _ts(h["at"]) <= t1]
+            same = [h for h in cands if title and _same_book(title, h.get("title") or "")]
+            hl = [h["text"] for h in sorted(same if title else cands, key=lambda h: h["at"])]
+            if not hl and title:
+                book_hl = [h for h in everything if _same_book(title, h.get("title") or "") and h.get("text")]
+                if book_hl:
+                    latest = max(book_hl, key=lambda h: h.get("at") or "")["text"]
+        except Exception:
+            pass
+        words = bookwise.session_words(sess, book)
+        minutes = (sess.get("total_time_seconds") or 0) / 60
         cover = await cover_bytes(ctx, product.get("cover_thumbnail_url") or product.get("cover_url"))
         return {
             "session": {k: sess.get(k) for k in ("started_at", "ended_at", "total_time_seconds", "format",
@@ -495,7 +504,8 @@ class ReadingSession(Widget):
             "book": {"title": title, "author": book.get("author") or product.get("author"),
                      "progress": book.get("progress"), "summary": product.get("summary") or "",
                      "status": book.get("status")},
-            "highlights": hl, "cover": cover, "index": i,
+            "highlights": hl, "latest_highlight": latest, "cover": cover, "index": i,
+            "words": words, "wpm": round(words / minutes) if words and minutes >= 1 else None,
         }
 
     def draw(self, c, data, ctx):
@@ -505,31 +515,37 @@ class ReadingSession(Widget):
             return
         b = data["book"]
         img = open_image(data.get("cover"))
-        head_h = min(c.h * 0.42, 190)
+        head_h = min(c.h * 0.42, 140)
         x = 0
         if img:
-            cw = min(head_h / 1.5, c.w * 0.25)
+            cw = min(head_h / 1.5, c.w * 0.18)
             _, _, w, _ = c.image(img, (0, 0, cw, head_h), fit="contain", align="left", valign="top")
             x = w + 18
         tw = c.w - x
         when = _when(sess.get("started_at"), ctx.now)
         label = ("Last session" if data["index"] == 0 else "Earlier session") + (f" · {when}" if when else "")
         c.text((x, 0), label.upper(), size=12, weight="bold")
-        th = min(70, head_h * 0.38)
-        c.text_box((x, 18, tw, th), b["title"] or "Untitled", max_size=30, min_size=15, family="serif",
+        th = min(40, head_h * 0.3)
+        c.text_box((x, 18, tw, th), b["title"] or "Untitled", max_size=28, min_size=15, family="serif",
                    weight="bold", line_spacing=1.1)
         y = 18 + th + 2
         if b.get("author"):
-            c.text((x, y), b["author"], size=16, max_width=tw)
-            y += 26
+            c.text((x, y), b["author"], size=15, max_width=tw)
+            y += 24
         stats = []
         mins = round((sess.get("total_time_seconds") or 0) / 60)
         if mins:
             stats.append(f"{mins} min")
         if sess.get("percent_at_start") is not None and sess.get("percent_at_end") is not None:
-            stats.append(f"{round(sess['percent_at_start'] * 100)}% → {round(sess['percent_at_end'] * 100)}%")
+            p0, p1 = sess["percent_at_start"] * 100, sess["percent_at_end"] * 100
+            nd = 0 if round(p0) != round(p1) else 1
+            stats.append(f"{p0:.{nd}f}% → {p1:.{nd}f}%")
         elif sess.get("page_at_start") is not None and sess.get("page_at_end") is not None:
             stats.append(f"p. {sess['page_at_start']} → {sess['page_at_end']}")
+        if data.get("words"):
+            stats.append(f"{data['words']:,} words")
+        if data.get("wpm"):
+            stats.append(f"{data['wpm']} wpm")
         n_hl = len(data["highlights"]) or (sess.get("total_highlights") or 0)
         if n_hl:
             stats.append(f"{n_hl} highlight{'s' if n_hl != 1 else ''}")
@@ -546,12 +562,15 @@ class ReadingSession(Widget):
             return
         c.hline(top - 6, 0, c.w, dotted=True)
         recap, heading, italic = "", "", False
+        fb = self.opts["recap_fallback"]
         if data["highlights"]:
             heading = "WHAT YOU HIGHLIGHTED"
             recap = "\n".join(f"“{t.strip()}”" for t in data["highlights"][: int(self.opts["max_highlights"])])
-        elif self.opts["recap_fallback"] == "caption" and data.get("caption"):
+        elif fb == "latest" and data.get("latest_highlight"):
+            heading, recap = "LATEST HIGHLIGHT FROM THIS BOOK", f"“{data['latest_highlight'].strip()}”"
+        elif fb == "caption" and data.get("caption"):
             heading, recap = "YOUR NOTE", data["caption"]
-        elif self.opts["recap_fallback"] != "none" and b.get("summary"):
+        elif fb != "none" and b.get("summary"):
             heading, recap, italic = "ABOUT THE BOOK", b["summary"], False
         if data.get("caption") and heading != "YOUR NOTE" and recap:
             recap = data["caption"] + "\n\n" + recap
@@ -658,7 +677,8 @@ class ReadingStreak(Widget):
                    "Reader progress, then to highlights per day.")
     options = {
         "metric": {"default": "minutes", "help": "What shades a day: minutes | words | xp | sessions | highlights | auto"},
-        "weeks": {"default": 5, "type": "int", "help": "Weeks shown. Up to 10: month calendar with day numbers; more: heatmap."},
+        "layout": {"default": "heatmap", "help": "heatmap (weeks across, like GitHub) | calendar (month grid with day numbers)"},
+        "weeks": {"default": 18, "type": "int", "help": "Weeks shown (the heatmap shows fewer if they don't fit)."},
         "thresholds": {"default": None, "type": "list",
                        "help": "Four lower bounds for the shades, e.g. [1, 2000, 6000, 12000] words."},
         "show_goal": {"default": True, "type": "bool", "help": "Books finished this year vs. your goal."},
@@ -733,12 +753,12 @@ class ReadingStreak(Widget):
             target = goal.get("target_books_read")
             goal_txt = f"{goal['books_finished']}{' of ' + str(target) if target else ''} books in {ctx.now.year}"
 
-        weeks = int(self.opts["weeks"] or 5)
+        weeks = int(self.opts["weeks"] or 18)
         shades = [0, 0.33, 0.67, 0.85, 1.0]
-        if weeks <= 10:
+        if self.opts["layout"] == "calendar":
             self._calendar(c, today, weeks, level, shades, streak, week_txt, goal_txt)
         else:
-            self._heatmap(c, today, weeks, level, shades, streak, week_txt + (" · " + goal_txt if goal_txt else ""))
+            self._heatmap(c, today, weeks, level, shades, streak, week_txt + " this week" + (" · " + goal_txt if goal_txt else ""))
 
     def _calendar(self, c, today, weeks, level, shades, streak, week_txt, goal_txt):
         """Month-style grid: weekdays across, weeks down, day numbers in the cells."""
@@ -780,13 +800,13 @@ class ReadingStreak(Widget):
         head = 34
         c.icon("fire" if streak else "fire-off", (0, head / 2), size=30, anchor="lm")
         c.text((36, head / 2), f"{streak}-day streak", size=22, weight="bold", anchor="lm")
-        c.text((c.w, head / 2), week_txt + " this week", size=14, anchor="rm", max_width=c.w - 230)
+        c.text((c.w, head / 2), week_txt, size=14, anchor="rm", max_width=c.w - 230)
         top, months_h = head + 12, 18
         gh = c.h - top - months_h
-        cell = max(5, min(gh / 8.2, 24))
+        cell = max(5, min(gh / 8.2, 30))  # 7 cells + 6 gaps of 0.2 cell
         gap = max(2, round(cell * 0.2))
-        weeks = min(weeks, int((c.w - 18 + gap) // (cell + gap)))
-        x0 = c.w - weeks * (cell + gap) + gap
+        weeks = min(weeks, int((c.w - 24 + gap) // (cell + gap)))
+        x0 = 24 + (c.w - 24 - (weeks * (cell + gap) - gap)) / 2  # centred, room for M/W/F
         week_start = today - timedelta(days=today.weekday())
         start = week_start - timedelta(weeks=weeks - 1)
         for wi in range(weeks):

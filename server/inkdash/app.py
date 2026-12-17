@@ -8,6 +8,7 @@ import hashlib
 import io
 import logging
 import os
+import random
 import re
 import secrets as pysecrets
 import time
@@ -17,17 +18,19 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from zoneinfo import available_timezones
 
+import httpx
 import yaml
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import art as artlib
-from . import firmware, plugins, render
-from .config import (ART_DIR, DASH_DIR, DAYS, FIRMWARE_DIR, SLOTS, TEMPLATE_DIR, Config, ConfigError,
+from . import firmware, plugins, render, sources
+from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
+                     dump_yaml,
                      validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -105,6 +108,20 @@ async def config_error(_, exc: ConfigError):
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
+@app.exception_handler(httpx.HTTPError)
+async def upstream_error(_, exc: httpx.HTTPError):
+    """A museum, API or image host refused or failed: say which, instead of a bare 500."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        host = exc.request.url.host
+        code = exc.response.status_code
+        hint = " (that server blocks this address; try again later or pick another source)" if code in (403, 429) else ""
+        msg = f"{host} answered {code}{hint}"
+    else:
+        msg = f"couldn't reach {getattr(getattr(exc, 'request', None), 'url', 'the server')}: {exc.__class__.__name__}"
+    log.warning("upstream: %s", msg)
+    return JSONResponse({"ok": False, "error": msg}, status_code=502)
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
@@ -172,23 +189,40 @@ def _next_wake(now: datetime, minutes: int, quiet: str | None) -> int:
     return max(60, int((nxt - now).total_seconds()))
 
 
-def resolve(slot: int, page: int, wake: str, now: datetime) -> tuple[str | None, int, int]:
-    """Which dashboard the X4 shows: (dashboard id, slot reported back, page).
+def side_action(did: str | None, delta: int) -> str:
+    d = cfg.dashboards.get(did or "") or {}
+    sb = DEFAULT_SIDE | (d.get("side_buttons") or {})
+    return sb["left"] if delta < 0 else sb["right"]
+
+
+def resolve(slot: int, delta: int, wake: str, now: datetime) -> tuple[str | None, int, int]:
+    """Which dashboard the X4 shows: (dashboard id, slot reported back, item offset).
 
     A button press shows that button's dashboard and holds it for
-    manual_hold_minutes. Timed wakes then follow the schedule; with no rule
-    matching they keep the last dashboard, back on its first page."""
+    manual_hold_minutes. The X4 reports side-button presses as a page delta
+    (-1 / +1); what they do (previous, next, random, first) is set per dashboard.
+    Timed wakes after the hold follow the schedule, and every dashboard goes
+    back to its automatic selection (offset 0)."""
     slots = cfg.slot_ids()
     dev = state("device")
+    nav = dev.setdefault("nav", {})
     hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
     if wake == "button":
         dev["manual_until"] = time.time() + hold
         dev["manual_slot"] = slot
-        did = slots[slot] if 0 <= slot < SLOTS else None
-        return did, slot, page
+        did = slots[slot] if 0 <= slot < SLOTS else dev.get("dashboard") if slot == SLOTS else None
+        dev["manual_dashboard"] = did
+        if did and delta:
+            action = side_action(did, delta)
+            cur = int(nav.get(did, 0))
+            nav[did] = {"previous": cur - 1, "next": cur + 1, "random": random.randint(1, 10 ** 6),
+                        "first": 0}.get(action, cur)
+        return did, slot, int(nav.get(did or "", 0))
     if time.time() < dev.get("manual_until", 0):
         s = int(dev.get("manual_slot", slot))
-        return (slots[s] if 0 <= s < SLOTS else None), s, page
+        did = slots[s] if 0 <= s < SLOTS else dev.get("manual_dashboard")
+        return did, s, int(nav.get(did or "", 0))
+    dev["nav"] = {}
     sched = scheduled_dashboard(now)
     if sched:
         s = slots.index(sched) if sched in slots else SLOTS
@@ -251,13 +285,14 @@ async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str
 
     inm = request.headers.get("if-none-match")
     if wake == "timer" and _quiet_until(now, quiet) and inm:
-        headers["X-Page"] = str(page)
+        headers["X-Page"] = "0"
         return Response(status_code=304, headers=headers)
 
-    _, panel, norm_page, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt == "gray4")
+    _, panel, _, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt == "gray4")
     data = render.pack(panel, levels)
     etag = hashlib.sha1(data).hexdigest()[:20]
-    headers |= {"ETag": etag, "X-Page": str(norm_page), "X-Format": "gray4" if levels else "bw"}
+    # X-Page 0: the X4 counts side-button presses from zero again (they are deltas)
+    headers |= {"ETag": etag, "X-Page": "0", "X-Format": "gray4" if levels else "bw"}
     if inm and inm.strip('"') == etag:
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type="application/octet-stream", headers=headers)
@@ -314,7 +349,12 @@ async def status():
         "device": dev,
         "slots": cfg.slot_ids(),
         "dashboards": [{"id": k, "name": v.get("name", k), "description": v.get("description", ""),
-                        "orientation": v.get("orientation", cfg.orientation)} for k, v in sorted(cfg.dashboards.items())],
+                        "orientation": v.get("orientation", cfg.orientation),
+                        "side_buttons": DEFAULT_SIDE | (v.get("side_buttons") or {}),
+                        "colors": int(v.get("colors") or cfg.device.get("colors", 4)),
+                        "refresh_minutes": v.get("refresh_minutes"),
+                        "widgets": [w.get("type") for w in v.get("widgets") or []]}
+                       for k, v in sorted(cfg.dashboards.items())],
         "now_showing": {"dashboard": dev.get("dashboard"), "manual": manual,
                         "manual_until": dev.get("manual_until"), "scheduled": scheduled_dashboard(now)},
         "firmware": firmware.local_info(),
@@ -383,22 +423,109 @@ async def delete_dashboard(did: str):
     return {"ok": True}
 
 
-@app.get("/api/templates")
-async def templates():
-    out = []
-    for p in sorted(TEMPLATE_DIR.glob("*.yaml")):
-        d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-        out.append({"id": p.stem, "name": d.get("name", p.stem), "description": d.get("description", ""),
-                    "tags": d.get("tags", [])})
-    return out
+@app.patch("/api/dashboards/{did}")
+async def patch_dashboard(did: str, request: Request):
+    """Change a dashboard's top-level settings (name, side buttons, colours…) without the YAML editor."""
+    body = await request.json()
+    d = yaml.safe_load(cfg.dashboard_text(did)) or {}
+    for k in ("name", "description", "side_buttons", "colors", "refresh_minutes", "refresh", "orientation"):
+        if k in body:
+            if body[k] in (None, ""):
+                d.pop(k, None)
+            else:
+                d[k] = body[k]
+    cfg.save_dashboard(did, dump_yaml(d))
+    return {"ok": True}
 
 
 @app.get("/api/templates/{tid}", response_class=PlainTextResponse)
 async def template(tid: str):
-    p = TEMPLATE_DIR / f"{tid}.yaml"
-    if not re.fullmatch(r"[a-z0-9-]+", tid) or not p.exists():
+    text = sources.template_text(tid)
+    if text is None:
         raise HTTPException(404, "no such template")
-    return p.read_text(encoding="utf-8")
+    return text
+
+
+# ---------------------------------------------------------------------- data sources
+def _source_view(s: dict) -> dict:
+    secret_names = {x["name"] for x in s["secrets"]}
+    secrets_ = []
+    for x in s["secrets"]:
+        is_secret = x.get("secret", True)
+        val = cfg.secret(x["name"])
+        env = os.environ.get(ENV_SECRETS.get(x["name"]) or f"INKDASH_{x['name'].upper()}")
+        secrets_.append({"name": x["name"], "label": x.get("label", x["name"]), "help": x.get("help", ""),
+                         "secret": is_secret, "set": bool(val), "value": "" if is_secret else val,
+                         "from_env": bool(env)})
+    if s.get("custom_secrets"):
+        known = {n for src in sources.SOURCES.values() for n in (y["name"] for y in src["secrets"])}
+        for n in cfg.secrets:
+            if n not in known and n != "device_token" and n not in secret_names:
+                secrets_.append({"name": n, "label": n, "help": f'ctx.secret("{n}")', "secret": True,
+                                 "set": bool(cfg.secret(n)), "value": "", "from_env": False, "custom": True})
+    widgets_ = [w for w in plugins.describe() if w["name"] in s["widgets"]]
+    tpls = []
+    for tid in s["templates"]:
+        text = sources.template_text(tid) or ""
+        try:
+            meta = yaml.safe_load(text) or {}
+        except yaml.YAMLError:
+            meta = {}
+        tpls.append({"id": tid, "name": meta.get("name", tid), "description": meta.get("description", "")})
+    return {
+        "id": s["id"], "name": s["name"], "icon": s["icon"], "description": s["description"], "origin": s["origin"],
+        "enabled": sources.enabled(cfg.settings, s["id"]), "custom_secrets": s.get("custom_secrets", False),
+        "fields": [f | {"value": sources.get_path(cfg.settings, f["key"])} for f in s["fields"]],
+        "secrets": secrets_, "widgets": widgets_, "templates": tpls,
+    }
+
+
+@app.get("/api/sources")
+async def list_sources():
+    plugins.sync_plugins_cached()
+    return [_source_view(s) for s in sources.ordered()]
+
+
+@app.put("/api/sources/{sid}")
+async def put_source(sid: str, request: Request):
+    s = sources.SOURCES.get(sid)
+    if not s:
+        raise HTTPException(404, "no such data source")
+    body = await request.json()
+    settings = copy.deepcopy(cfg.settings)
+    if "enabled" in body:
+        sources.set_path(settings, f"sources.{sid}.enabled", bool(body["enabled"]))
+    allowed = {f["key"]: f for f in s["fields"]}
+    for k, v in (body.get("fields") or {}).items():
+        if k in allowed:
+            if allowed[k].get("type") == "number" and v not in (None, ""):
+                v = float(v)
+            sources.set_path(settings, k, v)
+    cfg.save_settings(settings)
+    sec = body.get("secrets") or {}
+    allowed_secrets = {x["name"] for x in s["secrets"]}
+    upd = {k: (str(v) if v is not None else None) for k, v in sec.items()
+           if k in allowed_secrets or (s.get("custom_secrets") and re.fullmatch(r"[a-z0-9_]+", k) and k != "device_token")}
+    if upd:
+        cfg.save_secrets(upd)
+    render.CACHE.entries.clear()
+    return {"ok": True}
+
+
+@app.get("/api/icon/{name}.png")
+async def icon_png(name: str, size: int = 48):
+    """Any Material Design Icon as a PNG, for the web UI."""
+    from PIL import Image, ImageDraw
+
+    from .canvas import _mdi_font, _mdi_map
+
+    cp = _mdi_map().get(name) or _mdi_map()["help-circle-outline"]
+    size = max(12, min(256, size))
+    im = Image.new("LA", (size, size), (0, 0))
+    ImageDraw.Draw(im).text((size / 2, size / 2), chr(cp), font=_mdi_font(size), anchor="mm", fill=(40, 255))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=604800"})
 
 
 # ---------------------------------------------------------------------- previews
@@ -434,6 +561,7 @@ async def _preview(d: dict, page: int, mode: str, scale: float):
     img.save(buf, "PNG")
     return Response(buf.getvalue(), media_type="image/png",
                     headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
+                             "X-Side-Buttons": ",".join((DEFAULT_SIDE | (d.get("side_buttons") or {})).values()),
                              "X-Boxes": ";".join(f"{w.get('type')},{x},{y},{bw},{bh}"
                                                  for w, (x, y, bw, bh) in render.layout(d))})
 

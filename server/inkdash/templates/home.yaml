@@ -1,0 +1,22 @@
+name: Home
+description: "Your rooms and sensors from Home Assistant, large."
+grid: [12, 8]
+style: {padding: 18, gap: 16}
+widgets:
+  - type: header
+    area: [0, 0, 12, 1]
+  - type: ha_climate
+    area: [0, 1, 6, 7]
+    title: Rooms
+    options:
+      rooms:
+        - {name: Bedroom, temperature: sensor.bedroom_temperature, humidity: sensor.bedroom_humidity}
+        - {name: Living room, temperature: sensor.living_room_temperature, humidity: sensor.living_room_humidity}
+  - type: ha_sensors
+    area: [6, 1, 6, 7]
+    title: Sensors
+    options:
+      style: list
+      entities:
+        - {entity: binary_sensor.front_door, label: Front door}
+        - {entity: sensor.washing_machine, label: Washing machine}

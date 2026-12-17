@@ -3,7 +3,7 @@
   /config/settings.yaml        device, location, buttons (slots), schedule  (Device / Schedule tabs)
   /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
   /config/art/collections.yaml art collections and per-artwork settings     (Art tab)
-  /config/secrets.yaml         tokens                                       (Secrets tab)
+  /config/secrets.yaml         tokens                                       (Data sources tab)
 
 A v1 /config/config.yaml (everything in one file) is split into these on first start.
 """
@@ -39,7 +39,6 @@ TEMPLATE_DIR = PACKAGE_DIR / "templates"
 ENV_SECRETS = {
     "device_token": "INKDASH_DEVICE_TOKEN",
     "readwise_token": "READWISE_TOKEN",
-    "readwise_books_token": "READWISE_BOOKS_TOKEN",
     "home_assistant_url": "HA_URL",
     "home_assistant_token": "HA_TOKEN",
 }
@@ -47,7 +46,6 @@ ENV_SECRETS = {
 # name -> (help, is_secret). Non-secret values are shown in plain text fields.
 KNOWN_SECRETS = {
     "readwise_token": ("Readwise access token: https://readwise.io/access_token", True),
-    "readwise_books_token": ("Optional: only if the Readwise Books API needs a different token.", True),
     "home_assistant_url": ("e.g. http://192.168.1.10:8123, as reachable from the container.", False),
     "home_assistant_token": ("Home Assistant long-lived access token (Profile > Security).", True),
 }
@@ -56,6 +54,8 @@ DEVICE_W, DEVICE_H = 800, 480
 SLOTS = 4
 ORIENTATIONS = ("landscape", "landscape_flipped", "portrait", "portrait_flipped")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+SIDE_ACTIONS = ("previous", "next", "random", "first", "none")
+DEFAULT_SIDE = {"left": "previous", "right": "next"}
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "device": {
@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "locale": {},
     "slots": ["today", "reading", "highlights", "art"],
     "schedule": [],
+    "sources": {},  # per data source: {enabled: bool}
 }
 
 
@@ -372,6 +373,10 @@ def validate_dashboard(d: dict, settings: dict | None = None) -> None:
     grid = d.get("grid", [4, 8])
     if not (isinstance(grid, list) and len(grid) == 2 and all(isinstance(v, int) and v > 0 for v in grid)):
         raise ConfigError("grid must be [columns, rows]")
+    sb = d.get("side_buttons") or {}
+    if not isinstance(sb, dict) or any(v not in SIDE_ACTIONS for v in sb.values()) or \
+            any(k not in ("left", "right") for k in sb):
+        raise ConfigError(f"side_buttons: {{left: …, right: …}} with one of {', '.join(SIDE_ACTIONS)}")
     widgets = d.get("widgets") or []
     if not isinstance(widgets, list):
         raise ConfigError("widgets must be a list")

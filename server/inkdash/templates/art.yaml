@@ -5,6 +5,7 @@ refresh: full
 refresh_minutes: 180
 grid: [1, 1]
 style: {padding: 14}
+side_buttons: {left: random, right: next}
 widgets:
   - type: art
     options: {collection: favourites, rotate: daily}

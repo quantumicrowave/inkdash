@@ -67,6 +67,9 @@ EXPORT = {"count": 2, "nextPageCursor": None, "results": [
      "highlights": [{"id": 21 + i, "text": f"Highlight number {i} about time and finitude.",
                      "highlighted_at": (NOW - timedelta(days=i * 2)).isoformat() + "Z", "tags": []}
                     for i in range(30)]},
+    {"user_book_id": 3, "title": "Middlemarch", "author": "George Eliot", "category": "books",
+     "highlights": [{"id": 90, "text": "What do we live for, if it is not to make life less difficult to each other?",
+                     "highlighted_at": (NOW - timedelta(days=3)).isoformat() + "Z", "tags": []}]},
 ]}
 
 READER = {"results": [{"id": "a", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin",

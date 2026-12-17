@@ -18,9 +18,7 @@ HISTORY_DAYS = 400
 
 
 def _auth(ctx) -> dict:
-    token = ctx.secret("readwise_books_token") or ctx.secret("readwise_token")
-    if not token:
-        ctx.require("readwise_token")
+    (token,) = ctx.require("readwise_token")  # the Books API takes the same Readwise token
     return {"Authorization": f"Token {token}"}
 
 

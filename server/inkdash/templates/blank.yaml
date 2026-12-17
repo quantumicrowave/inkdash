@@ -1,0 +1,10 @@
+name: Blank
+description: "An empty 12 x 8 grid with a header, to build your own."
+grid: [12, 8]
+style: {padding: 16, gap: 12}
+widgets:
+  - type: header
+    area: [0, 0, 12, 1]
+  - type: text
+    area: [0, 1, 12, 7]
+    options: {text: "Edit me", align: center}

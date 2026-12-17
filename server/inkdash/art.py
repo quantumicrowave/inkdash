@@ -4,6 +4,7 @@ An artwork is referenced as:
   aic:<id>   Art Institute of Chicago          (public domain works)
   met:<id>   The Metropolitan Museum of Art    (Open Access)
   cma:<id>   Cleveland Museum of Art           (Open Access, CC0)
+  wmc:<file name>  Wikimedia Commons             (free licences; the label shows which)
   file:<path relative to /config/art>          your own images
   https://…                                    any image URL
 
@@ -34,20 +35,17 @@ AIC_API = "https://api.artic.edu/api/v1"
 MET_API = "https://collectionapi.metmuseum.org/public/collection/v1"
 MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
 CMA_API = "https://openaccess-api.clevelandart.org/api/artworks"
-IMAGE_HOSTS = {"www.artic.edu", "images.metmuseum.org", "openaccess-cdn.clevelandart.org"}
+WMC_API = "https://commons.wikimedia.org/w/api.php"
+IMAGE_HOSTS = {"www.artic.edu", "images.metmuseum.org", "openaccess-cdn.clevelandart.org", "upload.wikimedia.org"}
 MUSEUMS = {"aic": "Art Institute of Chicago", "met": "The Metropolitan Museum of Art",
-           "cma": "Cleveland Museum of Art"}
+           "cma": "Cleveland Museum of Art", "wmc": "Wikimedia Commons"}
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 
-# AIC asks for an identifying AIC-User-Agent; its image CDN can refuse clients
-# that don't look like browsers, so image requests carry browser-like headers.
-AIC_HEADERS = {"AIC-User-Agent": "inkdash (personal e-paper dashboard)"}
-IMAGE_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                  "Chrome/131.0 Safari/537.36 inkdash",
-    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-    "Referer": "https://www.artic.edu/",
-}
+# Every request identifies itself honestly as inkdash; AIC and Wikimedia ask for that.
+UA = "inkdash/1.3 (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
+AIC_HEADERS = {"AIC-User-Agent": UA}
+IMAGE_HEADERS = {"User-Agent": UA}
+WMC_HEADERS = {"User-Agent": UA}
 
 FILTERS = {  # red, green, blue weights for color -> gray, like B&W photography filters
     "none": (0.299, 0.587, 0.114), "red": (0.70, 0.25, 0.05), "orange": (0.55, 0.38, 0.07),
@@ -60,6 +58,32 @@ DEFAULT_ADJUST = {"brightness": 1.05, "contrast": 1.1, "gamma": 1.0, "sharpness"
 # ---- sources -----------------------------------------------------------------------
 async def fetch_image(http, url: str) -> bytes:
     return await http.bytes(url, headers=IMAGE_HEADERS, ttl=30 * 86400)
+
+
+def _strip_html(s: str) -> str:
+    import html
+    import re
+    return html.unescape(re.sub(r"<[^>]+>", "", s or "")).strip()
+
+
+def _wmc_meta(page: dict) -> dict | None:
+    ii = (page.get("imageinfo") or [{}])[0]
+    url = ii.get("thumburl") or ii.get("url")
+    if not url:
+        return None
+    m = ii.get("extmetadata") or {}
+
+    def val(k):
+        return _strip_html((m.get(k) or {}).get("value", ""))
+
+    title = val("ObjectName") or page.get("title", "").removeprefix("File:").rsplit(".", 1)[0].replace("_", " ")
+    lic = val("LicenseShortName")
+    return {"title": title, "artist": val("Artist")[:80], "date": val("DateTimeOriginal")[:40],
+            "museum": "Wikimedia Commons" + (f" · {lic}" if lic else ""), "image": url}
+
+
+WMC_PROPS = {"prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1600, "format": "json",
+             "iiextmetadatafilter": "ObjectName|Artist|DateTimeOriginal|LicenseShortName"}
 
 
 async def resolve(http, ref: str) -> dict:
@@ -91,6 +115,14 @@ async def resolve(http, ref: str) -> dict:
         artist = (creators[0].get("description") or "").split(" (")[0] if creators else ""
         return {"title": d.get("title"), "artist": artist, "date": d.get("creation_date"),
                 "museum": MUSEUMS["cma"], "image": img}
+    if kind == "wmc":
+        r = await http.json(WMC_API, params={"action": "query", "titles": f"File:{key}"} | WMC_PROPS,
+                            headers=WMC_HEADERS, ttl=30 * 86400)
+        page = next(iter((r.get("query") or {}).get("pages", {}).values()), {})
+        meta = _wmc_meta(page)
+        if not meta:
+            raise ValueError(f"Wikimedia Commons has no image called {key}")
+        return meta
     if kind == "file":
         p = (ART_DIR / key).resolve()
         if ART_DIR.resolve() not in p.parents or not p.exists():
@@ -132,7 +164,14 @@ async def search(http, source: str, q: str) -> list[dict]:
                             "date": d.get("date_display"), "museum": MUSEUMS["aic"],
                             "thumb": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/843,/0/default.jpg"})
     elif source == "met":
-        r = await http.json(MET_SEARCH, params={"q": q, "hasImages": "true", "limit": 40}, ttl=3600)
+        try:
+            r = await http.json(MET_SEARCH, params={"q": q, "hasImages": "true", "limit": 40}, ttl=3600)
+        except Exception as e:
+            if "403" in str(e):
+                raise ValueError("the Met's API refused requests from this server (403). Its bot protection blocks "
+                                 "some addresses; Cleveland, Chicago and Wikimedia Commons cover most of the same "
+                                 "artists.")
+            raise
 
         async def one(i):
             try:
@@ -154,8 +193,19 @@ async def search(http, source: str, q: str) -> list[dict]:
                 out.append({"ref": f"cma:{d['id']}", "title": d.get("title"), "date": d.get("creation_date"),
                             "artist": (creators[0].get("description") or "").split(" (")[0] if creators else "",
                             "museum": MUSEUMS["cma"], "thumb": web})
+    elif source == "wmc":
+        r = await http.json(WMC_API, params={"action": "query", "generator": "search", "gsrnamespace": 6,
+                                             "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": 40} | WMC_PROPS,
+                            headers=WMC_HEADERS, ttl=3600)
+        pages = sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+        for p in pages:
+            meta = _wmc_meta(p)
+            if meta:
+                out.append({"ref": "wmc:" + p["title"].removeprefix("File:"), "title": meta["title"],
+                            "artist": meta["artist"], "date": meta["date"], "museum": meta["museum"],
+                            "thumb": meta["image"]})
     else:
-        raise ValueError("source must be aic, met or cma")
+        raise ValueError("source must be met, cma, aic or wmc")
     return out
 
 
@@ -377,11 +427,15 @@ def _label(d, box, meta, align_bottom: bool, one_line: bool = False):
         if line2:
             blocks.append((_wrap(d, line2, af, w, 1), af, 19))
     else:
-        blocks = [(_wrap(d, title, tf, w, 4), tf, 22)]
-        if sub:
-            blocks.append((_wrap(d, sub, af, w, 3), af, 19))
-        if museum:
-            blocks.append((_wrap(d, museum, mf, w, 2), mf, 15))
+        # use as many title lines as the space allows before shortening it
+        for title_lines in range(10, 0, -1):
+            blocks = [(_wrap(d, title, tf, w, title_lines), tf, 22)]
+            if sub:
+                blocks.append((_wrap(d, sub, af, w, 3), af, 19))
+            if museum:
+                blocks.append((_wrap(d, museum, mf, w, 2), mf, 15))
+            if sum(len(ls) * lh for ls, _, lh in blocks) + 6 * (len(blocks) - 1) <= h:
+                break
     total = sum(len(ls) * lh for ls, _, lh in blocks) + 6 * (len(blocks) - 1)
     ty = y + (h - total if align_bottom else 0)
     for i, (ls, f, lh) in enumerate(blocks):

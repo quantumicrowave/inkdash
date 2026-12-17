@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from . import plugins
+from . import plugins, sources
 from .canvas import GRAY4, Canvas, nearest
 from .config import DEVICE_H, DEVICE_W, Config
 from .store import Http, State
@@ -107,7 +107,7 @@ class DataCache:
                 data = await asyncio.wait_for(widget.fetch(ctx), FETCH_TIMEOUT)
                 e = CacheEntry(data=data, fetched=time.time(), expires=time.time() + max(5, widget.ttl))
             except MissingSecret as ex:
-                e.error = f"Missing secret: {ex}. Add it on the Secrets tab."
+                e.error = f"Missing secret: {ex}. Add it on the Data sources tab."
                 e.expires = time.time() + 30
             except Exception as ex:  # keep stale data, retry soon
                 e.error = f"{type(ex).__name__}: {ex}" if str(ex) else type(ex).__name__
@@ -155,10 +155,18 @@ def instantiate(spec: dict) -> plugins.Widget | None:
     return cls(spec.get("options") or {}) if cls else None
 
 
+def source_off(ctx: Context, spec: dict) -> dict | None:
+    """The data source of a widget, if that source is switched off."""
+    sid = sources.source_of_widget(spec.get("type", ""))
+    if sid and not sources.enabled(ctx.cfg.settings, sid):
+        return sources.SOURCES[sid]
+    return None
+
+
 async def fetch_all(dash: dict, ctx: Context, wait: bool = True) -> list[tuple[dict, tuple, Any, CacheEntry | None]]:
     items = []
     for spec, box in layout(dash):
-        items.append((spec, box, instantiate(spec)))
+        items.append((spec, box, None if source_off(ctx, spec) else instantiate(spec)))
     entries = await asyncio.gather(*[
         CACHE.get(w, ctx) if w else _none() for _, _, w in items
     ]) if wait else [CACHE.entries.get(DataCache.key(w, ctx)) if w else None for _, _, w in items]
@@ -210,9 +218,12 @@ def draw(dash: dict, items, ctx: Context, levels=GRAY4) -> Image.Image:
                         dotted=True)
             inner = Canvas(w - (16 if spec.get("border") else 0), h - inner_y - (8 if spec.get("border") else 0),
                            levels)
-            if widget is None:
+            off = source_off(ctx, spec)
+            if off:
+                inner.error(f"{off['name']} is switched off", "Turn it on again on the Data sources tab.")
+            elif widget is None:
                 inner.error(f"Unknown widget '{spec.get('type')}'",
-                            "Not a builtin and not found in /config/plugins. Check the Widgets tab.")
+                            "Not built in and not found in /config/plugins.")
             elif entry is None:
                 inner.error(widget.title or widget.name, "No data yet.")
             elif entry.data is None and entry.error:

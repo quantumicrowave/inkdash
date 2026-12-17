@@ -1,11 +1,11 @@
 name: Reading
-description: "Your last Readwise Books session with the passages you highlighted, plus a month calendar and streak."
-tags: [reading]
+description: "Your last Readwise Books session (words, pace, what you highlighted) above a reading heatmap with your streak."
 grid: [12, 8]
-style: {padding: 16, gap: 18}
+style: {padding: 16, gap: 16}
+side_buttons: {left: previous, right: next}
 widgets:
   - type: reading_session
-    area: [0, 0, 8, 8]
+    area: [0, 0, 12, 4]
   - type: reading_streak
-    area: [8, 0, 4, 8]
-    options: {weeks: 5, metric: minutes}
+    area: [0, 4, 12, 4]
+    options: {layout: heatmap, weeks: 18, metric: minutes}

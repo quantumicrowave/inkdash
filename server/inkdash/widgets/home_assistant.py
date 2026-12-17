@@ -113,9 +113,10 @@ class HASensors(Widget):
                 y = i * lh + lh / 2
                 c.icon(pick_icon(st, sp), (lh * 0.4, y), size=lh * 0.62)
                 label = sp.get("label") or (st or {}).get("attributes", {}).get("friendly_name", sp["entity"])
-                c.text((lh * 0.9, y), label, size=lh * 0.4, anchor="lm", max_width=c.w * 0.6)
-                c.text((c.w, y), format_state(st, sp) if st else "missing", size=lh * 0.46, weight="bold",
-                       anchor="rm")
+                val = format_state(st, sp) if st else "missing"
+                vw = c.measure(val, lh * 0.46, weight="bold")[0]
+                c.text((c.w, y), val, size=lh * 0.46, weight="bold", anchor="rm")
+                c.text((lh * 0.9, y), label, size=lh * 0.4, anchor="lm", max_width=max(20, c.w - lh * 0.9 - vw - 10))
             return
         cols = self.opts["columns"] or (n if n <= 3 else (2 if n == 4 else 3))
         rows = -(-n // cols)
@@ -133,57 +134,6 @@ class HASensors(Widget):
             val = format_state(st, sp) if st else "missing"
             vs = c.fit_size(val, tw - 14, min(th * 0.42, 54), 11, weight="bold")
             c.text((x + tw / 2, y + th * 0.62), val, size=vs, weight="bold", anchor="mm", max_width=tw - 12)
-
-
-@register
-class HACalendar(Widget):
-    name = "ha_calendar"
-    title = "Calendar (Home Assistant)"
-    description = "Upcoming events from one or more Home Assistant calendar entities."
-    options = {
-        "entities": {"default": [], "type": "list", "help": "calendar.* entity ids"},
-        "days": {"default": 3, "type": "int"},
-        "max_events": {"default": 8, "type": "int"},
-    }
-    secrets = ["home_assistant_url", "home_assistant_token"]
-    ttl = 600
-
-    async def fetch(self, ctx):
-        start = ctx.now.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = start + timedelta(days=int(self.opts["days"]))
-        events = []
-        for ent in self.opts["entities"]:
-            evs = await ha_request(ctx, f"/api/calendars/{ent}?start={start.isoformat()}&end={end.isoformat()}")
-            for e in evs or []:
-                s = e["start"].get("dateTime") or e["start"].get("date")
-                events.append({"summary": e.get("summary", ""), "start": s,
-                               "all_day": "date" in e["start"] and "dateTime" not in e["start"]})
-        events.sort(key=lambda e: e["start"])
-        return events
-
-    def draw(self, c, data, ctx):
-        evs = [e for e in data][: int(self.opts["max_events"])]
-        if not evs:
-            c.icon("calendar-check-outline", (c.w / 2, c.h / 2 - 12), size=min(48, c.h / 2))
-            c.text((c.w / 2, c.h / 2 + 26), "Nothing planned", size=16, anchor="mm")
-            return
-        lh = min(c.h / len(evs), 36)
-        last_day = None
-        y = 0
-        for e in evs:
-            dt = datetime.fromisoformat(e["start"])
-            day = dt.date()
-            if day != last_day:
-                lbl = "Today" if day == ctx.now.date() else ("Tomorrow" if day == ctx.now.date() + timedelta(1)
-                                                             else dt.strftime("%a %-d"))
-                c.text((0, y + lh * 0.55), lbl, size=lh * 0.4, weight="bold", anchor="lm")
-                last_day = day
-            when = "all day" if e["all_day"] else dt.strftime("%H:%M")
-            c.text((c.w * 0.26, y + lh * 0.55), when, size=lh * 0.4, anchor="lm")
-            c.text((c.w * 0.44, y + lh * 0.55), e["summary"], size=lh * 0.42, anchor="lm", max_width=c.w * 0.56)
-            y += lh
-            if y + lh > c.h:
-                break
 
 
 @register

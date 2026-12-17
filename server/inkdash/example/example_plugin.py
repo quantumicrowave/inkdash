@@ -1,7 +1,7 @@
 """Example inkdash plugin.
 
 Files in /config/plugins are loaded live: save the file and the widget appears
-on the Widgets tab and can be used in any dashboard (`type: countdown`). Files
+in the widget list of the YAML editor and can be used in any dashboard (`type: countdown`). Files
 starting with "_" (like this one) are ignored; copy it to countdown.py to try it.
 
 Need an extra Python package? Add it to /config/requirements.txt and restart
@@ -9,7 +9,23 @@ the container once; it is installed into /config/pylib and kept.
 """
 from datetime import date
 
-from inkdash import Widget, register
+from inkdash import Widget, register, register_source
+
+# Optional: a card on the Data sources tab with an on/off switch, secrets,
+# settings and a ready-made dashboard. Without it the widget shows under
+# "Combined and custom".
+register_source({
+    "id": "countdown",
+    "name": "Countdown",
+    "icon": "calendar-clock",
+    "description": "Days until a date you care about.",
+    "widgets": ["countdown"],
+    # "secrets": [{"name": "my_api_key", "label": "API key", "help": "…", "secret": True}],
+    "templates": {"countdown": {
+        "name": "Countdown", "description": "One big number.", "grid": [1, 1],
+        "widgets": [{"type": "countdown", "area": [0, 0, 1, 1]}],
+    }},
+})
 
 
 @register

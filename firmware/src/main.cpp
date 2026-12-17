@@ -23,6 +23,7 @@
 #include <EInkDisplay.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
@@ -38,11 +39,12 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_wifi.h>
+#include <qrcode.h>
 
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.3.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -83,7 +85,9 @@ struct RtcState {
   char etag[CACHE_SLOTS][40];
   char names[SLOTS][24];  // dashboard names per button, for the status line
   bool grayOnScreen;
-  Status status;  // what the status line in the top corner currently shows
+  Status status;          // what the status badge in the top corner currently shows
+  char statusText[28];
+  char lastResult[28];    // outcome of the last fetch, for the info screen
   uint32_t sleepS;
   uint8_t sinceFull;
   uint8_t failures;
@@ -91,7 +95,7 @@ struct RtcState {
   uint8_t wifiBssid[6];
   bool onScreenIsDash;  // false when a menu/error screen is showing
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D02;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D03;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -222,10 +226,64 @@ static bool readPlane(File& f, uint8_t plane, uint8_t* dst) {
   return f.seek(static_cast<uint32_t>(plane) * FRAME_BYTES) && f.read(dst, FRAME_BYTES) == FRAME_BYTES;
 }
 
-// Shows a cached frame. 1-bit frames are one plane; 4-gray frames carry a B/W
-// plane plus the absolute LSB/MSB planes (black 00, dark 01, light 10, white 11),
-// pushed through the framebuffer one plane at a time so no extra RAM is needed.
-static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
+// ---- status badge ---------------------------------------------------------------
+// A small pill in the top-right corner (as held) says whether the X4 is asleep,
+// awake or loading. After a 4-gray frame the panel can't do a partial update
+// without losing the grays, so the badge is drawn into all three planes of the
+// frame and shown with the redraw that happens anyway; only black-and-white
+// frames get a quick windowed update.
+static Status liveBadge = Status::Asleep;  // badge for frames drawn by the next fetch
+static String liveText;
+
+static void drawBadgeInto(Status s, const String& text) {
+  if (s == Status::None) return;
+  gfx.setRotation(gfxRotation());
+  gfx.setFont(&FreeSans9pt7b);
+  gfx.setTextColor(1);
+  int16_t bx = 0, by = 0;
+  uint16_t bw = 0, bh = 0;
+  if (text.length()) gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
+  const int16_t w = 26 + (text.length() ? bw + 8 : 0), h = 20;
+  const int16_t x = gfx.width() - w - 2, y = 1;
+  gfx.fillRoundRect(x, y, w, h, 7, 0);  // white
+  gfx.drawRoundRect(x, y, w, h, 7, 1);
+  const int16_t cx = x + w - 13, cy = y + h / 2;
+  switch (s) {
+    case Status::Asleep:  // crescent moon
+      gfx.fillCircle(cx, cy, 6, 1);
+      gfx.fillCircle(cx + 3, cy - 2, 5, 0);
+      break;
+    case Status::Awake:  // open eye
+      gfx.drawCircle(cx, cy, 6, 1);
+      gfx.fillCircle(cx, cy, 2, 1);
+      break;
+    case Status::Loading:  // three dots
+      for (int k = -1; k <= 1; k++) gfx.fillCircle(cx + k * 5, cy, 2, 1);
+      break;
+    case Status::Offline:  // cross
+      gfx.drawLine(cx - 5, cy - 5, cx + 5, cy + 5, 1);
+      gfx.drawLine(cx - 5, cy + 5, cx + 5, cy - 5, 1);
+      break;
+    default:
+      break;
+  }
+  if (text.length()) {
+    gfx.setCursor(x + 9 - bx, y + 15);
+    gfx.print(text);
+  }
+}
+
+static void noteStatus(Status s, const String& text) {
+  st.status = s;
+  strlcpy(st.statusText, text.c_str(), sizeof(st.statusText));
+}
+
+// Shows a cached frame with a status badge. 1-bit frames are one plane; 4-gray
+// frames carry a B/W plane plus the absolute LSB/MSB planes (black 00, dark 01,
+// light 10, white 11), pushed through the framebuffer one plane at a time so no
+// extra RAM is needed. The badge is white pixels with black ink, which is the
+// same bit pattern in every plane.
+static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode, Status badge, const String& text) {
   File f = LittleFS.open(cachePath(slot), "r");
   if (!f) return false;
   const size_t size = f.size();
@@ -234,13 +292,16 @@ static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
     f.close();
     return false;
   }
+  drawBadgeInto(badge, text);
   bool shown = false;
   if (size == GRAY_FRAME_BYTES && display.grayscaleCapabilities(freeink::GrayscaleMode::Absolute).supported() &&
       display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute)) {
     // SSD1677 shows nothing yet (one combined activation); UC8179 conditions with the B/W base.
     if (readPlane(f, 1, fb)) {
+      drawBadgeInto(badge, text);
       display.copyGrayscaleLsbBuffers(fb);
       if (readPlane(f, 2, fb)) {
+        drawBadgeInto(badge, text);
         display.copyGrayscaleMsbBuffers(fb);
         display.displayGrayBuffer();
         shown = true;
@@ -249,21 +310,22 @@ static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
     // Restore the B/W baseline in controller RAM and the framebuffer (also cancels
     // an incomplete pass), so the next ordinary refresh starts from a known image.
     readPlane(f, 0, fb);
+    drawBadgeInto(badge, text);
     display.cleanupGrayscaleBuffers(shown ? fb : nullptr);
   }
   f.close();
   if (!shown) refresh(mode);  // 1-bit frame, or the panel can't do 4 grays: show the B/W plane
   st.onScreenIsDash = true;
   st.grayOnScreen = shown;
-  st.status = Status::None;  // the server keeps the status corner blank
+  noteStatus(badge, text);
   return true;
 }
 
-// ---- status line -------------------------------------------------------------------
-// A small strip in the top-right corner (as held) shows whether the X4 is asleep,
-// awake or loading. It is redrawn with a windowed update, which on the SSD1677
-// keeps the gray tones of the rest of the screen.
-static constexpr int16_t STATUS_W = 264, STATUS_H = 20;
+static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
+  return showCached(slot, mode, liveBadge, liveText);
+}
+
+static constexpr int16_t STATUS_W = 300, STATUS_H = 22;
 
 static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_t& x, uint16_t& y, uint16_t& w,
                          uint16_t& h) {
@@ -280,55 +342,57 @@ static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_
       }
       minx = min(minx, px), maxx = max(maxx, px), miny = min(miny, py), maxy = max(maxy, py);
     }
-  minx &= ~7;                     // windows start on a byte boundary
+  minx &= ~7;  // windows start on a byte boundary
   maxx = min<int16_t>(799, maxx | 7);
   x = minx, y = miny, w = maxx - minx + 1, h = maxy - miny + 1;
 }
 
+// Changes the badge on the dashboard that is on screen.
 static void drawStatus(Status s, const String& text = String()) {
+  liveBadge = s;
+  liveText = text;
   if (!st.onScreenIsDash) return;
-  if (s == st.status && text.isEmpty()) return;
-  if (st.grayOnScreen && !display.canUpdateGrayscaleWindow()) return;  // would wipe the grays
-  gfx.setRotation(gfxRotation());
-  const int16_t lx = gfx.width() - STATUS_W, ly = 0;
-  gfx.fillRect(lx, ly, STATUS_W, STATUS_H, 0);
-  const int16_t cx = gfx.width() - 12, cy = 10;
-  switch (s) {
-    case Status::Asleep:  // crescent moon
-      gfx.fillCircle(cx, cy, 6, 1);
-      gfx.fillCircle(cx + 3, cy - 2, 5, 0);
-      break;
-    case Status::Awake:  // open eye: ring with a pupil
-      gfx.drawCircle(cx, cy, 6, 1);
-      gfx.fillCircle(cx, cy, 2, 1);
-      break;
-    case Status::Loading:  // three dots
-      for (int i = -1; i <= 1; i++) gfx.fillCircle(cx + i * 5, cy, 2, 1);
-      break;
-    case Status::Offline:  // cross
-      gfx.drawLine(cx - 5, cy - 5, cx + 5, cy + 5, 1);
-      gfx.drawLine(cx - 5, cy + 5, cx + 5, cy - 5, 1);
-      break;
-    default:
-      break;
-  }
-  if (!text.isEmpty()) {
-    gfx.setFont(&FreeSans9pt7b);
-    gfx.setTextColor(1);
-    int16_t bx, by;
-    uint16_t bw, bh;
-    gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
-    gfx.setCursor(gfx.width() - 26 - bw - bx, 15);
-    gfx.print(text);
-  }
-  uint16_t x, y, w, h;
-  physicalRect(lx, ly, STATUS_W, STATUS_H, x, y, w, h);
+  if (s == st.status && text == st.statusText) return;
   if (st.grayOnScreen) {
-    if (!display.displayGrayscaleWindow(x, y, w, h)) return;
-  } else {
-    display.displayWindow(x, y, w, h);
+    showCached(st.slot, EInkDisplay::HALF_REFRESH, s, text);  // full redraw with the new badge
+    return;
   }
-  st.status = s;
+  // 1-bit frame: restore the corner from the cached frame, draw the badge, update just that window
+  gfx.setRotation(gfxRotation());
+  const int16_t lx = gfx.width() - STATUS_W;
+  File f = LittleFS.open(cachePath(st.slot), "r");
+  if (!f || !readPlane(f, 0, display.getFrameBuffer())) {
+    if (f) f.close();
+    return;
+  }
+  f.close();
+  drawBadgeInto(s, text);
+  uint16_t x, y, w, h;
+  physicalRect(lx, 0, STATUS_W, STATUS_H, x, y, w, h);
+  display.displayWindow(x, y, w, h);
+  noteStatus(s, text);
+}
+
+// ---- QR codes ----------------------------------------------------------------------
+static int16_t qrX, qrY, qrModule;
+static void qrDraw(esp_qrcode_handle_t q) {
+  const int n = esp_qrcode_get_size(q);
+  gfx.fillRect(qrX - 2 * qrModule, qrY - 2 * qrModule, (n + 4) * qrModule, (n + 4) * qrModule, 0);  // quiet zone
+  for (int yy = 0; yy < n; yy++)
+    for (int xx = 0; xx < n; xx++)
+      if (esp_qrcode_get_module(q, xx, yy)) gfx.fillRect(qrX + xx * qrModule, qrY + yy * qrModule, qrModule, qrModule, 1);
+}
+// Draws a QR code whose top-left is (x, y), about `size` px wide.
+static void drawQr(const String& text, int16_t x, int16_t y, int16_t size) {
+  esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+  cfg.display_func = qrDraw;
+  cfg.max_qrcode_version = 8;
+  cfg.qrcode_ecc_level = ESP_QRCODE_ECC_LOW;
+  qrX = x, qrY = y;
+  // module size depends on the version the text needs; estimate from its length
+  const int modules = text.length() <= 25 ? 25 : text.length() <= 47 ? 29 : text.length() <= 77 ? 33 : 41;
+  qrModule = max<int16_t>(2, size / modules);
+  esp_qrcode_generate(&cfg, text.c_str());
 }
 
 static String slotName(uint8_t slot) {
@@ -458,6 +522,10 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
 
   const int code = http.GET();
   FetchResult result = FetchResult::Failed;
+  if (code == 200) strlcpy(st.lastResult, "OK, updated", sizeof(st.lastResult));
+  else if (code == 304) strlcpy(st.lastResult, "OK, up to date", sizeof(st.lastResult));
+  else if (code < 0) strlcpy(st.lastResult, "server unreachable", sizeof(st.lastResult));
+  else snprintf(st.lastResult, sizeof(st.lastResult), "HTTP %d", code);
 
   // http:// entered but the server (e.g. SWAG) redirects to https://: switch for good.
   if ((code == 301 || code == 302 || code == 307 || code == 308) && !redirected &&
@@ -574,8 +642,50 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
 }
 
 // ---- WiFi / server setup portal ---------------------------------------------
+static void drawSetupScreen() {
+  gfx.setRotation(gfxRotation());
+  gfx.setTextColor(1);
+  gfx.clear();
+  const int16_t W = gfx.width(), H = gfx.height();
+  gfx.fillRect(0, 0, W, 44, 1);
+  gfx.setFont(&FreeSansBold12pt7b);
+  gfx.setTextColor(0);
+  gfx.setCursor(18, 30);
+  gfx.print("inkdash setup");
+  gfx.setTextColor(1);
+  const bool wide = W > H;
+  const int16_t qr = wide ? 170 : 150;
+  // two QR codes side by side: join the network, then open the page
+  const int16_t col = wide ? W / 4 : W / 4;
+  const int16_t top = wide ? 80 : 90;
+  const int16_t xs[2] = {static_cast<int16_t>(col - qr / 2), static_cast<int16_t>(3 * col - qr / 2)};
+  drawQr("WIFI:T:nopass;S:" + String(PORTAL_SSID) + ";;", xs[0], top, qr);
+  drawQr("http://192.168.4.1", xs[1], top, qr);
+  gfx.setFont(&FreeSansBold12pt7b);
+  const char* heads[2] = {"1. Join the WiFi", "2. Open the setup page"};
+  const char* subs[2] = {"network: inkdash-setup", "or go to 192.168.4.1"};
+  for (int k = 0; k < 2; k++) {
+    int16_t bx, by;
+    uint16_t bw, bh;
+    gfx.setFont(&FreeSansBold12pt7b);
+    gfx.getTextBounds(heads[k], 0, 0, &bx, &by, &bw, &bh);
+    const int16_t cx = k == 0 ? col : 3 * col;
+    gfx.setCursor(cx - bw / 2 - bx, top + qr + 44);
+    gfx.print(heads[k]);
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.getTextBounds(subs[k], 0, 0, &bx, &by, &bw, &bh);
+    gfx.setCursor(cx - bw / 2 - bx, top + qr + 70);
+    gfx.print(subs[k]);
+  }
+  gfx.setFont(&FreeSans9pt7b);
+  gfx.centered("3. Pick your WiFi and enter the server URL and device token", H - 44);
+  gfx.centered("(both are on the Device tab of the inkdash web UI)", H - 20);
+  refresh(EInkDisplay::HALF_REFRESH);
+  st.onScreenIsDash = false;
+}
+
 static void runSetupPortal() {
-  messageScreen("Setup", "1. Join WiFi network", PORTAL_SSID, "2. Open http://192.168.4.1", "3. Pick WiFi, enter server + token");
+  drawSetupScreen();
 
   WiFiManager wm;
   wm.setDebugOutput(false);
@@ -604,38 +714,120 @@ static void runSetupPortal() {
 }
 
 // ---- device menu --------------------------------------------------------------
-static void drawMenu() {
+static void drawBattery(int16_t x, int16_t y, uint8_t pct, uint16_t color) {
+  gfx.drawRect(x, y, 26, 13, color);
+  gfx.fillRect(x + 26, y + 4, 3, 5, color);
+  gfx.fillRect(x + 2, y + 2, max(1, 22 * pct / 100), 9, color);
+}
+
+static void drawSignal(int16_t x, int16_t y, int rssi) {
+  const int bars = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0;
+  for (int b = 0; b < 4; b++) {
+    const int16_t h = 4 + b * 4;
+    if (b < bars) gfx.fillRect(x + b * 6, y + 16 - h, 4, h, 1);
+    else gfx.drawRect(x + b * 6, y + 16 - h, 4, h, 1);
+  }
+}
+
+static void drawMenu(const char* note = nullptr) {
   gfx.setRotation(gfxRotation());
   gfx.setTextColor(1);
   gfx.clear();
-  gfx.setFont(&FreeSansBold18pt7b);
-  gfx.setCursor(gfxRotation() == 2 ? 200 : 30, buttonsOnSide() ? 60 : 80);
+  const int16_t W = gfx.width(), H = gfx.height();
+  const bool side = buttonsOnSide();
+  const int16_t right = side ? (gfxRotation() == 0 ? W - 176 : W) : W;  // room for the button labels
+  const int16_t left = gfxRotation() == 2 ? 176 : 0;
+  // title bar
+  gfx.fillRect(left, 0, right - left, 44, 1);
+  gfx.setTextColor(0);
+  gfx.setFont(&FreeSansBold12pt7b);
+  gfx.setCursor(left + 16, 30);
   gfx.print("inkdash");
   gfx.setFont(&FreeSans9pt7b);
-  char line[96];
-  int16_t y = buttonsOnSide() ? 120 : 150;
-  const int16_t x0 = gfxRotation() == 2 ? 200 : 30;
+  char line[64];
+  snprintf(line, sizeof line, "%u%%", batteryPercent());
+  int16_t bx, by;
+  uint16_t bw, bh;
+  gfx.getTextBounds(line, 0, 0, &bx, &by, &bw, &bh);
+  gfx.setCursor(right - 52 - bw, 28);
+  gfx.print(line);
+  drawBattery(right - 44, 15, batteryPercent(), 0);
+  gfx.setTextColor(1);
+
+  const bool online = WiFi.status() == WL_CONNECTED;
+  int16_t y = 76;
+  const int16_t x0 = left + 18;
+  auto section = [&](const char* t) {
+    gfx.setFont(&FreeSansBold9pt7b);
+    gfx.setCursor(x0, y);
+    gfx.print(t);
+    y += 22;
+    gfx.setFont(&FreeSans9pt7b);
+  };
   auto row = [&](const char* k, const String& v) {
     gfx.setCursor(x0, y);
     gfx.print(k);
-    gfx.setCursor(x0 + 130, y);
+    gfx.setCursor(x0 + 96, y);
     gfx.print(v);
-    y += 32;
+    y += 22;
   };
-  row("Firmware", FW_VERSION);
-  snprintf(line, sizeof line, "%u%%  (%u mV)", batteryPercent(), batteryMv());
-  row("Battery", line);
-  row("WiFi", WiFi.status() == WL_CONNECTED ? WiFi.SSID() + "  " + WiFi.RSSI() + " dBm" : String("not connected"));
-  row("IP", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("-"));
-  String srv = serverUrl.length() > 34 ? serverUrl.substring(0, 32) + ".." : serverUrl;
-  row("Server", srv.length() ? srv : String("(not set)"));
-  snprintf(line, sizeof line, "%u of %u  (page %d)", st.slot + 1, st.slotCount, st.page[st.slot]);
-  row("Dashboard", line);
-  snprintf(line, sizeof line, "every %lu min", (unsigned long)(st.sleepS / 60));
-  row("Refresh", line);
-  drawFooterLabels("Back", "WiFi setup", "Refresh", "Power off");
+  section("WiFi");
+  if (online) {
+    row("Network", WiFi.SSID());
+    drawSignal(x0 + 96, y - 15, WiFi.RSSI());
+    row("Signal", String("       ") + WiFi.RSSI() + " dBm");
+    row("Address", WiFi.localIP().toString());
+  } else {
+    row("Status", storedSsid().length() ? "not connected (" + storedSsid() + ")" : String("no network saved"));
+  }
+  y += 8;
+  section("Server");
+  String srv = serverUrl.length() > 30 ? serverUrl.substring(0, 28) + ".." : serverUrl;
+  row("URL", srv.length() ? srv : String("(not set)"));
+  row("Last fetch", st.lastResult[0] ? String(st.lastResult) : String("-"));
+  y += 8;
+  section("This X4");
+  row("Firmware", String(FW_VERSION) + "   battery " + batteryMv() + " mV");
+  row("Showing", slotName(st.slot) + "   every " + (st.sleepS / 60) + " min");
+  if (note) {
+    y += 8;
+    gfx.setFont(&FreeSansBold9pt7b);
+    gfx.setCursor(x0, y);
+    gfx.print(note);
+  }
+  // QR code to the web UI
+  if (serverUrl.length() && (right - left) > 560) {
+    const int16_t q = 132;
+    drawQr(serverUrl, right - q - 22, 64, q);
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.setCursor(right - q - 24, 64 + q + 28);
+    gfx.print("Open the web UI");
+  }
+  drawFooterLabels("Back", "WiFi setup", "Connect now", "Power off");
   refresh(EInkDisplay::HALF_REFRESH);
   st.onScreenIsDash = false;
+}
+
+// Connects (or reconnects) to the saved WiFi and checks the server, showing the outcome.
+static bool connectNow() {
+  messageScreen("Connecting", storedSsid().length() ? storedSsid().c_str() : "no network saved",
+                "one moment...");
+  WiFi.disconnect();
+  st.wifiChannel = 0;  // full scan, in case the router changed
+  if (!wifiConnect(true)) {
+    drawMenu("Couldn't connect. Check the network, or WiFi setup to change it.");
+    return false;
+  }
+  rememberWifi();
+  memset(st.etag, 0, sizeof(st.etag));
+  liveBadge = Status::Awake;
+  liveText = "connected";
+  const FetchResult r = fetchFrame(st.slot, true, EInkDisplay::HALF_REFRESH);
+  if (r == FetchResult::Failed) {
+    drawMenu("WiFi OK, but the server didn't answer. Check the URL and token.");
+    return false;
+  }
+  return true;  // the fresh dashboard is on screen
 }
 
 // Returns when the user leaves the menu.
@@ -649,8 +841,8 @@ static void runMenu() {
     if (input.wasPressed(fb[0])) break;
     if (input.wasPressed(fb[1])) runSetupPortal();
     if (input.wasPressed(fb[2])) {
-      memset(st.etag, 0, sizeof(st.etag));
-      break;  // caller refetches
+      if (connectNow()) return;
+      last = millis();
     }
     if (input.wasPressed(fb[3])) powerOff();
     if (input.wasAnyPressed()) last = millis();
@@ -664,6 +856,8 @@ static void runMenu() {
 
 // ---- modes ----------------------------------------------------------------------
 static void scheduledRefresh() {
+  liveBadge = Status::Asleep;  // the new frame goes on screen with the moon: we sleep right after
+  liveText = "";
   if (!wifiConnect(true)) {
     st.failures = min<uint8_t>(st.failures + 1, 6);
     return;
@@ -698,16 +892,16 @@ static void interactive(bool wokeByPower) {
     }
   }
   input.update();
-  drawStatus(Status::Loading, WiFi.status() == WL_CONNECTED ? "awake" : "awake - connecting");
+  // Feedback first: the badge flips from the moon to "waking up" straight away.
+  drawStatus(Status::Loading, "waking up");
 
   bool pendingFetch = true;  // the user woke the device: show fresh data
+  String label = "awake";     // badge text once the fetch is done
   uint32_t lastActivity = millis();
   uint32_t powerDownAt = 0;
   bool powerLongHandled = false;
   bool wifiRemembered = false;
-
   uint8_t front[SLOTS];
-  String pendingLabel = "updating";
 
   while (millis() - lastActivity < INTERACTIVE_TIMEOUT_MS) {
     input.update();
@@ -716,29 +910,29 @@ static void interactive(bool wokeByPower) {
     for (uint8_t i = 0; i < SLOTS; i++) {
       if (!input.wasPressed(front[i])) continue;
       lastActivity = millis();
-      if (i >= st.slotCount) break;
-      pendingLabel = slotName(i);
-      // immediate feedback in the corner, then the cached copy while fresh data loads
-      drawStatus(Status::Loading, pendingLabel + (WiFi.status() == WL_CONNECTED ? "" : " - connecting"));
+      label = slotName(i);
+      const bool online = WiFi.status() == WL_CONNECTED;
       if (i != st.slot) {
+        // the saved copy at once, badge already saying where we are; fresh data follows
         st.slot = i;
         st.page[i] = 0;
-        if (showCached(i, EInkDisplay::FAST_REFRESH)) drawStatus(Status::Loading, pendingLabel + " - updating");
+        if (!showCached(i, EInkDisplay::FAST_REFRESH, online ? Status::Awake : Status::Loading,
+                        online ? label : label + " - connecting")) {
+          drawStatus(Status::Loading, label + " - loading");
+        }
+      } else {
+        drawStatus(Status::Loading, label + " - refreshing");
       }
       pendingFetch = true;
     }
     if (input.wasPressed(prevPageButton())) {
       st.page[st.slot]--;
       pendingFetch = true;
-      pendingLabel = "previous";
-      drawStatus(Status::Loading, "previous");
       lastActivity = millis();
     }
     if (input.wasPressed(nextPageButton())) {
       st.page[st.slot]++;
       pendingFetch = true;
-      pendingLabel = "next";
-      drawStatus(Status::Loading, "next");
       lastActivity = millis();
     }
 
@@ -765,10 +959,12 @@ static void interactive(bool wokeByPower) {
         wifiRemembered = true;
       }
       pendingFetch = false;
+      liveBadge = Status::Awake;  // new frames arrive with the awake badge
+      liveText = label;
       const FetchResult r = fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
       st.sinceFull++;
       if (r == FetchResult::Failed) drawStatus(Status::Offline, "offline");
-      else drawStatus(Status::Awake, "awake");
+      else drawStatus(Status::Awake, label);  // no-op when the new frame already carries it
     }
     if (pendingFetch && millis() - lastActivity > WIFI_TIMEOUT_MS && WiFi.status() != WL_CONNECTED) {
       pendingFetch = false;
