@@ -12,8 +12,8 @@ from datetime import date
 from inkdash import Widget, register, register_source
 
 # Optional: a card on the Data sources tab with an on/off switch, secrets,
-# settings and a ready-made dashboard. Without it the widget shows under
-# "Combined and custom".
+# settings and a template. Without it the widget is always available, or you
+# can add it to a source of your own on the Data sources tab.
 register_source({
     "id": "countdown",
     "name": "Countdown",

@@ -8,12 +8,15 @@ Server-rendered dashboards for the **Xteink X4**. A small container on your Unra
 
 ## What's in the box
 
-The web UI has four tabs.
+The web UI has three tabs, built around one distinction: **templates** belong to data sources, **dashboards** are what you put on the X4.
 
-- **Dashboards:** click a front button on the X4 mockup (or *Button 1–4* above the editor) to see and change what that button shows: which dashboard, its name, what its side buttons do, colours, refresh interval, and its layout as YAML with a widget reference beside it. *Library* holds every dashboard you have, on a button or not. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
-- **Data sources:** one card per source (Weather, Readwise, Home Assistant, Art, Combined and custom, plus any your plugins add). Each has an on/off switch, its own settings and credentials, the widgets it provides, and its ready-made dashboards, previewed with your own data and added to the library or straight onto a button. A switched-off source's widgets show a note instead of fetching.
-- **Art:** collections of artworks, and *Add artworks* with a tab per source.
+- **Data sources:** one collapsible card per source (Weather, Readwise, Home Assistant, Art, any your plugins register, and sources you add yourself). Each has an on/off switch, its settings and keys, its widgets, and its **templates**. A template is a layout with placeholders: the Home template, for example, asks for rooms and sensors instead of naming entities. *Make a dashboard* turns a template into a dashboard, in the library or straight onto a button. You can write your own templates for any source (*New template*, or *Save as template* on a dashboard). Art's collections and museum search open from the Art card.
+- **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in its variables (Home Assistant entities with suggestions from your server, an art collection, text) and set its name, side buttons, colours and refresh, and template updates reach it. Change its layout and it becomes **your own**. *Library* lists your own dashboards (newest first) separately from those made from templates (grouped by source). Each dashboard is one file, `/config/dashboards/<id>.yaml`.
 - **Device:** display, refreshing, time and language, the schedule, firmware updates, the X4's last report, and the server URL and token it connects with.
+
+**Switching a source off** puts away everything made from it: its dashboards leave the Dashboards tab and their buttons go blank on the X4, and its widgets leave the editor's reference. Switch it back on and they return where they were.
+
+**Your own sources** are for plugins: give one a name, its keys (read in a plugin with `ctx.secret("name")`), the plugin widgets it provides, and templates. Removing it deletes its keys and templates; dashboards made from them keep their layout as your own.
 
 | Widget | Shows |
 |---|---|
@@ -25,8 +28,8 @@ The web UI has four tabs.
 | `reading_session` | Your last Readwise Books session: mini cover, time, progress, words read and pace, and the passages you highlighted during it (or the book's latest highlight) |
 | `readwise_book` | Current book: cover, progress, last session, summary |
 | `reading_streak` | Heatmap of the last N weeks (or a month calendar), shaded by minutes, words or XP; streak; books vs. yearly goal |
-| `art` | One artwork from a **collection**, tuned per artwork on the Art tab |
-| `text`, `divider`, `image_url`, `device_status` | Odds and ends |
+| `art` | One artwork from a **collection**, tuned per artwork (Data sources → Art) |
+| `text`, `divider`, `image_url`, `device_status` | Odds and ends; these and `header` are always available |
 
 ## 1. Server on Unraid
 
@@ -43,7 +46,8 @@ Everything lives in `/mnt/user/appdata/inkdash`:
 ```
 settings.yaml       device, sources, buttons, schedule    (Device and Data sources tabs)
 dashboards/*.yaml   one file per dashboard                (Dashboards tab)
-art/                collections.yaml + your own images    (Art tab)
+templates/          your own templates                    (Data sources tab)
+art/                collections.yaml + your own images    (Data sources → Art)
 secrets.yaml        tokens                                (Data sources tab)
 plugins/            your widgets, hot-loaded
 firmware/           firmware offered to the X4 over WiFi
@@ -73,8 +77,8 @@ The top-right corner of the screen, as you hold it, always tells you the X4's st
 | Corner | Means |
 |---|---|
 | moon + "asleep" | **Asleep.** Press POWER first |
-| eye + a name | Awake on that dashboard: the buttons work for 45 s after the last press |
-| ••• + "waking up" / "connecting" / "refreshing" | Busy; the buttons are already read |
+| eye + "awake" | Awake: the buttons work for 45 s after the last press |
+| ••• + "waking up" / "loading" / "refreshing" / "connecting" | Busy; the buttons are already read |
 | ✕ "offline" / "no WiFi" | The last fetch failed |
 
 On a gray frame the corner is drawn into the picture and the whole screen refreshes, because the X4's panel can't update a small window without losing the grays. On a black-and-white dashboard only the corner flashes.
@@ -82,11 +86,13 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 | Button | Does |
 |---|---|
 | **Power** (short) | Wake up, or go back to sleep |
-| **Power** (hold) | Menu: WiFi, server and battery status, a QR code to the web UI, *WiFi setup*, *Connect now*, *Power off* |
+| **Power** (hold) | The device menu (below) |
 | **Front 1–4** | Show that button's dashboard straight from memory, then fetch it fresh |
 | **Side buttons** | Set per dashboard: *previous*, *next*, *random*, *back to the start* or nothing. Highlights and Art default to random / next |
 
 Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). Once the **button hold** runs out (30 min by default, Device tab) the X4 goes back to the schedule and every dashboard to its automatic selection.
+
+**The device menu.** One front rocker moves the highlight up and down (so do the side buttons), *Select* runs or changes the highlighted item and *Back* leaves; labels beside the buttons say which is which. The items: *Connect now*; *Check for updates*, which has the server fetch the newest firmware release from GitHub and, on a second press, installs it; *Orientation*, *Colours* and *Refresh every*, saved to the server straight away; *WiFi setup*; *Web UI* with a QR code; *Restart*; *Power off*.
 
 ## 3. Schedule
 
@@ -110,11 +116,23 @@ widgets:
     options: {variant: full}
 ```
 
+A dashboard made from a template is short; the layout comes from the template:
+
+```yaml
+template: home
+name: Upstairs
+variables:
+  rooms:
+    - {name: Bedroom, temperature: sensor.bedroom_temperature, humidity: sensor.bedroom_humidity}
+```
+
+A template (`/config/templates/<id>.yaml`) is a full layout plus `source:` and `variables:` (types `text`, `number`, `select`, `entity`, `entities`, `list`, `collection`), used as `${name}` in widget options.
+
 `side_buttons: {left: random, right: next}` sets the side buttons (previous, next, random, first, none). Click a dashed widget area in the preview to jump to its YAML. Every save keeps a backup in `data/backups/`. The top 22 px stay clear for the status corner.
 
 ## 5. Art
 
-The **Art** tab holds collections, which are playlists of artworks. Under *Add artworks*, pick a source (Wikimedia Commons, the Cleveland Museum of Art, the Art Institute of Chicago, the Met, or your own images) and search. Clicking a result opens it in the editor, so you can crop and tune it and see it as the X4 will before adding it. The Met's API refuses some servers' addresses; if it does, the other sources still work. Every artwork in a collection is shown as the X4 will show it; click one to change:
+Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks) and, under *Add artworks*, the image sources. Pick a source (Wikimedia Commons, the Cleveland Museum of Art, the Art Institute of Chicago, the Met, or your own images) and search; results replace the collection view until you go back. Clicking a result opens it in the editor, so you can crop and tune it and see it as the X4 will before adding it. The Met's API refuses some servers' addresses; if it does, the other sources still work. Every artwork in a collection is shown as the X4 will show it; click one to change:
 
 - **Crop** (drag on the picture) and **rotate**
 - **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (regular, print-like) or none (flat tones)

@@ -1,9 +1,10 @@
 """Configuration on disk, all reloaded automatically when files change:
 
-  /config/settings.yaml        device, location, buttons (slots), schedule  (Device / Schedule tabs)
+  /config/settings.yaml        device, sources, buttons (slots), schedule   (Device / Data sources tabs)
   /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
-  /config/art/collections.yaml art collections and per-artwork settings     (Art tab)
-  /config/secrets.yaml         tokens                                       (Data sources tab)
+  /config/templates/<id>.yaml  your own templates                           (Data sources tab)
+  /config/art/collections.yaml art collections and per-artwork settings     (Data sources → Art)
+  /config/secrets.yaml         keys and tokens                              (Data sources tab)
 
 A v1 /config/config.yaml (everything in one file) is split into these on first start.
 """
@@ -72,10 +73,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "location": {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
     "units": "metric",
     "locale": {},
-    "slots": ["today", "reading", "highlights", "art"],
+    "slots": ["weather", "reading", "highlights", "art"],
     "schedule": [],
     "sources": {},  # per data source: {enabled: bool}
+    "custom_sources": {},  # id -> {name, description, icon, keys: [secret names], widgets: [plugin widgets]}
 }
+DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art", "review")
+OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
+MIGRATION_MARK = "migrated-1.4"
 
 
 class ConfigError(Exception):
@@ -128,7 +133,8 @@ class Config:
         self._lock = threading.Lock()
         self._sig: tuple = ()
         self.settings: dict[str, Any] = deep_merge(DEFAULT_SETTINGS, {})
-        self.dashboards: dict[str, dict] = {}
+        self.dashboards: dict[str, dict] = {}  # resolved (template layouts filled in)
+        self.raw: dict[str, dict] = {}         # as written in the files
         self.dash_errors: dict[str, str] = {}
         self.collections: dict[str, Any] = {}
         self.secrets: dict[str, Any] = {}
@@ -145,8 +151,11 @@ class Config:
         if not SETTINGS_FILE.exists():
             atomic_write(SETTINGS_FILE, (EXAMPLE_DIR / "settings.yaml").read_text(encoding="utf-8"))
         if not any(DASH_DIR.glob("*.yaml")):
-            for t in ("today", "reading", "highlights", "art", "review"):
-                shutil.copy(TEMPLATE_DIR / f"{t}.yaml", DASH_DIR / f"{t}.yaml")
+            for t in DEFAULT_DASHBOARDS:
+                atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml({"template": t}))
+            (DATA_DIR / MIGRATION_MARK).touch()
+        if not (DATA_DIR / MIGRATION_MARK).exists():
+            self._migrate_13()
         if not COLLECTIONS_FILE.exists():
             shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
         example_plugin = PLUGIN_DIR / "_example_plugin.py"
@@ -178,16 +187,44 @@ class Config:
             d.pop("button", None)
             d["name"] = f"{d.get('name', did)} (v1)"
             atomic_write(DASH_DIR / f"{did}.yaml", dump_yaml(d))
-        for t in ("today", "reading", "highlights", "art", "review"):
+        for t in DEFAULT_DASHBOARDS:
             if not (DASH_DIR / f"{t}.yaml").exists():
-                shutil.copy(TEMPLATE_DIR / f"{t}.yaml", DASH_DIR / f"{t}.yaml")
-        settings["slots"] = ["today", "reading", "highlights", "art"]
+                atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml({"template": t}))
+        settings["slots"] = ["weather", "reading", "highlights", "art"]
         atomic_write(SETTINGS_FILE, dump_yaml(settings))
         LEGACY_FILE.rename(LEGACY_FILE.with_suffix(".yaml.v1-migrated"))
 
+    def _migrate_13(self) -> None:
+        """1.3 copied templates into dashboards. A copy whose layout still matches its
+        template becomes a dashboard that follows the template; anything edited stays yours."""
+        keep = ("name", "description", "side_buttons", "colors", "refresh_minutes", "refresh", "orientation")
+        layout_keys = ("grid", "style", "widgets")
+        for p in sorted(DASH_DIR.glob("*.yaml")):
+            try:
+                d = read_yaml(p)
+            except Exception:
+                continue
+            if d.get("template"):
+                continue
+            base = re.sub(r"(-\d+|-copy.*)$", "", p.stem)
+            tp = TEMPLATE_DIR / f"{base}.yaml"
+            if not tp.exists():
+                continue
+            from .sources import substitute, variable_values
+
+            t = read_yaml(tp)
+            t = substitute({k: t.get(k) for k in (*layout_keys, *keep)}, variable_values(t, {}))
+            if all(d.get(k) == t.get(k) for k in layout_keys):
+                new = {"template": base} | {k: d[k] for k in keep if k in d and d[k] != t.get(k)}
+                _backup(p)
+                atomic_write(p, dump_yaml(new))
+        (DATA_DIR / MIGRATION_MARK).touch()
+
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
-        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
+        tdir = CONFIG_DIR / "templates"
+        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml")),
+                 *(sorted(tdir.glob("*.yaml")) if tdir.exists() else [])]
         return tuple((str(p), p.stat().st_mtime) for p in files if p.exists())
 
     def reload(self, force: bool = False) -> None:
@@ -198,21 +235,27 @@ class Config:
             errors = []
             try:
                 s = deep_merge(DEFAULT_SETTINGS, read_yaml(SETTINGS_FILE))
+                if s["device"].get("firmware_repo") in OLD_FIRMWARE_REPOS:
+                    s["device"]["firmware_repo"] = DEFAULT_SETTINGS["device"]["firmware_repo"]
                 validate_settings(s)
                 self.settings = s
             except Exception as e:
                 errors.append(f"settings.yaml: {e}")
-            dashes, derr = {}, {}
+            from .sources import resolve_dashboard
+
+            dashes, raws, derr = {}, {}, {}
             for p in sorted(DASH_DIR.glob("*.yaml")):
                 try:
-                    d = read_yaml(p)
+                    raw = read_yaml(p)
+                    raw["_mtime"] = p.stat().st_mtime
+                    d = resolve_dashboard(raw, self.settings)
                     validate_dashboard(d, self.settings)
-                    dashes[p.stem] = d
+                    dashes[p.stem], raws[p.stem] = d, raw
                 except Exception as e:
                     derr[p.stem] = str(e)
                     if p.stem in self.dashboards:  # keep the last good version
-                        dashes[p.stem] = self.dashboards[p.stem]
-            self.dashboards, self.dash_errors = dashes, derr
+                        dashes[p.stem], raws[p.stem] = self.dashboards[p.stem], self.raw.get(p.stem, {})
+            self.dashboards, self.raw, self.dash_errors = dashes, raws, derr
             try:
                 self.collections = read_yaml(COLLECTIONS_FILE).get("collections") or {}
             except Exception as e:
@@ -244,7 +287,9 @@ class Config:
         d = yaml.safe_load(text) or {}
         if not isinstance(d, dict):
             raise ConfigError("top level must be a mapping")
-        validate_dashboard(dict(d), self.settings)
+        from .sources import resolve_dashboard
+
+        validate_dashboard(resolve_dashboard(dict(d), self.settings), self.settings)
         p = DASH_DIR / f"{did}.yaml"
         _backup(p)
         atomic_write(p, text)
@@ -316,10 +361,18 @@ class Config:
     def timezone(self) -> str:
         return self.device.get("timezone") or os.environ.get("TZ") or "UTC"
 
+    def visible(self, did: str | None) -> bool:
+        """A dashboard exists and none of its data sources is switched off."""
+        from .sources import blocked_by
+
+        return bool(did) and did in self.dashboards and not blocked_by(self.dashboards[did], self.settings)
+
     def slot_ids(self) -> list[str | None]:
+        """Dashboards on the buttons; a hidden one (source off) leaves its button empty
+        until the source is back on."""
         slots = list(self.settings.get("slots") or [])
         slots = (slots + [None] * SLOTS)[:SLOTS]
-        return [s if s in self.dashboards else None for s in slots]
+        return [s if self.visible(s) else None for s in slots]
 
     def get_dashboard(self, did: str | None) -> dict | None:
         if not did or did not in self.dashboards:
@@ -353,6 +406,14 @@ def validate_settings(s: dict) -> None:
     slots = s.get("slots") or []
     if not isinstance(slots, list) or len(slots) > SLOTS:
         raise ConfigError("slots must be a list of up to 4 dashboard ids")
+    cs = s.get("custom_sources") or {}
+    if not isinstance(cs, dict):
+        raise ConfigError("custom_sources must be a mapping")
+    for k, c in cs.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", str(k)) or not isinstance(c, dict):
+            raise ConfigError(f"custom source '{k}': id is lowercase letters, digits, - and _")
+        if any(not re.fullmatch(r"[a-z0-9_]+", str(x)) or x == "device_token" for x in c.get("keys") or []):
+            raise ConfigError(f"custom source '{k}': key names are lowercase letters, digits and _")
     for i, r in enumerate(s.get("schedule") or []):
         if not isinstance(r, dict) or not r.get("dashboard"):
             raise ConfigError(f"schedule rule {i + 1}: needs a dashboard")

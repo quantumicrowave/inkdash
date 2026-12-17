@@ -25,12 +25,13 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from . import art as artlib
 from . import firmware, plugins, render, sources
+from .config import slugify
 from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
                      dump_yaml,
                      validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -163,7 +164,7 @@ def scheduled_dashboard(now: datetime) -> str | None:
             continue
         # a window that crosses midnight belongs to the day it started on
         day = now if not (a > b and now.hour * 60 + now.minute < b) else now - timedelta(days=1)
-        if DAYS[day.weekday()] in days and _in_range(now, a, b) and r.get("dashboard") in cfg.dashboards:
+        if DAYS[day.weekday()] in days and _in_range(now, a, b) and cfg.visible(r.get("dashboard")):
             return r["dashboard"]
     return None
 
@@ -312,6 +313,56 @@ async def device_firmware():
     return FileResponse(f, media_type="application/octet-stream")
 
 
+def _kv(d: dict) -> PlainTextResponse:
+    """The X4 reads simple key=value lines (no JSON parser on the device)."""
+    return PlainTextResponse("".join(f"{k}={'' if v is None else v}\n" for k, v in d.items()))
+
+
+@app.get("/api/device/settings")
+async def device_settings_get():
+    d = cfg.device
+    fw = firmware.local_info()
+    return _kv({"orientation": d.get("orientation"), "colors": d.get("colors", 4),
+                "refresh": d.get("refresh_minutes", 30), "quiet": d.get("quiet_hours") or "off",
+                "offered": (fw or {}).get("version", ""), "server": VERSION})
+
+
+@app.post("/api/device/settings")
+async def device_settings_set(request: Request):
+    """Settings changed in the X4's own menu: orientation, colors, refresh (form or query)."""
+    q = dict(request.query_params)
+    try:
+        q |= dict(await request.form())
+    except Exception:
+        pass
+    st = copy.deepcopy(cfg.settings)
+    d = st["device"]
+    if q.get("orientation") in ("landscape", "landscape_flipped", "portrait", "portrait_flipped"):
+        d["orientation"] = q["orientation"]
+    if q.get("colors") in ("2", "4"):
+        d["colors"] = int(q["colors"])
+    if str(q.get("refresh", "")).isdigit():
+        d["refresh_minutes"] = max(5, min(1440, int(q["refresh"])))
+    cfg.save_settings(st)
+    render.CACHE.entries.clear()
+    return await device_settings_get()
+
+
+@app.post("/api/device/update")
+async def device_update():
+    """'Check for updates' on the X4: fetch the newest release from GitHub if it's newer
+    than what is offered, then tell the X4 which version it can install."""
+    rel = await firmware.latest_release(cfg, http)
+    msg = rel.get("error", "")
+    if rel.get("url") and rel.get("newer"):
+        try:
+            firmware.store(await http.bytes(rel["url"], ttl=60))
+        except Exception as e:
+            msg = f"download failed: {e}"
+    fw = firmware.local_info()
+    return _kv({"offered": (fw or {}).get("version", ""), "latest": rel.get("version", ""), "error": msg})
+
+
 @app.post("/api/ingest/reading")
 async def ingest_reading(request: Request):
     """{"words": 1200, "date": "2026-12-16", "mode": "add"|"set"}"""
@@ -348,18 +399,32 @@ async def status():
         "plugin_errors": plugins.PLUGIN_ERRORS,
         "device": dev,
         "slots": cfg.slot_ids(),
-        "dashboards": [{"id": k, "name": v.get("name", k), "description": v.get("description", ""),
-                        "orientation": v.get("orientation", cfg.orientation),
-                        "side_buttons": DEFAULT_SIDE | (v.get("side_buttons") or {}),
-                        "colors": int(v.get("colors") or cfg.device.get("colors", 4)),
-                        "refresh_minutes": v.get("refresh_minutes"),
-                        "widgets": [w.get("type") for w in v.get("widgets") or []]}
-                       for k, v in sorted(cfg.dashboards.items())],
+        "dashboards": [_dash_view(k, v) for k, v in cfg.dashboards.items()],
         "now_showing": {"dashboard": dev.get("dashboard"), "manual": manual,
                         "manual_until": dev.get("manual_until"), "scheduled": scheduled_dashboard(now)},
         "firmware": firmware.local_info(),
         "orientation": cfg.orientation,
     }
+
+
+def _dash_view(did: str, d: dict) -> dict:
+    raw = cfg.raw.get(did, {})
+    tid = d.get("_template")
+    tpl = sources.templates(cfg.settings).get(tid) if tid else None
+    blocked = sources.blocked_by(d, cfg.settings)
+    names = {s["id"]: s["name"] for s in sources.all_sources(cfg.settings)}
+    return {"id": did, "name": d.get("name", did), "description": d.get("description", ""),
+            "kind": "template" if tid else "personal", "template": tid,
+            "template_name": (tpl or {}).get("name"), "template_source": d.get("_template_source"),
+            "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},
+            "sources": sources.dashboard_sources(d, cfg.settings),
+            "hidden_by": [names.get(x, x) for x in blocked],
+            "mtime": raw.get("_mtime", 0),
+            "orientation": d.get("orientation", cfg.orientation),
+            "side_buttons": DEFAULT_SIDE | (d.get("side_buttons") or {}),
+            "colors": int(d.get("colors") or cfg.device.get("colors", 4)),
+            "refresh_minutes": d.get("refresh_minutes"),
+            "widgets": [w.get("type") for w in d.get("widgets") or []]}
 
 
 @app.post("/api/refresh-data")
@@ -402,11 +467,17 @@ async def geocode(q: str):
 
 # ---------------------------------------------------------------------- dashboards
 @app.get("/api/dashboards/{did}", response_class=PlainTextResponse)
-async def get_dashboard(did: str):
+async def get_dashboard(did: str, resolved: bool = False):
+    """The file as written, or (resolved=1) with a template's layout filled in, which is
+    what the layout editor shows for a dashboard that follows a template."""
     try:
-        return cfg.dashboard_text(did)
+        text = cfg.dashboard_text(did)
     except KeyError:
         raise HTTPException(404, "no such dashboard")
+    if resolved and did in cfg.dashboards and cfg.dashboards[did].get("_template"):
+        d = {k: v for k, v in cfg.dashboards[did].items() if not k.startswith("_") and k != "id"}
+        return dump_yaml(d)
+    return text
 
 
 @app.put("/api/dashboards/{did}")
@@ -428,7 +499,8 @@ async def patch_dashboard(did: str, request: Request):
     """Change a dashboard's top-level settings (name, side buttons, colours…) without the YAML editor."""
     body = await request.json()
     d = yaml.safe_load(cfg.dashboard_text(did)) or {}
-    for k in ("name", "description", "side_buttons", "colors", "refresh_minutes", "refresh", "orientation"):
+    for k in ("name", "description", "side_buttons", "colors", "refresh_minutes", "refresh", "orientation",
+              "variables"):
         if k in body:
             if body[k] in (None, ""):
                 d.pop(k, None)
@@ -438,17 +510,117 @@ async def patch_dashboard(did: str, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/dashboards")
+async def new_dashboard(request: Request):
+    """{template: id} follows a template; {blank: true} starts an empty layout;
+    {copy: id} duplicates a dashboard. Optional name and slot (0-3)."""
+    body = await request.json()
+    if body.get("template"):
+        tpls = sources.templates(cfg.settings)
+        tid = body["template"]
+        if tid not in tpls:
+            raise HTTPException(404, "no such template")
+        data, base = {"template": tid}, tid
+    elif body.get("copy"):
+        data = yaml.safe_load(cfg.dashboard_text(body["copy"])) or {}
+        data["name"] = f"{data.get('name') or cfg.dashboards.get(body['copy'], {}).get('name', body['copy'])} (copy)"
+        base = body["copy"] + "-copy"
+    else:
+        data = yaml.safe_load((Path(__file__).parent / "example" / "blank.yaml").read_text(encoding="utf-8"))
+        base = "my-dashboard"
+    if body.get("name"):
+        data["name"] = str(body["name"])
+        base = slugify(body["name"])
+    did, n = base, 2
+    while (DASH_DIR / f"{did}.yaml").exists():
+        did, n = f"{base}-{n}", n + 1
+    cfg.save_dashboard(did, dump_yaml(data))
+    if body.get("slot") not in (None, ""):
+        st = copy.deepcopy(cfg.settings)
+        slots = (list(st.get("slots") or []) + [None] * SLOTS)[:SLOTS]
+        slots[int(body["slot"])] = did
+        st["slots"] = slots
+        cfg.save_settings(st)
+    return {"ok": True, "id": did}
+
+
+# ---------------------------------------------------------------------- templates
+@app.get("/api/templates")
+async def list_templates():
+    out = []
+    used = {}
+    for did, d in cfg.dashboards.items():
+        if d.get("_template"):
+            used.setdefault(d["_template"], []).append(did)
+    for t in sources.templates(cfg.settings).values():
+        out.append({k: t[k] for k in ("id", "source", "origin", "name", "description", "variables")}
+                   | {"dashboards": used.get(t["id"], []), "enabled": sources.enabled(cfg.settings, t["source"])})
+    return out
+
+
 @app.get("/api/templates/{tid}", response_class=PlainTextResponse)
-async def template(tid: str):
-    text = sources.template_text(tid)
+async def template(tid: str, resolved: bool = False):
+    """The template file; resolved=1 fills in the variables' defaults (for previews)."""
+    if resolved:
+        t = sources.templates(cfg.settings).get(tid)
+        if not t:
+            raise HTTPException(404, "no such template")
+        d = sources.resolve_dashboard({"template": tid}, cfg.settings)
+        return dump_yaml({k: v for k, v in d.items() if not k.startswith("_")})
+    text = sources.template_text(tid, cfg.settings)
     if text is None:
         raise HTTPException(404, "no such template")
     return text
 
 
+@app.put("/api/templates/{tid}")
+async def put_template(tid: str, request: Request):
+    sources.save_user_template(tid, (await request.body()).decode("utf-8"), cfg.settings)
+    cfg.reload(force=True)
+    return {"ok": True, "id": tid}
+
+
+@app.post("/api/templates")
+async def template_from_dashboard(request: Request):
+    """{dashboard: id, source: id, name}: save a dashboard's layout as your own template."""
+    body = await request.json()
+    d = cfg.dashboards.get(body.get("dashboard") or "")
+    if not d:
+        raise HTTPException(404, "no such dashboard")
+    if not sources.get_source(cfg.settings, body.get("source") or ""):
+        raise HTTPException(400, "pick a data source for the template")
+    name = (body.get("name") or d.get("name") or "Template").strip()
+    data = {"name": name, "description": body.get("description", ""), "source": body["source"]}
+    data |= {k: v for k, v in d.items() if not k.startswith("_") and k not in ("id", "name", "description")}
+    tid, n = slugify(name), 2
+    while tid in sources.templates(cfg.settings):
+        tid, n = f"{slugify(name)}-{n}", n + 1
+    sources.save_user_template(tid, dump_yaml(data), cfg.settings)
+    cfg.reload(force=True)
+    return {"ok": True, "id": tid}
+
+
+@app.delete("/api/templates/{tid}")
+async def delete_template(tid: str):
+    t = sources.templates(cfg.settings).get(tid)
+    if not t or t["origin"] != "user":
+        raise HTTPException(400, "only your own templates can be deleted")
+    _detach_template(tid)
+    sources.delete_user_template(tid)
+    cfg.reload(force=True)
+    return {"ok": True}
+
+
+def _detach_template(tid: str) -> None:
+    """Dashboards following a template that goes away keep its layout as their own."""
+    for did, d in list(cfg.dashboards.items()):
+        if d.get("_template") == tid:
+            own = {k: v for k, v in d.items() if not k.startswith("_") and k != "id"}
+            cfg.save_dashboard(did, dump_yaml(own))
+
+
 # ---------------------------------------------------------------------- data sources
 def _source_view(s: dict) -> dict:
-    secret_names = {x["name"] for x in s["secrets"]}
     secrets_ = []
     for x in s["secrets"]:
         is_secret = x.get("secret", True)
@@ -457,38 +629,54 @@ def _source_view(s: dict) -> dict:
         secrets_.append({"name": x["name"], "label": x.get("label", x["name"]), "help": x.get("help", ""),
                          "secret": is_secret, "set": bool(val), "value": "" if is_secret else val,
                          "from_env": bool(env)})
-    if s.get("custom_secrets"):
-        known = {n for src in sources.SOURCES.values() for n in (y["name"] for y in src["secrets"])}
-        for n in cfg.secrets:
-            if n not in known and n != "device_token" and n not in secret_names:
-                secrets_.append({"name": n, "label": n, "help": f'ctx.secret("{n}")', "secret": True,
-                                 "set": bool(cfg.secret(n)), "value": "", "from_env": False, "custom": True})
-    widgets_ = [w for w in plugins.describe() if w["name"] in s["widgets"]]
-    tpls = []
-    for tid in s["templates"]:
-        text = sources.template_text(tid) or ""
-        try:
-            meta = yaml.safe_load(text) or {}
-        except yaml.YAMLError:
-            meta = {}
-        tpls.append({"id": tid, "name": meta.get("name", tid), "description": meta.get("description", "")})
+    widgets_ = [w for w in plugins.describe() if sources.source_of_widget(w["name"], cfg.settings) == s["id"]]
+    tpls = [t for t in sources.templates(cfg.settings).values() if t["source"] == s["id"]]
+    used: dict[str, list] = {}
+    for did, d in cfg.dashboards.items():
+        if d.get("_template"):
+            used.setdefault(d["_template"], []).append(did)
+    hidden = [did for did, d in cfg.dashboards.items() if s["id"] in sources.blocked_by(d, cfg.settings)]
     return {
         "id": s["id"], "name": s["name"], "icon": s["icon"], "description": s["description"], "origin": s["origin"],
-        "enabled": sources.enabled(cfg.settings, s["id"]), "custom_secrets": s.get("custom_secrets", False),
+        "enabled": sources.enabled(cfg.settings, s["id"]), "panel": s.get("panel"),
         "fields": [f | {"value": sources.get_path(cfg.settings, f["key"])} for f in s["fields"]],
-        "secrets": secrets_, "widgets": widgets_, "templates": tpls,
+        "secrets": secrets_, "widgets": widgets_, "hidden_dashboards": hidden,
+        "templates": [{"id": t["id"], "name": t["name"], "description": t["description"], "origin": t["origin"],
+                       "variables": t["variables"], "dashboards": used.get(t["id"], [])} for t in tpls],
     }
 
 
 @app.get("/api/sources")
 async def list_sources():
     plugins.sync_plugins_cached()
-    return [_source_view(s) for s in sources.ordered()]
+    free = [w for w in plugins.describe()
+            if w["origin"] != "builtin" and not sources.source_of_widget(w["name"], cfg.settings)]
+    core = [w for w in plugins.describe() if w["name"] in sources.CORE_WIDGETS or
+            (w["origin"] != "builtin" and not sources.source_of_widget(w["name"], cfg.settings))]
+    return {"sources": [_source_view(s) for s in sources.all_sources(cfg.settings)],
+            "unassigned_widgets": free, "core_widgets": core}
+
+
+@app.post("/api/sources")
+async def new_source(request: Request):
+    """Your own data source: {name}."""
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "give the source a name")
+    st = copy.deepcopy(cfg.settings)
+    cs = st.setdefault("custom_sources", {})
+    sid, n = slugify(name).replace("-", "_"), 2
+    while sid in cs or sid in sources.SOURCES:
+        sid, n = f"{slugify(name).replace('-', '_')}_{n}", n + 1
+    cs[sid] = {"name": name, "description": "", "icon": "puzzle-outline", "keys": [], "widgets": []}
+    cfg.save_settings(st)
+    return {"ok": True, "id": sid}
 
 
 @app.put("/api/sources/{sid}")
 async def put_source(sid: str, request: Request):
-    s = sources.SOURCES.get(sid)
+    s = sources.get_source(cfg.settings, sid)
     if not s:
         raise HTTPException(404, "no such data source")
     body = await request.json()
@@ -501,15 +689,59 @@ async def put_source(sid: str, request: Request):
             if allowed[k].get("type") == "number" and v not in (None, ""):
                 v = float(v)
             sources.set_path(settings, k, v)
+    removed_keys = []
+    if s["origin"] == "custom":
+        c = settings["custom_sources"][sid]
+        for k in ("name", "description", "icon"):
+            if body.get(k) is not None:
+                c[k] = str(body[k]).strip() or c.get(k)
+        if body.get("keys") is not None:
+            keys = [str(k).strip().lower() for k in body["keys"] if str(k).strip()]
+            removed_keys = [k for k in c.get("keys") or [] if k not in keys]
+            c["keys"] = list(dict.fromkeys(keys))
+        if body.get("widgets") is not None:
+            c["widgets"] = [str(w) for w in body["widgets"]]
     cfg.save_settings(settings)
-    sec = body.get("secrets") or {}
-    allowed_secrets = {x["name"] for x in s["secrets"]}
-    upd = {k: (str(v) if v is not None else None) for k, v in sec.items()
-           if k in allowed_secrets or (s.get("custom_secrets") and re.fullmatch(r"[a-z0-9_]+", k) and k != "device_token")}
+    allowed_secrets = {x["name"] for x in sources.get_source(cfg.settings, sid)["secrets"]}
+    upd = {k: (str(v) if v is not None else None) for k, v in (body.get("secrets") or {}).items()
+           if k in allowed_secrets}
+    upd |= {k: "" for k in removed_keys}
     if upd:
         cfg.save_secrets(upd)
     render.CACHE.entries.clear()
     return {"ok": True}
+
+
+@app.delete("/api/sources/{sid}")
+async def delete_source(sid: str):
+    """Remove one of your own sources: its keys and templates go; dashboards made from
+    its templates keep their layout as your own."""
+    s = sources.get_source(cfg.settings, sid)
+    if not s or s["origin"] != "custom":
+        raise HTTPException(400, "only sources you made can be removed")
+    for t in [t for t in sources.templates(cfg.settings).values() if t["source"] == sid]:
+        _detach_template(t["id"])
+        sources.delete_user_template(t["id"])
+    st = copy.deepcopy(cfg.settings)
+    keys = st["custom_sources"].pop(sid, {}).get("keys") or []
+    st.get("sources", {}).pop(sid, None)
+    cfg.save_settings(st)
+    if keys:
+        cfg.save_secrets({k: "" for k in keys})
+    render.CACHE.entries.clear()
+    return {"ok": True}
+
+
+@app.get("/api/ha/entities")
+async def ha_entities():
+    """Home Assistant entities for the entity pickers in dashboard settings."""
+    url, token = cfg.secret("home_assistant_url"), cfg.secret("home_assistant_token")
+    if not url or not token:
+        return {"entities": [], "error": "Add the Home Assistant URL and token on the Data sources tab."}
+    states = await http.json(url.rstrip("/") + "/api/states", headers={"Authorization": f"Bearer {token}"}, ttl=60)
+    return {"entities": sorted(({"id": x["entity_id"], "name": x.get("attributes", {}).get("friendly_name", ""),
+                                 "unit": x.get("attributes", {}).get("unit_of_measurement", "")}
+                                for x in states or []), key=lambda e: e["id"])}
 
 
 @app.get("/api/icon/{name}.png")

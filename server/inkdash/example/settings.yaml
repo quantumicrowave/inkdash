@@ -1,4 +1,4 @@
-# inkdash settings: edited on the Device and Schedule tabs (hand edits work too).
+# inkdash settings: edited on the Device and Data sources tabs (hand edits work too).
 device:
   orientation: landscape        # landscape = buttons on the right; landscape_flipped = on the left
   colors: 4                     # 4 grays, or 2 for black/white (faster button presses)
@@ -16,6 +16,6 @@ location:
 units: metric
 locale: {}
 # Dashboards on the four front buttons (ids of files in /config/dashboards)
-slots: [today, reading, highlights, art]
+slots: [weather, reading, highlights, art]
 # What to show on timed refreshes, first match wins. Nothing matching: the last dashboard stays.
 schedule: []

@@ -157,9 +157,9 @@ def instantiate(spec: dict) -> plugins.Widget | None:
 
 def source_off(ctx: Context, spec: dict) -> dict | None:
     """The data source of a widget, if that source is switched off."""
-    sid = sources.source_of_widget(spec.get("type", ""))
+    sid = sources.source_of_widget(spec.get("type", ""), ctx.cfg.settings)
     if sid and not sources.enabled(ctx.cfg.settings, sid):
-        return sources.SOURCES[sid]
+        return sources.get_source(ctx.cfg.settings, sid) or {"name": sid}
     return None
 
 

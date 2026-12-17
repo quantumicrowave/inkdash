@@ -1,7 +1,27 @@
 name: Home
-description: "Your rooms and sensors from Home Assistant, large."
+description: "Your rooms and sensors from Home Assistant, large. Pick the entities in the dashboard's settings."
 grid: [12, 8]
 style: {padding: 18, gap: 16}
+variables:
+  rooms:
+    label: Rooms
+    type: list
+    help: "One line per room: its name, and the sensors for temperature and humidity."
+    fields:
+      name: {label: Room, type: text}
+      temperature: {label: Temperature sensor, type: entity, domain: sensor}
+      humidity: {label: Humidity sensor, type: entity, domain: sensor}
+    default:
+      - {name: Bedroom, temperature: "", humidity: ""}
+      - {name: Living room, temperature: "", humidity: ""}
+  sensors:
+    label: Other sensors
+    type: list
+    help: "Doors, CO2, the washing machine… anything with a state."
+    fields:
+      entity: {label: Entity, type: entity}
+      label: {label: Label, type: text}
+    default: []
 widgets:
   - type: header
     area: [0, 0, 12, 1]
@@ -9,14 +29,10 @@ widgets:
     area: [0, 1, 6, 7]
     title: Rooms
     options:
-      rooms:
-        - {name: Bedroom, temperature: sensor.bedroom_temperature, humidity: sensor.bedroom_humidity}
-        - {name: Living room, temperature: sensor.living_room_temperature, humidity: sensor.living_room_humidity}
+      rooms: ${rooms}
   - type: ha_sensors
     area: [6, 1, 6, 7]
     title: Sensors
     options:
       style: list
-      entities:
-        - {entity: binary_sensor.front_door, label: Front door}
-        - {entity: sensor.washing_machine, label: Washing machine}
+      entities: ${sensors}

@@ -35,6 +35,8 @@ class Widget:
       options      {option: {"default": .., "help": "..", "type": "str|int|float|bool|list|dict"}}
       ttl          seconds fetched data stays fresh (the scheduler refetches in the background)
       secrets      names of secrets this widget needs (shown in the UI)
+      source       id of the data source it belongs to (optional; you can also assign it
+                   to one of your sources on the Data sources tab)
     """
 
     name: str = ""
@@ -43,6 +45,7 @@ class Widget:
     options: dict[str, dict[str, Any]] = {}
     ttl: int = 900
     secrets: list[str] = []
+    source: str | None = None
 
     def __init__(self, opts: dict[str, Any] | None = None):
         self.opts = {k: v.get("default") for k, v in self.options.items()}

@@ -190,8 +190,15 @@ async def main(out: Path):
     cfg.secrets |= {"readwise_token": "x", "home_assistant_url": "http://ha", "home_assistant_token": "x"}
     http, state = Http(), State()
     plugins.load_builtins()
+    from inkdash.sources import resolve_dashboard
+
+    sample_vars = {"home": {"rooms": [
+        {"name": "Bedroom", "temperature": "sensor.bedroom_temperature", "humidity": "sensor.bedroom_humidity"},
+        {"name": "Living room", "temperature": "sensor.living_room_temperature",
+         "humidity": "sensor.living_room_humidity"}],
+        "sensors": [{"entity": "sensor.living_room_temperature", "label": "Thermostat"}]}}
     for p in sorted(TEMPLATE_DIR.glob("*.yaml")):
-        dash = yaml.safe_load(p.read_text())
+        dash = resolve_dashboard({"template": p.stem, "variables": sample_vars.get(p.stem)}, cfg.settings)
         dash.setdefault("orientation", cfg.orientation)
         logical, panel, page, n, levels = await render.render(cfg, http, state, dash, 0)
         logical.save(out / f"{p.stem}.png")

@@ -145,22 +145,40 @@
   .src-head { display: flex; align-items: center; gap: 12px; }
   .src-head img { width: 34px; height: 34px; }
   @media (prefers-color-scheme: dark) { .src-head img { filter: invert(1); } }
-  .card.off .src-body { opacity: .45; }
+  .card.off .src-body { opacity: .55; }
+  .src-card .src-head { cursor: pointer; }
+  .src-card .src-body { display: none; }
+  .src-card.open .src-body { display: block; }
+  .chev { color: var(--muted); transition: transform .15s; width: 14px; }
+  .src-card.open .chev { transform: rotate(90deg); }
+  .card.off .src-head h3, .card.off .src-head img { opacity: .5; }
+  .wchips label { background: var(--chip); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; }
+  [data-keyrow].removed input { text-decoration: line-through; opacity: .5; }
+  .libbtn { margin-left: 14px; border-radius: 10px; padding: 7px 16px; }
+  .libbtn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .lib-group { margin-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .vtable td, .vtable th { border: none; padding: 3px 4px 3px 0; }
+  .vtable input { min-width: 120px; }
+  .art-side { display: flex; flex-direction: column; gap: 8px; }
+  .side-h { font-weight: 700; font-size: 15px; }
+  .art-side .vlist button { border-radius: 10px; padding: 9px 12px; }
+  .art-side .vlist button.on { background: var(--ink); color: var(--panel); }
+  .art-side .vlist button.on .muted { color: inherit; opacity: .7; }
   .wchips { display: flex; flex-wrap: wrap; gap: 6px; }
   .wchips span { background: var(--chip); border-radius: 6px; padding: 2px 8px; font-size: 12.5px; }
 
   /* art */
-  .art-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
+  .art-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 22px; align-items: start; }
   @media (max-width: 800px) { .art-layout { grid-template-columns: 1fr; } }
   .vlist { display: flex; flex-direction: column; gap: 6px; }
   .vlist button { text-align: left; }
   .artitem .err { aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 12.5px; color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; }
-  #col-items { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  #col-items, #art-results { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .artitem img { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #fff; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
   .results img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: var(--chip); cursor: pointer; }
-  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; z-index: 20; padding: 24px; overflow: auto; }
-  #modal.open { display: block; }
-  #modal .dialog { background: var(--bg); border-radius: 14px; max-width: 1400px; margin: 0 auto; padding: 16px; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; z-index: 20; padding: 24px; overflow: auto; }
+  .modal.open { display: block; }
+  .modal .dialog { background: var(--bg); border-radius: 14px; max-width: 1400px; margin: 0 auto; padding: 16px; }
   .ed-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
   @media (max-width: 1000px) { .ed-grid { grid-template-columns: 1fr; } }
   #crop-wrap { position: relative; display: inline-block; line-height: 0; user-select: none; touch-action: none; cursor: crosshair; }
@@ -205,29 +223,45 @@
     <nav class="tabs" id="tabs">
       <button data-tab="dashboards" class="active">Dashboards</button>
       <button data-tab="sources">Data sources</button>
-      <button data-tab="art">Art</button>
       <button data-tab="devtab">Device</button>
     </nav>
 
     <!-- ============================================== dashboards -->
     <div class="tab active" id="dashboards">
-      <div class="row"><div class="seg" id="dash-seg"></div></div>
+      <div class="row"><div class="seg" id="dash-seg"></div><button id="lib-btn" class="libbtn">Library</button></div>
 
       <div id="slot-view" class="card">
         <div class="row"><h2 class="grow" id="slot-title">Button 1</h2>
           <span class="muted">shows</span><select id="slot-select" style="width:auto;min-width:220px"></select></div>
       </div>
 
+      <div id="slot-empty" class="card" hidden>
+        <h2 id="empty-title">Nothing on button 1 yet</h2>
+        <div class="grid2" style="margin-top:12px">
+          <div><label class="f">One of your dashboards</label><div class="inline"><select id="empty-pick"></select><button id="empty-pick-go" style="flex:0">Put here</button></div></div>
+          <div><label class="f">Start from scratch</label><button id="empty-blank" class="primary">New blank dashboard</button>
+            <div class="help">Draw your own layout from any widgets.</div></div>
+        </div>
+        <label class="f" style="margin-top:14px">Or from a template</label>
+        <div class="cards" id="empty-templates"></div>
+      </div>
+
       <div id="lib-view" class="card" hidden>
-        <div class="row"><h2 class="grow">Library</h2><button id="lib-new">New blank dashboard</button>
-          <button id="lib-templates">Ready-made dashboards…</button></div>
-        <p class="help">Everything you've made or added. Put one on a button, schedule it (Device tab), or keep it for later.</p>
-        <div id="lib-list"></div>
+        <div class="row"><h2 class="grow">Your dashboards</h2><button id="lib-new">New blank dashboard</button></div>
+        <p class="help">Drawn by you, or made from a template and then changed. Newest first.</p>
+        <div id="lib-own"></div>
+        <h2 style="margin-top:22px">From templates</h2>
+        <p class="help">These follow their template: change their settings here, the layout lives with the template (Data sources).</p>
+        <div id="lib-tpl"></div>
+        <div id="lib-hidden" class="help" style="margin-top:14px"></div>
       </div>
 
       <div id="dash-pane" class="card" hidden>
         <div class="row"><h2 class="grow" id="pane-title"></h2>
-          <button class="small" id="pane-dup">Duplicate</button><button class="small danger" id="pane-del">Delete</button></div>
+          <button class="small" id="pane-dup">Duplicate</button><button class="small" id="pane-astpl">Save as template</button>
+          <button class="small danger" id="pane-del">Delete</button></div>
+        <div id="pane-origin" class="help"></div>
+        <div id="vars" style="margin-top:12px"></div>
         <div class="grid2" style="margin-top:12px">
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
           <div class="field"><label class="f">Side buttons</label>
@@ -236,14 +270,15 @@
           <div class="field"><label class="f">Colours</label><select id="m-colors"><option value="">Device default</option><option value="4">4 grays</option><option value="2">Black and white (faster buttons)</option></select></div>
           <div class="field"><label class="f">Refresh every</label><div class="inline"><input type="number" id="m-refresh" placeholder="device default" min="5"><span class="muted" style="flex:0">min</span></div></div>
         </div>
-        <div class="row"><button class="primary" id="m-save">Save settings</button><span id="m-msg"></span></div>
+        <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
+          <div id="ed-note" class="msg" style="margin-top:10px" hidden></div>
           <div class="row" style="margin:10px 0"><span class="muted" id="ed-dirty"></span><span class="grow"></span>
             <button id="ed-revert">Revert</button><button class="primary" id="ed-save">Save layout</button></div>
           <div id="ed-msg"></div>
           <div class="ed-wrap">
             <div class="editor"><div class="gutter" id="ed-gutter">1</div><textarea id="ed-yaml" spellcheck="false"></textarea></div>
-            <div class="card" id="wref"><b>Widgets</b><p class="help">Insert adds a widget at the cursor. Click a dashed area in the preview to jump to its YAML.</p><div id="wref-list"></div></div>
+            <div class="card" id="wref"><b>Widgets</b><p class="help">From the data sources that are on. Insert adds one at the cursor; click a dashed area in the preview to jump to its YAML.</p><div id="wref-list"></div></div>
           </div>
           <p class="help"><code>grid: [columns, rows]</code>; each widget has <code>area: [column, row, width, height]</code> counted from 0. Ctrl/⌘+S saves.</p>
         </details>
@@ -252,39 +287,43 @@
 
     <!-- ============================================== data sources -->
     <div class="tab" id="sources">
-      <p class="muted" style="margin:0">Each source bundles its settings, credentials, widgets and ready-made dashboards.
-        Switch one off and its widgets show a note instead of fetching. Plugins in <code>/config/plugins</code> can add their own.</p>
-      <div id="src-list" class="src"></div>
-    </div>
-
-    <!-- ============================================== art -->
-    <div class="tab" id="art">
-      <div class="art-layout">
-        <div>
-          <h2>Collections</h2>
-          <div class="vlist" id="col-list" style="margin-top:8px"></div>
-          <div class="inline" style="margin-top:10px"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
-          <p class="help">An <code>art</code> widget plays one collection: <code>options: {collection: id}</code>.</p>
-        </div>
-        <div>
-          <div class="row"><h2 class="grow" id="col-title"></h2><button id="col-rename" class="small">Rename</button><button id="col-delete" class="small danger">Delete</button></div>
-          <p class="help">Each artwork as the X4 will show it. Click one to crop, rotate, tune and choose the dithering.</p>
-          <div class="cards" id="col-items"></div>
+      <div id="src-main">
+        <p class="muted" style="margin:0 0 12px">Each source bundles its settings, keys, widgets and templates. Switch one off and everything made from it is put away: its dashboards leave the Dashboards tab and their buttons go blank, until you switch it back on.</p>
+        <div id="src-list" class="src"></div>
+        <div class="card" style="margin-top:12px">
+          <h3>Add your own data source</h3>
+          <p class="help">For your plugins (<code>/config/plugins</code>): give it a name, its keys (API tokens and the like, read with <code>ctx.secret("name")</code>), the widgets it provides, and templates.</p>
+          <div class="inline" style="max-width:520px"><input type="text" id="src-new-name" placeholder="e.g. Plants"><button id="src-new" style="flex:0">Add</button></div>
         </div>
       </div>
-      <div class="card">
-        <div class="row"><h2 class="grow">Add artworks</h2><div class="seg" id="art-src-seg"></div></div>
-        <div class="row" style="margin-top:10px" id="art-search-row">
-          <input type="search" id="art-q" placeholder="van gogh, hokusai, still life…" style="max-width:360px"><button class="primary" id="art-go">Search</button>
-          <span class="muted" id="art-src-note"></span>
+      <div id="art-panel" hidden>
+        <div class="row"><button class="small" id="art-back">← Data sources</button><h2 class="grow">Art</h2></div>
+        <div class="art-layout" style="margin-top:12px">
+          <aside class="art-side">
+            <div class="side-h">Collections</div>
+            <div class="vlist" id="col-list"></div>
+            <div class="inline"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
+            <div class="side-h" style="margin-top:18px">Add artworks</div>
+            <div class="vlist" id="art-src-list"></div>
+            <div class="inline" id="art-search-row"><input type="search" id="art-q" placeholder="search"><button id="art-go" style="flex:0">go</button></div>
+            <div id="art-upload-row" hidden><input type="file" id="art-upload" accept="image/*" style="width:100%"></div>
+            <div class="help" id="art-src-note">Search for new artworks</div>
+          </aside>
+          <div id="art-main">
+            <div id="col-view">
+              <div class="row"><h2 class="grow" id="col-title"></h2><button id="col-rename" class="small">Rename</button><button id="col-delete" class="small danger">Delete</button></div>
+              <p class="help">Each artwork as the X4 will show it. Click one to crop, rotate, tune and choose the dithering. An <code>art</code> widget (or the Art template) plays one collection.</p>
+              <div class="cards" id="col-items"></div>
+            </div>
+            <div id="res-view" hidden>
+              <div class="row"><h2 class="grow" id="res-title"></h2><button class="small" id="res-close"></button></div>
+              <p class="help">Click a result to preview and adjust it before adding it to <b id="art-target"></b>.</p>
+              <div class="cards results" id="art-results"></div>
+            </div>
+          </div>
         </div>
-        <div class="row" style="margin-top:10px" id="art-upload-row" hidden>
-          <input type="file" id="art-upload" accept="image/*" style="width:auto"><span class="muted">Stored in /config/art/uploads.</span></div>
-        <p class="help">Click a result to preview and adjust it before adding it to <b id="art-target"></b>.</p>
-        <div class="cards results" id="art-results"></div>
       </div>
     </div>
-
     <!-- ============================================== device -->
     <div class="tab" id="devtab">
       <div class="grid2">
@@ -361,8 +400,17 @@
   </section>
 </main>
 
+<!-- ============================================== template editor -->
+<div id="tmodal" class="modal"><div class="dialog" style="max-width:900px">
+  <div class="row"><h2 class="grow" id="tm-title">Template</h2><button id="tm-preview">Preview</button><button id="tm-cancel">Cancel</button><button class="primary" id="tm-save">Save</button></div>
+  <div class="field" style="margin-top:12px"><label class="f">Id</label><input type="text" id="tm-id" placeholder="lowercase-with-dashes" style="max-width:320px"></div>
+  <div id="tm-msg"></div>
+  <div class="editor" style="height:58vh"><textarea id="tm-yaml" spellcheck="false"></textarea></div>
+  <p class="help"><code>source:</code> says which data source it belongs to. <code>variables:</code> become fields in each dashboard's settings (types: text, number, select, entity, entities, list, collection), used as <code>${name}</code> in widget options.</p>
+</div></div>
+
 <!-- ============================================== artwork editor -->
-<div id="modal"><div class="dialog">
+<div id="modal" class="modal"><div class="dialog">
   <div class="row"><h2 class="grow" id="ae-title">Artwork</h2><button id="ae-cancel">Cancel</button><button class="primary" id="ae-save">Save</button></div>
   <div class="ed-grid" style="margin-top:12px">
     <div>
@@ -437,7 +485,11 @@ $$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 function openTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
-  ({ dashboards: renderDashboards, sources: loadSources, art: loadArt, devtab: loadDevice })[t]?.();
+  ({ dashboards: renderDashboards, sources: loadSources, devtab: loadDevice })[t]?.();
+}
+function showTab(t) {
+  $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
+  $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
 }
 
 // ------------------------------------------------------------------ status
@@ -468,7 +520,7 @@ function layoutX4() {
     b.classList.toggle("cur", S.view === i);
   });
 }
-$$("[data-front]").forEach(b => b.onclick = () => { openTab("dashboards"); selectView(+b.dataset.front); });
+$$("[data-front]").forEach(b => b.onclick = async () => { showTab("dashboards"); if (!S.sources) await loadSourceData(); selectView(+b.dataset.front); });
 function setPreview(p) { S.preview = p; S.page = 0; if (p) refreshPreview(); else { $("#preview").removeAttribute("src"); $("#boxes").innerHTML = ""; $("#preview-title").textContent = "Nothing on this button"; } }
 async function refreshPreview() {
   const p = S.preview; if (!p) return;
@@ -484,7 +536,7 @@ async function refreshPreview() {
     const maxW = narrow ? window.innerWidth - 120 : window.innerWidth * 0.62 - 140;
     const scale = portrait ? Math.min(1, (window.innerHeight - 250) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 230) / 480);
     img.style.width = img.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
-    $("#preview-title").textContent = p.text ? `Ready-made: ${p.name}` : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
+    $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
     S.side = (r.headers.get("X-Side-Buttons") || "previous,next").split(",");
     $("#side-legend").textContent = `Side buttons: left = ${actionLabel(S.side[0])} · right = ${actionLabel(S.side[1])}`;
     const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
@@ -510,90 +562,197 @@ $("#btn-refresh").onclick = async () => { await json("/api/refresh-data", { meth
 window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(refreshPreview, 300); });
 
 // ------------------------------------------------------------------ dashboards
+const visibleDash = () => S.status.dashboards.filter(d => !d.hidden_by.length);
 function renderSeg() {
   const slots = S.status.slots || [];
-  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(short(slots[i] ? dashName(slots[i]) : "empty", 18))}</span></button>`).join("")
-    + `<button data-view="lib" class="${S.view === "lib" ? "active" : ""}">Library</button>`;
-  $$("[data-view]").forEach(b => b.onclick = () => selectView(b.dataset.view === "lib" ? "lib" : +b.dataset.view));
+  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(short(slots[i] ? dashName(slots[i]) : "empty", 18))}</span></button>`).join("");
+  $$("[data-view]").forEach(b => b.onclick = () => selectView(+b.dataset.view));
+  $("#lib-btn").classList.toggle("active", S.view === "lib");
 }
-async function renderDashboards() { await loadStatus(); renderSeg(); await selectView(S.view, true); }
+$("#lib-btn").onclick = () => selectView("lib");
+async function renderDashboards() { await loadStatus(); if (!S.sources) await loadSourceData(); renderSeg(); await selectView(S.view, true); }
+async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.freeWidgets = r.unassigned_widgets; S.templates = await json("/api/templates"); }
+function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
 async function selectView(v, keepCur) {
-  if (S.cur && S.saved && $("#ed-yaml").value !== S.saved && !confirm("Discard unsaved layout changes?")) return;
+  if (dirtyLayout() && !confirm("Discard unsaved layout changes?")) return;
   S.view = v; renderSeg(); layoutX4();
-  $("#slot-view").hidden = v === "lib"; $("#lib-view").hidden = v !== "lib";
+  $("#slot-view").hidden = $("#slot-empty").hidden = true; $("#lib-view").hidden = v !== "lib";
   if (v === "lib") {
-    if (keepCur && S.cur) await openPane(S.cur); else { $("#dash-pane").hidden = true; S.cur = null; S.saved = ""; }
+    if (keepCur && S.cur && dash(S.cur)) await openPane(S.cur); else closePane();
     renderLibrary(); return;
   }
   const id = S.status.slots[v];
+  if (!id) { closePane(); renderEmptySlot(v); return; }
+  $("#slot-view").hidden = false;
   $("#slot-title").textContent = `Button ${v + 1}`;
-  $("#slot-select").innerHTML = `<option value="">(nothing)</option>` + S.status.dashboards.map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("");
-  if (id) await openPane(id); else { $("#dash-pane").hidden = true; S.cur = null; S.saved = ""; setPreview(null); }
+  $("#slot-select").innerHTML = visibleDash().map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("") + `<option value="">(nothing)</option>`;
+  await openPane(id);
 }
+function closePane() { $("#dash-pane").hidden = true; S.cur = null; S.saved = ""; setPreview(null); }
 $("#slot-select").onchange = async () => {
   await setSlots(s => s[S.view] = $("#slot-select").value || null);
-  renderSeg(); const id = S.status.slots[S.view];
-  if (id) await openPane(id); else { $("#dash-pane").hidden = true; S.cur = null; setPreview(null); }
+  await selectView(S.view);
 };
-function renderLibrary() {
+function renderEmptySlot(v) {
+  $("#slot-empty").hidden = false;
+  $("#empty-title").textContent = `Nothing on button ${v + 1} yet`;
+  const own = visibleDash();
+  $("#empty-pick").innerHTML = own.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("") || `<option value="">(none yet)</option>`;
+  $("#empty-pick-go").disabled = !own.length;
+  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
+  const tpls = S.templates.filter(t => t.enabled);
+  $("#empty-templates").innerHTML = tpls.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tthumb="${esc(t.id)}" alt="">
+    <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3><span class="chip">${esc(names[t.source] || t.source)}</span></div>
+    <div class="help">${esc(short(t.description, 110))}</div><button class="small primary" data-use="${esc(t.id)}" style="margin-top:8px">Use on button ${v + 1}</button></div>`).join("") || `<p class="muted">No templates: every data source is off.</p>`;
+  tpls.forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
+  $$("[data-use]").forEach(b => b.onclick = () => newDashboard({ template: b.dataset.use, slot: v }));
+}
+$("#empty-pick-go").onclick = async () => { const id = $("#empty-pick").value; if (!id) return; await setSlots(s => s[S.view] = id); await selectView(S.view); };
+$("#empty-blank").onclick = () => newDashboard({ blank: true, slot: S.view });
+$("#lib-new").onclick = () => newDashboard({ blank: true });
+async function newDashboard(body) {
+  const r = await send("POST", "/api/dashboards", body);
+  S.settings = await json("/api/settings"); await loadStatus(); S.templates = await json("/api/templates");
+  if (!$("#dashboards").classList.contains("active")) showTab("dashboards");
+  S.cur = null; S.saved = "";
+  if (body.slot !== undefined && body.slot !== "") await selectView(+body.slot);
+  else { await selectView("lib"); await openPane(r.id); renderLibrary(); }
+  if (body.blank) $("#yaml-details").open = true;
+}
+async function thumbTemplate(t, im) {
+  if (!im) return;
+  try {
+    const text = await (await api(`/api/templates/${t.id}?resolved=1`)).text();
+    im.onclick = () => setPreview({ id: t.id, text, name: t.name });
+    const r = await api(`/api/preview.png?scale=0.4`, { method: "POST", body: text });
+    im.src = URL.createObjectURL(await r.blob());
+  } catch (e) { im.alt = e.message; }
+}
+function libRow(d, sub) {
   const slots = S.status.slots || [];
   const sched = new Set((S.settings.schedule || []).map(r => r.dashboard));
-  $("#lib-list").innerHTML = S.status.dashboards.map(d => `
-    <div class="lib-row ${d.id === S.cur ? "cur" : ""}"><div><b>${esc(d.name)}</b>
+  return `<div class="lib-row ${d.id === S.cur ? "cur" : ""}"><div><b>${esc(d.name)}</b>
       ${slots.map((x, i) => x === d.id ? ` <span class="badge">button ${i + 1}</span>` : "").join("")}${sched.has(d.id) ? ` <span class="chip">scheduled</span>` : ""}
-      <div class="help">${esc(short(d.description, 140))}</div>
+      <div class="help">${esc(sub)}</div>
       ${S.status.dashboard_errors?.[d.id] ? `<div class="msg bad">${esc(S.status.dashboard_errors[d.id])}</div>` : ""}</div>
       <div class="row"><button class="small" data-open="${esc(d.id)}">Open</button>
-        <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`).join("")
-    || `<p class="muted">No dashboards yet. Add a ready-made one from Data sources.</p>`;
+        <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`;
+}
+function renderLibrary() {
+  const vis = visibleDash();
+  const own = vis.filter(d => d.kind === "personal").sort((a, b) => b.mtime - a.mtime);
+  $("#lib-own").innerHTML = own.map(d => libRow(d, d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("") || `<p class="muted">None yet. Start a blank one, or open one made from a template and change its layout.</p>`;
+  const bySrc = {};
+  vis.filter(d => d.kind === "template").forEach(d => (bySrc[d.template_source] ||= []).push(d));
+  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
+  $("#lib-tpl").innerHTML = Object.entries(bySrc).map(([sid, list]) => `<div class="lib-group">${esc(names[sid] || sid)}</div>` +
+    list.sort((a, b) => a.name.localeCompare(b.name)).map(d => libRow(d, `${d.template_name} template`)).join("")).join("") || `<p class="muted">None. Use a template from Data sources, or from an empty button.</p>`;
+  const hidden = S.status.dashboards.filter(d => d.hidden_by.length);
+  $("#lib-hidden").textContent = hidden.length ? `Put away while their source is off: ${hidden.map(d => `${d.name} (${d.hidden_by.join(", ")})`).join(", ")}.` : "";
   $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
   $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
 }
-$("#lib-new").onclick = () => createFrom("blank");
-$("#lib-templates").onclick = () => openTab("sources");
-function uniqueId(base) { let id = base, n = 2; while (S.status.dashboards.find(d => d.id === id)) id = `${base}-${n++}`; return id; }
-async function createFrom(tid, slot) {
-  const text = await (await api(`/api/templates/${tid}`)).text();
-  const id = uniqueId(tid);
-  await api(`/api/dashboards/${id}`, { method: "PUT", body: text });
-  const onButton = slot !== undefined && slot !== "";
-  if (onButton) await setSlots(s => s[+slot] = id); else await loadStatus();
-  $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === "dashboards"));
-  $$(".tab").forEach(x => x.classList.toggle("active", x.id === "dashboards"));
-  S.cur = null; S.saved = "";
-  await selectView(onButton ? +slot : "lib");
-  if (!onButton) { await openPane(id); renderLibrary(); }
-}
+
 async function openPane(id) {
   if (!id) return;
   S.cur = id; const d = dash(id);
   $("#dash-pane").hidden = false;
   $("#pane-title").textContent = d?.name || id;
+  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
+  $("#pane-origin").innerHTML = d.kind === "template" ? `Made from the <b>${esc(d.template_name)}</b> template (${esc(names[d.template_source] || d.template_source)}). It follows the template; its own settings are below.`
+    : `Your own dashboard.`;
+  $("#pane-astpl").hidden = d.kind === "template";
   $("#m-name").value = d?.name || "";
   const opt = v => ACTIONS.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
   $("#m-left").innerHTML = opt(d?.side_buttons?.left || "previous"); $("#m-right").innerHTML = opt(d?.side_buttons?.right || "next");
   $("#m-colors").value = d && d.colors !== (S.settings.device.colors || 4) ? String(d.colors) : "";
   $("#m-refresh").value = d?.refresh_minutes || "";
-  S.saved = await (await api(`/api/dashboards/${id}`)).text();
+  S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
+  $("#ed-note").hidden = d.kind !== "template";
+  $("#ed-note").textContent = "This layout comes from the template. Saving a changed layout makes the dashboard your own: it stops following the template and moves to Your dashboards.";
+  await renderVars(d);
   setPreview({ id });
   renderWref();
 }
+
+// ---- template variables (entities, collections, text) as a form
+async function renderVars(d) {
+  const specs = d.variable_specs || {};
+  const box = $("#vars");
+  if (!Object.keys(specs).length) { box.innerHTML = ""; return; }
+  S.vars = JSON.parse(JSON.stringify(d.variables || {}));
+  const types = Object.values(specs).flatMap(s => [s.type, ...Object.values(s.fields || {}).map(f => f.type)]);
+  if (types.some(t => t === "entity" || t === "entities") && !S.entities) {
+    try { const r = await json("/api/ha/entities"); S.entities = r.entities; S.entErr = r.error; } catch (e) { S.entities = []; S.entErr = e.message; }
+  }
+  if (types.includes("collection") && !S.collectionsLoaded) { S.collections = (await json("/api/art/collections")).collections || {}; S.collectionsLoaded = true; }
+  box.innerHTML = `<datalist id="ents">${(S.entities || []).map(e => `<option value="${esc(e.id)}">${esc(e.name)}${e.unit ? " (" + esc(e.unit) + ")" : ""}</option>`).join("")}</datalist>`
+    + (S.entErr ? `<div class="msg bad">${esc(S.entErr)}</div>` : "")
+    + Object.entries(specs).map(([k, s]) => `<div class="field var" data-var="${esc(k)}"><label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("");
+  bindVars(specs);
+}
+function varInput(k, s) {
+  const v = S.vars[k];
+  if (s.type === "select") return `<select data-v="${esc(k)}">${(s.options || []).map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  if (s.type === "collection") return `<select data-v="${esc(k)}">${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)}</option>`).join("")}</select>`;
+  if (s.type === "entity") return `<input type="text" list="ents" data-v="${esc(k)}" value="${esc(v)}" placeholder="sensor.…">`;
+  if (s.type === "number") return `<input type="number" data-v="${esc(k)}" value="${esc(v)}">`;
+  if (s.type === "entities" || s.type === "list") {
+    const fields = s.type === "entities" ? { "": { type: "entity", label: "Entity" } } : (s.fields || {});
+    const rows = Array.isArray(v) ? v : [];
+    return `<table class="vtable"><tr>${Object.values(fields).map(f => `<th>${esc(f.label || "")}</th>`).join("")}<th></th></tr>`
+      + rows.map((r, i) => `<tr>${Object.entries(fields).map(([fk, f]) => `<td><input type="text" ${f.type === "entity" ? 'list="ents" placeholder="sensor.…"' : ""} data-row="${i}" data-fk="${esc(fk)}" value="${esc(fk ? r?.[fk] : r)}"></td>`).join("")}<td><button class="small danger" data-rmrow="${i}">✕</button></td></tr>`).join("")
+      + `</table><button class="small" data-addrow style="margin-top:6px">Add</button>`;
+  }
+  return `<input type="text" data-v="${esc(k)}" value="${esc(v)}">`;
+}
+function bindVars(specs) {
+  $$("#vars [data-var]").forEach(el => {
+    const k = el.dataset.var, s = specs[k];
+    el.querySelectorAll("[data-v]").forEach(i => i.oninput = () => { S.vars[k] = s.type === "number" ? +i.value : i.value; varsChanged(); });
+    el.querySelectorAll("[data-row]").forEach(i => i.oninput = () => {
+      const rows = S.vars[k] = Array.isArray(S.vars[k]) ? S.vars[k] : [];
+      if (i.dataset.fk) (rows[+i.dataset.row] ||= {})[i.dataset.fk] = i.value; else rows[+i.dataset.row] = i.value;
+      varsChanged();
+    });
+    el.querySelectorAll("[data-rmrow]").forEach(b => b.onclick = () => { S.vars[k].splice(+b.dataset.rmrow, 1); redrawVar(el, k, s, specs); varsChanged(); });
+    const add = el.querySelector("[data-addrow]");
+    if (add) add.onclick = () => { (S.vars[k] = Array.isArray(S.vars[k]) ? S.vars[k] : []).push(s.type === "entities" ? "" : Object.fromEntries(Object.keys(s.fields || {}).map(f => [f, ""]))); redrawVar(el, k, s, specs); };
+  });
+}
+function redrawVar(el, k, s, specs) { el.innerHTML = `<label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}`; bindVars(specs); }
+function varsChanged() { $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.vt); S.vt = setTimeout(previewVars, 600); }
+async function previewVars() {
+  // preview with the new values before saving: the template layout with them filled in
+  const d = dash(S.cur); if (!d || d.kind !== "template") return;
+  const t = await (await api(`/api/templates/${d.template}`)).text();
+  let text = t;
+  for (const [k, v] of Object.entries(S.vars)) text = text.split("${" + k + "}").join(typeof v === "string" ? v : JSON.stringify(v));
+  setPreview({ id: S.cur, text: text.replace(/^variables:[\s\S]*?(?=^\S)/m, ""), name: d.name, draft: true });
+}
+
 $("#m-save").onclick = async () => {
   try {
-    await send("PATCH", `/api/dashboards/${S.cur}`, { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value },
-      colors: $("#m-colors").value ? +$("#m-colors").value : null, refresh_minutes: +$("#m-refresh").value || null });
+    const body = { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value },
+      colors: $("#m-colors").value ? +$("#m-colors").value : null, refresh_minutes: +$("#m-refresh").value || null };
+    if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
+    await send("PATCH", `/api/dashboards/${S.cur}`, body);
     flash($("#m-msg"), "saved"); await loadStatus(); renderSeg();
-    S.saved = await (await api(`/api/dashboards/${S.cur}`)).text(); $("#ed-yaml").value = S.saved; updateGutter();
-    $("#pane-title").textContent = dashName(S.cur); refreshPreview();
+    await openPane(S.cur);
     if (S.view === "lib") renderLibrary();
   } catch (e) { flash($("#m-msg"), e.message, "bad"); }
 };
 $("#pane-dup").onclick = async () => {
-  const text = await (await api(`/api/dashboards/${S.cur}`)).text();
-  const id = uniqueId(S.cur + "-copy");
-  await api(`/api/dashboards/${id}`, { method: "PUT", body: text.replace(/^name:\s*(.*)$/m, (m, n) => `name: ${n.replace(/^"|"$/g, "")} (copy)`) });
-  await loadStatus(); S.cur = null; S.saved = ""; await selectView("lib"); await openPane(id); renderLibrary();
+  const r = await send("POST", "/api/dashboards", { copy: S.cur });
+  await loadStatus(); S.cur = null; S.saved = ""; await selectView("lib"); await openPane(r.id); renderLibrary();
+};
+$("#pane-astpl").onclick = async () => {
+  const opts = S.sources.map(s => s.id);
+  const src = prompt(`Save "${dashName(S.cur)}" as a template. Which data source does it belong to?\n${S.sources.map(s => `${s.id} (${s.name})`).join("\n")}`, dash(S.cur).sources[0] || opts[0]);
+  if (!src) return;
+  try { await send("POST", "/api/templates", { dashboard: S.cur, source: src.trim(), name: dashName(S.cur) }); S.templates = await json("/api/templates"); flash($("#m-msg"), "saved as a template under Data sources"); }
+  catch (e) { flash($("#m-msg"), e.message, "bad"); }
 };
 $("#pane-del").onclick = async () => {
   if (!confirm(`Delete "${dashName(S.cur)}"? A backup stays in /config/data/backups.`)) return;
@@ -612,18 +771,21 @@ $("#ed-yaml").addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveYaml(); }
 });
 async function saveYaml() {
+  const d = dash(S.cur);
+  if (d.kind === "template" && !confirm(`Make "${d.name}" your own? It will keep this layout and stop following the ${d.template_name} template.`)) return;
   try {
     await api(`/api/dashboards/${S.cur}`, { method: "PUT", body: $("#ed-yaml").value });
     S.saved = $("#ed-yaml").value; updateGutter();
     $("#ed-msg").innerHTML = `<div class="msg good">Saved. The X4 shows it on its next refresh, or straight away when you press its button.</div>`;
     setTimeout(() => $("#ed-msg").innerHTML = "", 4000);
-    await loadStatus(); renderSeg(); refreshPreview();
+    await loadStatus(); renderSeg(); await openPane(S.cur); $("#yaml-details").open = true;
+    if (S.view === "lib") renderLibrary();
   } catch (e) { $("#ed-msg").innerHTML = `<div class="msg bad">Not saved: ${esc(e.message)}</div>`; }
 }
 $("#ed-save").onclick = saveYaml;
 $("#ed-revert").onclick = () => { $("#ed-yaml").value = S.saved; updateGutter(); refreshPreview(); };
 function jumpToWidget(n) {
-  if (S.preview?.text) return;
+  if (S.preview?.text && !S.preview.draft) return;
   $("#yaml-details").open = true;
   const ta = $("#ed-yaml"), lines = ta.value.split("\n");
   let count = -1;
@@ -632,15 +794,15 @@ function jumpToWidget(n) {
     ta.focus(); ta.setSelectionRange(pos, pos + lines[i].length); ta.scrollTop = Math.max(0, i * 19.5 - ta.clientHeight / 3); return;
   }
 }
-async function renderWref() {
-  if (!S.sources) S.sources = await json("/api/sources");
-  $("#wref-list").innerHTML = S.sources.map(src => `<div style="margin-top:8px"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(src.name)}</div>`
-    + src.widgets.map(w => `<details><summary>${esc(w.title)} <code>${esc(w.name)}</code></summary>
+function renderWref() {
+  const groups = [["Always available", S.coreWidgets], ...S.sources.filter(s => s.enabled).map(s => [s.name, s.widgets])].filter(([, w]) => w.length);
+  $("#wref-list").innerHTML = groups.map(([name, ws]) => `<div style="margin-top:8px"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(name)}</div>`
+    + ws.map(w => `<details><summary>${esc(w.title)} <code>${esc(w.name)}</code></summary>
       <p class="help">${esc(w.description)}</p>
       ${Object.keys(w.options || {}).length ? `<table>${Object.entries(w.options).map(([k, o]) => `<tr><td><code>${esc(k)}</code></td><td class="help">${esc(o.help || "")} <span class="muted">default ${esc(short(JSON.stringify(o.default), 40))}</span></td></tr>`).join("")}</table>` : ""}
       <button class="small" data-insert="${esc(w.name)}" style="margin-top:6px">Insert</button></details>`).join("") + `</div>`).join("");
   $$("[data-insert]").forEach(b => b.onclick = () => {
-    const w = S.sources.flatMap(s => s.widgets).find(x => x.name === b.dataset.insert);
+    const w = groups.flatMap(g => g[1]).find(x => x.name === b.dataset.insert);
     const opts = Object.entries(w.options || {}).slice(0, 3);
     const snip = `  - type: ${w.name}\n    area: [0, 0, 6, 4]` + (opts.length ? `\n    options:\n` + opts.map(([k, o]) => `      ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "") + "\n";
     const ta = $("#ed-yaml"); $("#yaml-details").open = true;
@@ -652,52 +814,93 @@ async function renderWref() {
 }
 
 // ------------------------------------------------------------------ data sources
+S.open = new Set();
+try { JSON.parse(localStorage.getItem("inkdash-open") || "[]").forEach(x => S.open.add(x)); } catch (e) {}
+function rememberOpen() { try { localStorage.setItem("inkdash-open", JSON.stringify([...S.open])); } catch (e) {} }
 async function loadSources() {
-  S.sources = await json("/api/sources");
+  $("#src-main").hidden = false; $("#art-panel").hidden = true;
+  await loadSourceData(); await loadStatus();
   const slots = S.status.slots || [];
-  $("#src-list").innerHTML = S.sources.map(src => `
-    <div class="card ${src.enabled ? "" : "off"}" data-src="${src.id}">
-      <div class="src-head"><img src="/api/icon/${esc(src.icon)}.png?size=64" alt=""><div class="grow"><h3>${esc(src.name)} ${src.origin !== "builtin" ? `<span class="chip">plugin</span>` : ""}</h3>
+  const freeFor = src => [...src.widgets, ...S.freeWidgets];
+  $("#src-list").innerHTML = S.sources.map(src => {
+    const open = S.open.has(src.id), custom = src.origin === "custom";
+    const hidden = src.hidden_dashboards.map(dashName);
+    return `<div class="card src-card ${src.enabled ? "" : "off"} ${open ? "open" : ""}" data-src="${src.id}">
+      <div class="src-head" data-toggle><img src="/api/icon/${esc(src.icon)}.png?size=64" alt=""><div class="grow"><h3>${esc(src.name)} ${src.origin === "plugin" ? `<span class="chip">plugin</span>` : custom ? `<span class="chip">yours</span>` : ""}</h3>
         <div class="help">${esc(src.description)}</div></div>
-        <label class="switch" title="Switch this source on or off"><input type="checkbox" data-enable ${src.enabled ? "checked" : ""}><span></span></label></div>
+        <label class="switch" title="Switch this source on or off"><input type="checkbox" data-enable ${src.enabled ? "checked" : ""}><span></span></label><span class="chev">▸</span></div>
       <div class="src-body">
-        ${src.fields.length || src.secrets.length || src.custom_secrets ? `<div class="grid2" style="margin-top:12px">
+        ${!src.enabled && hidden.length ? `<div class="msg" style="margin-top:12px">Put away while this is off: ${esc(hidden.join(", "))}.</div>` : ""}
+        ${src.panel === "art" ? `<div class="row" style="margin-top:12px"><button class="primary" data-art>Collections and artworks</button><span class="muted">Build collections, search the museums, tune each artwork.</span></div>` : ""}
+        ${custom ? `<div class="grid2" style="margin-top:12px"><div class="field"><label class="f">Name</label><input type="text" data-cname value="${esc(src.name)}"></div>
+          <div class="field"><label class="f">Description</label><input type="text" data-cdesc value="${esc(src.description)}"></div></div>` : ""}
+        ${src.fields.length || src.secrets.length || custom ? `<div class="grid2" style="margin-top:12px">
           ${src.fields.map(fieldHtml).join("")}
-          ${src.secrets.map(x => `<div class="field"><label class="f">${esc(x.label)} ${x.secret ? (x.set ? `<span class="chip good">set</span>` : `<span class="chip">not set</span>`) : ""}</label>
+          ${src.secrets.map(x => `<div class="field" data-keyrow="${esc(x.name)}"><label class="f">${esc(x.label)} ${x.secret ? (x.set ? `<span class="chip good">set</span>` : `<span class="chip">not set</span>`) : ""}
+              ${custom ? `<button class="small danger" data-rmkey="${esc(x.name)}" style="float:right">Remove</button>` : ""}</label>
             <input type="${x.secret ? "password" : "text"}" data-secret="${esc(x.name)}" ${x.secret ? "" : `data-plain="1" value="${esc(x.value)}"`}
               ${x.from_env ? `disabled placeholder="set by an environment variable"` : x.secret && x.set ? `placeholder="unchanged"` : ""}>
             <div class="help">${esc(x.help)}</div></div>`).join("")}
-          ${src.custom_secrets ? `<div class="field"><label class="f">Add a secret for a plugin</label><div class="inline"><input type="text" data-newsec-name placeholder="name"><input type="password" data-newsec-val placeholder="value"></div></div>` : ""}
-        </div>
-        <div class="row"><button class="primary" data-save>Save</button><span data-msg></span></div>` : ""}
-        <div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>
-        ${src.templates.length ? `<div style="margin-top:14px"><span class="muted" style="font-size:12px">READY-MADE DASHBOARDS</span>
+          ${custom ? `<div class="field"><label class="f">Add a key</label><div class="inline"><input type="text" data-newkey placeholder="name, e.g. plants_api_key"><input type="password" data-newval placeholder="value"></div></div>` : ""}
+        </div>` : ""}
+        ${custom ? `<div class="field"><label class="f">Widgets from your plugins</label><div class="wchips">${freeFor(src).map(w => `<label><input type="checkbox" data-cw="${esc(w.name)}" ${src.widgets.find(x => x.name === w.name) ? "checked" : ""}> ${esc(w.title)}</label>`).join("") || `<span class="muted">No plugin widgets found in /config/plugins.</span>`}</div></div>` : ""}
+        ${src.fields.length || src.secrets.length || custom ? `<div class="row"><button class="primary" data-save>Save</button><span data-msg></span>${custom ? `<span class="grow"></span><button class="danger" data-delsrc>Remove this source</button>` : ""}</div>` : ""}
+        ${!custom && src.widgets.length ? `<div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>` : ""}
+        <div style="margin-top:14px"><div class="row"><span class="muted grow" style="font-size:12px">TEMPLATES</span><button class="small" data-newtpl>New template</button></div>
           <div class="cards" style="margin-top:6px">${src.templates.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tpl="${esc(t.id)}" alt="" title="Show on the preview">
-            <h3 style="margin-top:8px">${esc(t.name)}</h3><div class="help">${esc(t.description)}</div>
-            <div class="row" style="margin-top:8px"><button class="small primary" data-add="${esc(t.id)}">Add</button>
-              <select data-add-slot="${esc(t.id)}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">to the library</option>${[0, 1, 2, 3].map(i => `<option value="${i}">and put on button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}</select></div></div>`).join("")}</div></div>` : ""}
+            <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3>${t.origin === "user" ? `<span class="chip">yours</span>` : ""}</div>
+            <div class="help">${esc(t.description)}${Object.keys(t.variables).length ? ` <i>Set ${esc(Object.values(t.variables).map(v => (v.label || "").toLowerCase()).join(", "))} in the dashboard.</i>` : ""}</div>
+            ${t.dashboards.length ? `<div class="help">In use: ${esc(t.dashboards.map(dashName).join(", "))}</div>` : ""}
+            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px"><option value="">Make a dashboard in the library</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Make a dashboard on button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}</select>
+            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}" ${src.enabled ? "" : "disabled"}>Make it</button>
+              ${t.origin === "user" ? `<span class="grow"></span><button class="small" data-edtpl="${esc(t.id)}">Edit</button><button class="small danger" data-deltpl="${esc(t.id)}">Delete</button>` : ""}</div></div>`).join("") || `<p class="muted">No templates yet.</p>`}</div></div>
       </div>
-    </div>`).join("");
-  for (const src of S.sources) for (const t of src.templates) {
-    const im = $(`[data-tpl="${t.id}"]`); if (!im) continue;
-    api(`/api/templates/${t.id}`).then(r => r.text()).then(text => { im.onclick = () => setPreview({ id: t.id, text, name: t.name });
-      return api(`/api/preview.png?scale=0.4`, { method: "POST", body: text }); }).then(r => r.blob()).then(b => im.src = URL.createObjectURL(b)).catch(() => {});
-  }
-  $$("[data-src]").forEach(card => {
-    const sid = card.dataset.src;
-    card.querySelector("[data-enable]").onchange = async e => { await send("PUT", `/api/sources/${sid}`, { enabled: e.target.checked }); card.classList.toggle("off", !e.target.checked); refreshPreview(); };
-    const save = card.querySelector("[data-save]");
-    if (save) save.onclick = async () => {
-      const fields = {}, secrets = {};
-      card.querySelectorAll("[data-field]").forEach(i => fields[i.dataset.field] = i.value);
-      card.querySelectorAll("[data-secret]").forEach(i => { if (!i.disabled && (i.dataset.plain || i.value)) secrets[i.dataset.secret] = i.value; });
-      const nn = card.querySelector("[data-newsec-name]"), nv = card.querySelector("[data-newsec-val]");
-      if (nn && nn.value.trim() && nv.value) secrets[nn.value.trim().toLowerCase()] = nv.value;
-      try { await send("PUT", `/api/sources/${sid}`, { fields, secrets }); S.settings = await json("/api/settings"); await loadSources(); flash($(`[data-src="${sid}"] [data-msg]`), "saved"); refreshPreview(); }
-      catch (e) { flash(card.querySelector("[data-msg]"), e.message, "bad"); }
-    };
-    card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => createFrom(b.dataset.add, card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value));
-    card.querySelectorAll("[data-geo-go]").forEach(b => b.onclick = () => geocode(card));
+    </div>`;
+  }).join("");
+  for (const src of S.sources) if (S.open.has(src.id)) src.templates.forEach(t => thumbTemplate(t, $(`[data-tpl="${t.id}"]`)));
+  $$("[data-src]").forEach(card => bindSourceCard(card, S.sources.find(s => s.id === card.dataset.src)));
+}
+function bindSourceCard(card, src) {
+  const sid = src.id;
+  card.querySelector("[data-toggle]").onclick = e => {
+    if (e.target.closest(".switch")) return;
+    card.classList.toggle("open"); card.classList.contains("open") ? S.open.add(sid) : S.open.delete(sid); rememberOpen();
+    if (card.classList.contains("open")) src.templates.forEach(t => { const im = card.querySelector(`[data-tpl="${t.id}"]`); if (im && !im.src) thumbTemplate(t, im); });
+  };
+  card.querySelector("[data-enable]").onchange = async e => {
+    await send("PUT", `/api/sources/${sid}`, { enabled: e.target.checked });
+    await loadSources(); await loadStatus(); S.sources && renderSeg();
+    if (S.preview && S.preview.id && !dash(S.preview.id)?.hidden_by?.length) refreshPreview();
+  };
+  const art = card.querySelector("[data-art]"); if (art) art.onclick = openArtPanel;
+  const save = card.querySelector("[data-save]");
+  if (save) save.onclick = async () => {
+    const body = { fields: {}, secrets: {} };
+    card.querySelectorAll("[data-field]").forEach(i => body.fields[i.dataset.field] = i.value);
+    card.querySelectorAll("[data-secret]").forEach(i => { if (!i.disabled && (i.dataset.plain || i.value)) body.secrets[i.dataset.secret] = i.value; });
+    if (src.origin === "custom") {
+      body.name = card.querySelector("[data-cname]").value; body.description = card.querySelector("[data-cdesc]").value;
+      body.keys = src.secrets.map(x => x.name).filter(k => !card.querySelector(`[data-keyrow="${k}"]`)?.classList.contains("removed"));
+      const nk = card.querySelector("[data-newkey]").value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      if (nk) { body.keys.push(nk); const nv = card.querySelector("[data-newval]").value; if (nv) body.secrets[nk] = nv; }
+      body.widgets = Array.from(card.querySelectorAll("[data-cw]")).filter(c => c.checked).map(c => c.dataset.cw);
+    }
+    try { await send("PUT", `/api/sources/${sid}`, body); S.settings = await json("/api/settings"); await loadSources(); flash($(`[data-src="${sid}"] [data-msg]`), "saved"); refreshPreview(); }
+    catch (e) { flash(card.querySelector("[data-msg]"), e.message, "bad"); }
+  };
+  card.querySelectorAll("[data-rmkey]").forEach(b => b.onclick = e => { e.preventDefault(); const row = b.closest("[data-keyrow]"); row.classList.toggle("removed"); b.textContent = row.classList.contains("removed") ? "Keep" : "Remove"; });
+  const del = card.querySelector("[data-delsrc]");
+  if (del) del.onclick = async () => {
+    if (!confirm(`Remove "${src.name}"? Its keys and templates are deleted; dashboards made from its templates keep their layout as your own.`)) return;
+    await json(`/api/sources/${sid}`, { method: "DELETE" }); S.open.delete(sid); rememberOpen(); loadSources();
+  };
+  card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => newDashboard({ template: b.dataset.add, slot: card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value }));
+  card.querySelectorAll("[data-geo-go]").forEach(b => b.onclick = () => geocode(card));
+  card.querySelector("[data-newtpl]").onclick = () => openTemplateEditor(null, sid);
+  card.querySelectorAll("[data-edtpl]").forEach(b => b.onclick = () => openTemplateEditor(b.dataset.edtpl, sid));
+  card.querySelectorAll("[data-deltpl]").forEach(b => b.onclick = async () => {
+    if (!confirm("Delete this template? Dashboards made from it keep their layout as your own.")) return;
+    await json(`/api/templates/${b.dataset.deltpl}`, { method: "DELETE" }); loadSources();
   });
 }
 function fieldHtml(f) {
@@ -714,28 +917,62 @@ async function geocode(card) {
     card.querySelector('[data-field="location.longitude"]').value = r.longitude;
     box.innerHTML = r.timezone ? `<span class="help">Time zone there: ${esc(r.timezone)} (set it on the Device tab). Press Save.</span>` : ""; });
 }
+$("#src-new").onclick = async () => {
+  const name = $("#src-new-name").value.trim(); if (!name) return;
+  const r = await send("POST", "/api/sources", { name }); $("#src-new-name").value = "";
+  S.open.add(r.id); rememberOpen(); loadSources();
+};
+// template editor (your own templates)
+async function openTemplateEditor(tid, sid) {
+  S.tedit = { tid, sid };
+  $("#tm-title").textContent = tid ? `Template: ${tid}` : "New template";
+  $("#tm-id").value = tid || ""; $("#tm-id").disabled = !!tid;
+  $("#tm-yaml").value = tid ? await (await api(`/api/templates/${tid}`)).text()
+    : `name: My template\ndescription: ""\nsource: ${sid}\n# variables appear as fields in each dashboard made from this template; use them as \${name}\nvariables:\n  title: {label: Title, type: text, default: Hello}\ngrid: [12, 8]\nstyle: {padding: 16, gap: 12}\nwidgets:\n  - type: header\n    area: [0, 0, 12, 1]\n  - type: text\n    area: [0, 1, 12, 7]\n    options: {text: "\${title}", align: center}\n`;
+  $("#tm-msg").innerHTML = ""; $("#tmodal").classList.add("open");
+}
+$("#tm-cancel").onclick = () => $("#tmodal").classList.remove("open");
+$("#tm-preview").onclick = async () => {
+  let text = $("#tm-yaml").value;
+  try {
+    const m = text.match(/^variables:\n((?:[ \t]+.*\n?)*)/m);
+    text = text.replace(/\$\{([a-z_][a-z0-9_]*)\}/g, (_, k) => { const r = new RegExp(`^\\s+${k}:.*default:\\s*([^,}\\n]+)`, "m").exec(m ? m[1] : ""); return r ? r[1].trim().replace(/^["']|["']$/g, "") : ""; });
+  } catch (e) {}
+  setPreview({ id: "draft", text, name: $("#tm-id").value || "new template" });
+};
+$("#tm-save").onclick = async () => {
+  const id = ($("#tm-id").value || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+  if (!id) { $("#tm-msg").innerHTML = `<div class="msg bad">Give it an id.</div>`; return; }
+  try { await api(`/api/templates/${id}`, { method: "PUT", body: $("#tm-yaml").value }); $("#tmodal").classList.remove("open"); S.open.add(S.tedit.sid); loadSources(); }
+  catch (e) { $("#tm-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+};
 
-// ------------------------------------------------------------------ art
+// ------------------------------------------------------------------ art (inside Data sources)
 const ART_W = 772, ART_H = 434;
-const ART_SOURCES = [["wmc", "Wikimedia Commons"], ["cma", "Cleveland"], ["aic", "Chicago"], ["met", "The Met"], ["upload", "Your images"]];
+const ART_SOURCES = [["wmc", "Wikimedia Commons"], ["cma", "Cleveland Museum of Art"], ["aic", "Art Institute of Chicago"], ["met", "The Met"], ["upload", "Your images"]];
+async function openArtPanel() { $("#src-main").hidden = true; $("#art-panel").hidden = false; S.artMode = "col"; await loadArt(); }
+$("#art-back").onclick = () => loadSources();
 async function loadArt() {
   const r = await json("/api/art/collections");
-  S.collections = r.collections || {};
+  S.collections = r.collections || {}; S.collectionsLoaded = true;
   if (!S.col || !S.collections[S.col]) S.col = Object.keys(S.collections)[0] || null;
-  renderCollections(); renderArtSeg();
+  renderCollections(); renderArtSources();
 }
 async function saveCollections() { await send("PUT", "/api/art/collections", { collections: S.collections }); }
 function renderCollections() {
   $("#col-list").innerHTML = Object.entries(S.collections).map(([id, c]) => `<button class="${id === S.col ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">(${(c.items || []).length})</span></button>`).join("") || `<span class="muted">No collections yet.</span>`;
-  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; renderCollections(); });
+  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; S.artMode = "col"; renderCollections(); });
   const c = S.collections[S.col];
-  $("#col-title").textContent = c ? `${c.name || S.col}` : "";
+  $("#col-view").hidden = S.artMode === "res"; $("#res-view").hidden = S.artMode !== "res";
   $("#art-target").textContent = c ? (c.name || S.col) : "a collection";
+  $("#res-close").textContent = `Back to ${c ? c.name || S.col : "collections"}`;
+  if (S.artMode === "res") return;
+  $("#col-title").textContent = c ? `${c.name || S.col}` : "";
   const items = c?.items || [];
   $("#col-items").innerHTML = items.map((it, i) => `<div class="card artitem" style="padding:10px"><img data-ai="${i}" alt="" loading="lazy">
     <div class="help" style="margin-top:6px">${esc(short(it.title || it.name || it.ref, 60))}</div>
     <div class="row" style="margin-top:6px"><button class="small" data-mv="${i}:-1" ${i ? "" : "disabled"}>◀</button><button class="small" data-mv="${i}:1" ${i < items.length - 1 ? "" : "disabled"}>▶</button>
-      <span class="grow"></span><button class="small danger" data-rmi="${i}">Remove</button></div></div>`).join("") || `<p class="muted">Empty. Add artworks below.</p>`;
+      <span class="grow"></span><button class="small danger" data-rmi="${i}">Remove</button></div></div>`).join("") || `<p class="muted">Empty. Pick a source under Add artworks and search.</p>`;
   items.forEach((it, i) => renderArtThumb(it, $(`[data-ai="${i}"]`)));
   $$("[data-ai]").forEach(b => b.onclick = () => openArtEditor(S.collections[S.col].items[+b.dataset.ai], +b.dataset.ai));
   $$("[data-rmi]").forEach(b => b.onclick = async () => { items.splice(+b.dataset.rmi, 1); await saveCollections(); renderCollections(); });
@@ -746,6 +983,7 @@ async function renderArtThumb(item, img) {
         img.src = URL.createObjectURL(await r.blob()); }
   catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; d.onclick = img.onclick; img.replaceWith(d); }
 }
+$("#res-close").onclick = () => { S.artMode = "col"; renderCollections(); };
 $("#col-new").onclick = async () => {
   const name = $("#col-new-name").value.trim(); if (!name) return;
   let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
@@ -755,14 +993,17 @@ $("#col-new").onclick = async () => {
 };
 $("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = prompt("Collection name", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
 $("#col-delete").onclick = async () => { if (!S.col || !confirm(`Delete the collection "${S.collections[S.col].name || S.col}"?`)) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
-function renderArtSeg() {
-  $("#art-src-seg").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artSrc === k ? "active" : ""}">${l}</button>`).join("");
-  $$("[data-asrc]").forEach(b => b.onclick = () => { S.artSrc = b.dataset.asrc; renderArtSeg(); $("#art-results").innerHTML = ""; });
+function renderArtSources() {
+  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artSrc === k ? "on" : ""}">${l}</button>`).join("");
+  $$("[data-asrc]").forEach(b => b.onclick = () => { S.artSrc = b.dataset.asrc; renderArtSources(); if (S.artSrc !== "upload") $("#art-q").focus(); });
   $("#art-search-row").hidden = S.artSrc === "upload"; $("#art-upload-row").hidden = S.artSrc !== "upload";
-  $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows the licence.", met: "The Met's API blocks some servers." }[S.artSrc] || "";
+  $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows the licence.", met: "The Met's API refuses some servers.", upload: "Stored in /config/art/uploads." }[S.artSrc] || "Search for new artworks";
 }
 $("#art-go").onclick = async () => {
   const q = $("#art-q").value.trim(); if (!q) return;
+  S.artMode = "res"; renderCollections();
+  const label = ART_SOURCES.find(x => x[0] === S.artSrc)[1];
+  $("#res-title").textContent = `${label}: “${q}”`;
   $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
   try {
     const r = await json(`/api/art/search?source=${S.artSrc}&q=${encodeURIComponent(q)}`);

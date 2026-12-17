@@ -93,7 +93,9 @@ class HASensors(Widget):
     def _specs(self):
         out = []
         for e in self.opts["entities"] or []:
-            out.append({"entity": e} if isinstance(e, str) else dict(e))
+            sp = {"entity": e} if isinstance(e, str) else dict(e or {})
+            if sp.get("entity"):
+                out.append(sp)
         return out
 
     async def fetch(self, ctx):
@@ -104,7 +106,7 @@ class HASensors(Widget):
     def draw(self, c, data, ctx):
         n = len(data)
         if not n:
-            c.error("No entities", "Add `entities:` to this widget's options.")
+            c.error("No sensors yet", "Pick entities in this dashboard's settings.")
             return
         if self.opts["style"] == "list":
             lh = min(c.h / n, 44)
@@ -188,6 +190,8 @@ class HAClimate(Widget):
         by_id = {s["entity_id"]: s for s in states}
         out = []
         for r in self.opts["rooms"] or []:
+            if not isinstance(r, dict) or not any(r.get(k) for k in ("temperature", "humidity", "extra")):
+                continue  # a room whose sensors haven't been picked yet
             row = {"name": r.get("name", ""), "icon": r.get("icon", "home-thermometer-outline")}
             for k in ("temperature", "humidity", "extra"):
                 if r.get(k):
@@ -200,7 +204,7 @@ class HAClimate(Widget):
 
     def draw(self, c, data, ctx):
         if not data:
-            c.error("No rooms", "Add `rooms:` with temperature/humidity entities to this widget's options.")
+            c.error("No rooms yet", "Pick rooms and their sensors in this dashboard's settings.")
             return
         n = len(data)
         lh = min(c.h / n, 78)
