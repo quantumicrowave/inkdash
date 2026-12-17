@@ -14,7 +14,8 @@
   <Category>Tools: HomeAutomation:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/quantumicrowave/inkdash/main/docs/icon.png</Icon>
-  <Config Name="Web UI / device port" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true">8080</Config>
+  <Config Name="X4 port (LAN)" Target="8081" Default="8081" Mode="tcp" Type="Port" Display="always" Required="false" Description="Only the X4's endpoints (token protected), never the web UI. Point the X4 at http://[server IP]:8081 for faster, plain-HTTP fetches.">8081</Config>
+  <Config Name="Web UI port" Target="8080" Default="" Mode="tcp" Type="Port" Display="always" Required="false" Description="Leave empty to reach the web UI only through SWAG (inkdash:8080 on the proxy network). Fill in to also open it on the LAN."></Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/inkdash" Mode="rw" Type="Path" Display="always" Required="true">/mnt/user/appdata/inkdash</Config>
   <Config Name="TZ" Target="TZ" Default="Europe/Madrid" Type="Variable" Display="always" Required="false">Europe/Madrid</Config>
   <Config Name="PUID" Target="PUID" Default="99" Type="Variable" Display="advanced" Required="false">99</Config>

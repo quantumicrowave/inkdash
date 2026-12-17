@@ -12,7 +12,8 @@ if [ -f /config/requirements.txt ]; then
   fi
 fi
 
-CMD="uvicorn inkdash.app:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips=*"
+# Web UI + API on $PORT (for your reverse proxy); the X4-only API on $DEVICE_PORT (for the LAN).
+CMD="python -m inkdash.serve"
 
 # Unraid convention: run as PUID:PGID (99:100 = nobody:users) when given.
 if [ -n "$PUID" ] && [ "$(id -u)" = "0" ]; then

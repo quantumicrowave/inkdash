@@ -42,6 +42,11 @@ Every push to `main` builds `ghcr.io/quantumicrowave/inkdash:latest` (amd64 and 
 2. The template joins the `proxynet` network so SWAG can reach it by name; change that if your SWAG uses another network.
 3. To update, use Unraid's *Check for updates*.
 
+The container listens on two ports:
+
+- **8080: the web UI and the API.** SWAG reaches it as `inkdash:8080` on the proxy network. Leave it unmapped and the web UI is only reachable through SWAG (and Authelia).
+- **8081: the X4 only.** It answers `/api/device/*` (with the device token) and `/healthz`, and a 404 for everything else, so the UI never shows up there. Map it to the LAN and set the X4's server URL to `http://<server LAN IP>:8081`: plain HTTP on the LAN skips the TLS handshake and decryption the X4's chip is slow at, and the reverse proxy, so fetches are quicker and fail less. Set `DEVICE_PORT=0` to turn this port off.
+
 Or build on the server itself: `docker compose -f deploy/docker-compose.yml up -d --build`.
 
 Everything lives in `/mnt/user/appdata/inkdash`:
@@ -69,7 +74,7 @@ Copy `deploy/inkdash.subdomain.conf` to `/mnt/user/appdata/swag/nginx/proxy-conf
 
 Flash once over USB. Take `inkdash-x4-<version>.bin` from the newest [firmware release](https://github.com/quantumicrowave/inkdash/releases), open a web flasher (`https://xteink.dve.al` or `https://crosspointreader.com/#flash-tools`) and choose *Custom .bin*. Or build it yourself: `cd firmware && ./scripts/get_sdk.sh && pio run -t upload`. Back up the stock firmware first if you might want it again: `esptool.py --chip esp32c3 read_flash 0x0 0x1000000 x4-stock.bin`.
 
-On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Device** tab. Use the URL exactly as you open the web UI, including `https://` if it goes through SWAG. If you type `http://` and the server redirects to https, the X4 now switches over by itself.
+On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Device** tab. Best is the LAN device port, `http://<server LAN IP>:8081` (see above). The address you open the web UI at works too (including `https://` behind SWAG), just slower; if you type `http://` and the server redirects to https, the X4 switches over by itself. The menu's *Web UI* QR code always points at where you open the web UI, whichever address the X4 uses.
 
 After that, updates come over WiFi: on the X4, open the menu → *Firmware* (it asks the server to fetch the newest release, then installs it), or on the Device tab use *Check GitHub → Download and offer to the X4* (or tick *automatically*) and the X4 installs it on its next wake with at least 30 % battery. What changed in each version is in the [changelog](CHANGELOG.md).
 

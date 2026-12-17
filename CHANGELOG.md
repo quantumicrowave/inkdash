@@ -11,6 +11,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 - The artwork editor clears the previous artwork when it opens, and a late render of it can no longer replace the new one.
 - Tabs: Settings comes before Device.
 - Quick browsing (firmware 1.6): front and side button presses show a dithered black-and-white frame with a fast refresh, and the same frame turns 4-gray after a few seconds without a press (Settings → "While browsing, show black and white first", 3 s by default, 0 to turn it off). Before sleeping the X4 always finishes in 4 grays. The server sends this plane as a fourth part of each frame; older firmware gets the usual three.
+- A second port, 8081, serves only the X4's endpoints (token protected) and `/healthz`, nothing else. Map it to the LAN and point the X4 at `http://<server IP>:8081` for plain-HTTP fetches without TLS or the proxy, while the web UI on 8080 stays reachable only through SWAG. `DEVICE_PORT=0` turns it off. The Unraid template now maps 8081 and leaves 8080 unmapped by default.
+- The X4 menu's Web UI QR code points at where you open the web UI, even when the X4 itself uses the LAN port.
 - The status corner says "no server" (WiFi works, the server doesn't answer) instead of "offline", next to "no WiFi" (the X4 couldn't join the network).
 
 ## [1.5.0] - 2026-12-17

@@ -433,7 +433,7 @@
           <h3>Connecting the X4</h3>
           <p class="help">Hold POWER on the X4 → <b>WiFi setup</b>, scan the QR codes it shows, and enter:</p>
           <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
-            <div class="help">Exactly as you open this page, including https:// behind SWAG. A LAN address is faster (less battery).</div></div>
+            <div class="help">Fastest: <code>http://&lt;your server's LAN IP&gt;:8081</code>. That port answers only the X4 (with its token), never this web UI, so the UI can stay behind SWAG and Authelia. Plain HTTP skips the encryption the X4 is slow at. The address above (this page's) works too, just slower.</div></div>
           <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
           <button id="new-token">Generate a new token</button>
         </div>

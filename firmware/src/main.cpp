@@ -92,6 +92,7 @@ struct RtcState {
   bool serverOk;          // the server answered the last request
   bool quickOnScreen;     // a frame is showing in quick black and white, 4 grays still to come
   uint8_t grayDelayS;     // idle seconds before a quick frame turns 4-gray (0: always gray)
+  char uiUrl[96];         // where the web UI is (the X4 may use a LAN port that only serves it)
   bool lowBattery;        // the low-battery screen is showing
   uint32_t sleepS;
   uint8_t sinceFull;
@@ -100,7 +101,7 @@ struct RtcState {
   uint8_t wifiBssid[6];
   bool onScreenIsDash;  // false when a menu/error screen is showing
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D05;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D06;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -522,8 +523,8 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   if (st.etag[slot][0] && haveCache) http.addHeader("If-None-Match", st.etag[slot]);
   static const char* hdrs[] = {"ETag",      "X-Sleep",       "X-Slot-Count", "X-Page",       "X-Refresh",
                                "X-Firmware", "X-Orientation", "X-Slot",       "X-Slot-Names", "Location",
-                               "X-Gray-Delay"};
-  http.collectHeaders(hdrs, 11);
+                               "X-Gray-Delay", "X-UI-URL"};
+  http.collectHeaders(hdrs, 12);
 
   const int code = http.GET();
   FetchResult result = FetchResult::Failed;
@@ -557,6 +558,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
     if (slots > 0) st.slotCount = min<long>(slots, SLOTS);
     if (http.hasHeader("X-Page")) st.page[target] = http.header("X-Page").toInt();
     setOrientation(http.header("X-Orientation"));
+    if (http.hasHeader("X-UI-URL")) strlcpy(st.uiUrl, http.header("X-UI-URL").c_str(), sizeof(st.uiUrl));
     if (http.hasHeader("X-Gray-Delay")) st.grayDelayS = constrain(http.header("X-Gray-Delay").toInt(), 0L, 60L);
     const String hint = http.header("X-Refresh");
     if (hint == "full") mode = EInkDisplay::FULL_REFRESH;
@@ -983,14 +985,16 @@ static void drawMenu() {
       dy += 6;
       line(menu.installable.length() ? "Select installs it now." : "Select checks GitHub for a release.");
       break;
-    case M_WEBUI:
-      if (serverUrl.length() && dw >= 140) {
+    case M_WEBUI: {
+      const String ui = st.uiUrl[0] ? String(st.uiUrl) : serverUrl;
+      if (ui.length() && dw >= 140) {
         const int16_t q = min<int16_t>(160, dw);
-        drawQr(serverUrl, dx, dy - 12, q);
+        drawQr(ui, dx, dy - 12, q);
         dy += q + 6;
       }
-      line(serverUrl.length() ? serverUrl : String("Server not set"));
+      line(ui.length() ? ui : String("Server not set"));
       break;
+    }
     case M_WIFI:
       line("Opens the inkdash-setup network");
       line("to change WiFi, server or token.");

@@ -60,6 +60,7 @@ http: Http
 state: State
 WEB = Path(__file__).parent / "web"
 UI_PASSWORD = os.environ.get("INKDASH_UI_PASSWORD", "")
+DEVICE_PORT = int(os.environ.get("INKDASH_DEVICE_PORT", "0") or 0)  # serve.py: the LAN port for the X4 only
 
 
 async def _background():
@@ -106,6 +107,11 @@ def _device_token_ok(request: Request) -> bool:
 @app.middleware("http")
 async def auth(request: Request, call_next):
     path = request.url.path
+    if DEVICE_PORT and (request.scope.get("server") or (None, None))[1] == DEVICE_PORT:
+        # the LAN-only device port: nothing but the X4's endpoints
+        if not (path.startswith("/api/device/") or path == "/healthz"):
+            return JSONResponse({"error": "this port only serves the X4; open the web UI through your proxy"},
+                                status_code=404)
     if path.startswith("/api/device/"):
         if not _device_token_ok(request):
             return JSONResponse({"error": "bad or missing device token"}, status_code=401)
@@ -298,6 +304,7 @@ async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str
         "X-Slot-Count": str(SLOTS),
         "X-Slot-Names": _slot_names(),
         "X-Orientation": cfg.orientation,
+        "X-UI-URL": state("server").get("ui_url", ""),
         # seconds without a press before a quickly-shown black-and-white frame turns 4-gray (0: always gray)
         "X-Gray-Delay": str(int(cfg.device.get("quick_browse_seconds", 3) or 0)),
         "Cache-Control": "no-store",
@@ -393,7 +400,13 @@ async def device_update():
 
 # ---------------------------------------------------------------------- UI: general
 @app.get("/", response_class=HTMLResponse)
-async def index():
+async def index(request: Request):
+    # remember where the web UI is opened from, so the X4's menu can show it as a QR code
+    srv = state("server")
+    url = str(request.base_url)
+    if srv.get("ui_url") != url and not url.startswith(("http://127.", "http://localhost")):
+        srv["ui_url"] = url
+        srv.save()
     return (WEB / "index.html").read_text(encoding="utf-8")
 
 

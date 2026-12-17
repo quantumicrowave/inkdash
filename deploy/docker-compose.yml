@@ -8,12 +8,13 @@ services:
     container_name: inkdash
     restart: unless-stopped
     ports:
-      - "8080:8080"            # LAN port the X4 talks to
+      - "8081:8081"            # LAN port for the X4 only (device API, token protected)
+      # - "8080:8080"          # the web UI on the LAN; leave it out to reach the UI only through SWAG
     environment:
       - TZ=Europe/Madrid
       - PUID=99
       - PGID=100
-      # Optional instead of the Secrets tab:
+      # Optional instead of the Data sources tab:
       # - READWISE_TOKEN=...
       # - HA_URL=http://192.168.1.10:8123
       # - HA_TOKEN=...
