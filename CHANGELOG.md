@@ -2,6 +2,13 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.7.1] - 2026-12-17
+
+- Fix: the X4's first sync after updating to 1.7.0 could leave it stuck on the "Updating" screen. The server drew every frame (hundreds, with a full highlight pool) before answering, so the X4 gave up waiting; the drawing also kept the server from answering anything else. The server now draws in the background and off its main loop, answers within 15 seconds, and tells the X4 how far it has got.
+- The X4 says what it is doing during a sync ("Connecting to WiFi", "Asking the server"), waits on a first sync with a count of the frames being prepared, and POWER cancels that wait or stops a long download (the rest comes next time).
+- The X4 never clears its SD card because a sync answer listed no dashboards.
+- The web UI shows "Preparing frames for the X4: 120 of 530" while that runs.
+
 ## [1.7.0] - 2026-12-17
 
 - Dashboards with several screens say how many: "8 screens · 1.5 MB on the X4" in the dashboard's settings, and "Screen 1 of 8" under the preview. Templates where the number is a choice have a setting for it: Reading sessions (default 3), Books (5), Highlights (up to 500) and weather Days (7). Where it follows the content (an art collection, today's Daily Review), it's shown but not a setting.

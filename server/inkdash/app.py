@@ -31,7 +31,7 @@ from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWAR
                      validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -76,7 +76,7 @@ async def _background():
                 sync.mark_dirty()
             # an X4 that syncs (1.7+) finds its frames ready
             if state("sync").get("active") and sync.due():
-                await sync.build(cfg, http, state)
+                sync.start(cfg, http, state)
             if cfg.device.get("firmware_auto_update") and time.time() - last_fw_check > 6 * 3600:
                 last_fw_check = time.time()
                 await firmware.auto_update(cfg, http)
@@ -367,9 +367,13 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     if not st.get("active"):
         st["active"] = True
         st.save()
-    manifest = st.get("manifest")
-    if not manifest or sync.due(120):
-        manifest = await sync.build(cfg, http, state)
+    # Never keep the X4 waiting long (it gives up after 30 s): a first build of hundreds
+    # of frames runs in the background and the X4 is told to come back.
+    manifest = await sync.ready(cfg, http, state, wait=15)
+    if not manifest:
+        p = sync.progress
+        return PlainTextResponse(f"building={p['done']}/{p['total']}\n", status_code=503,
+                                 headers={"Retry-After": "10"})
     dashes = manifest.get("dashboards") or []
     valid = [d for d in dashes if d and d["keys"]]
     by_id = {d["id"]: d for d in valid}
@@ -406,10 +410,9 @@ async def sync_summary():
     st = state("sync")
     manifest = st.get("manifest")
     if not manifest or sync.due(600):
+        sync.start(cfg, http, state)
         if not manifest:
-            asyncio.create_task(sync.build(cfg, http, state))
-            return {"building": True}
-        asyncio.create_task(sync.build(cfg, http, state))
+            return {"building": True, **sync.progress}
     frame = 4 * 48000 if int(cfg.device.get("colors", 4)) == 4 else 48000
     keys, per = set(), []
     for d in manifest.get("dashboards") or []:

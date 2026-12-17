@@ -644,7 +644,10 @@ const mb = b => b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " MB" : Math.ma
 async function loadSummary() {
   try { S.summary = await json("/api/sync/summary"); } catch (e) { return; }
   const s = S.summary, el = $("#x4-store");
-  if (s.building) { el.textContent = "Working out what the X4 keeps…"; setTimeout(loadSummary, 5000); return; }
+  if (s.building) {
+    el.textContent = s.total ? `Preparing frames for the X4: ${s.done} of ${s.total}…` : "Working out what the X4 keeps…";
+    setTimeout(loadSummary, 5000); return;
+  }
   el.innerHTML = `On the X4: <b>${s.frames} frame${s.frames === 1 ? "" : "s"}</b> · <b>${mb(s.bytes)}</b> on its SD card · ${mb(s.download)} to download from scratch`;
   if (S.cur && !$("#dash-pane").hidden) renderScreens(dash(S.cur));
 }

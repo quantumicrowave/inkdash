@@ -36,6 +36,9 @@ BATTERY = {"header", "device_status"}
 _building = asyncio.Lock()
 _dirty = True
 _last_build = 0.0
+_task: asyncio.Task | None = None
+# while a build runs: frames done / frames in this build (for the X4's wait screen and the UI)
+progress = {"done": 0, "total": 0, "running": False}
 
 
 def mark_dirty() -> None:
@@ -76,11 +79,7 @@ def _key(dash: dict, k: int, items, ctx, levels) -> str:
     return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-async def _frame(cfg: Config, dash: dict, items, ctx, levels, key: str) -> None:
-    path = FRAMES / f"{key}.z"
-    if path.exists():
-        path.touch()
-        return
+def _render_frame(dash: dict, items, ctx, levels, path) -> None:
     img = render.draw(dash, items, ctx, levels)
     panel = render.to_device(img, dash.get("orientation", "landscape"), levels)
     data = render.pack(panel, levels)
@@ -92,23 +91,41 @@ async def _frame(cfg: Config, dash: dict, items, ctx, levels, key: str) -> None:
     tmp.replace(path)
 
 
+async def _frame(cfg: Config, dash: dict, items, ctx, levels, key: str) -> None:
+    path = FRAMES / f"{key}.z"
+    if path.exists():
+        path.touch()
+        return
+    # drawing is CPU work: off the event loop, so the web UI and the X4 stay answered
+    await asyncio.to_thread(_render_frame, dash, items, ctx, levels, path)
+
+
 async def build(cfg: Config, http: Http, state: State, force: bool = False) -> dict:
     """Brings the manifest up to date (renders only what changed). Cheap when nothing did."""
     global _dirty, _last_build
     if _building.locked():
         return state("sync").get("manifest") or {}
     async with _building:
+      try:
         t0 = time.time()
         dashboards = []
         levels = render.tone_levels(cfg, {})
+        # first what there is (so progress has a total), then the frames
+        plan = []
         for n, did in enumerate(device_dashboards(cfg)):
             dash = cfg.get_dashboard(did) if did else None
             if not dash:
-                dashboards.append(None)
+                plan.append(None)
                 continue
             ctx0 = render.make_context(cfg, http, state, 0, dash, absolute=True)
             items0 = await render.fetch_all(dash, ctx0)
-            count = min(MAX_ITEMS, render.page_count(items0) or 1)
+            plan.append((n, did, dash, ctx0, items0, min(MAX_ITEMS, render.page_count(items0) or 1)))
+        progress.update(done=0, total=sum(p[5] for p in plan if p), running=True)
+        for p in plan:
+            if p is None:
+                dashboards.append(None)
+                continue
+            n, did, dash, ctx0, items0, count = p
             current = 0
             for spec, _, w, e in items0:
                 if w is not None and e is not None and e.data is not None and w.page_count(e.data):
@@ -125,8 +142,7 @@ async def build(cfg: Config, http: Http, state: State, force: bool = False) -> d
                     log.exception("rendering %s item %d failed", did, k)
                     continue
                 keys.append(key)
-                if k % 10 == 9:
-                    await asyncio.sleep(0)  # let device and UI requests through
+                progress["done"] += 1
             from .config import DEFAULT_SIDE
 
             side = DEFAULT_SIDE | (dash.get("side_buttons") or {})
@@ -144,6 +160,30 @@ async def build(cfg: Config, http: Http, state: State, force: bool = False) -> d
             log.info("sync manifest: %d dashboards, %d frames, %.1f s", sum(1 for d in dashboards if d),
                      sum(len(d["keys"]) for d in dashboards if d), took)
         return manifest
+      finally:
+        progress["running"] = False
+
+
+def start(cfg: Config, http: Http, state: State) -> asyncio.Task:
+    """Starts a build in the background unless one is running; returns it."""
+    global _task
+    if _task is None or _task.done():
+        _task = asyncio.create_task(build(cfg, http, state))
+    return _task
+
+
+async def ready(cfg: Config, http: Http, state: State, wait: float) -> dict | None:
+    """The manifest after waiting up to `wait` s for a due build; the previous one if it
+    takes longer (it carries on in the background), None if there has never been one."""
+    task = start(cfg, http, state) if due(120) else _task
+    if task is not None and not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), wait)
+        except asyncio.TimeoutError:
+            pass
+        except Exception:
+            log.exception("sync build failed")
+    return state("sync").get("manifest")
 
 
 def _prune(keep_days: int = 7, limit: int = 4000) -> None:

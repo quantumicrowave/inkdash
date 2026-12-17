@@ -50,7 +50,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.7.0"
+#define FW_VERSION "1.7.1"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -572,7 +572,8 @@ static constexpr uint8_t LOW_BATTERY_SYNC = 8;  // below this a sync stops downl
 // (every dashboard it can show, each item's key, what to show now), downloads the
 // frames it doesn't have yet, and drops the ones nothing refers to any more. Manual
 // wakes then work from the SD card alone, without WiFi.
-enum class SyncResult { Ok, NoServer, Rejected, Partial };
+enum class SyncResult { Ok, NoServer, Rejected, Partial, Building, Cancelled };
+static char buildingText[24];  // "120 of 530 frames" while the server prepares a first sync
 
 // Streams a zlib body into a file, inflating with the ROM's tinfl. Returns the bytes written.
 static size_t inflateTo(WiFiClient* in, int inLen, FsFile& out) {
@@ -700,7 +701,21 @@ static SyncResult syncNow(bool progress) {
   }
   http.addHeader("Authorization", "Bearer " + deviceToken);
   const int code = http.GET();
-  st.serverOk = code == 200;
+  st.serverOk = code == 200 || code == 503;
+  if (code == 503) {
+    // The server is still drawing the frames (a first sync can be hundreds): "building=12/530"
+    const String body = http.getString();
+    unsigned a = 0, b = 0;
+    const int at = body.indexOf("building=");
+    if (at >= 0 && sscanf(body.c_str() + at + 9, "%u/%u", &a, &b) == 2 && b)
+      snprintf(buildingText, sizeof buildingText, "%u of %u frames", a, b);
+    else
+      strlcpy(buildingText, "getting the data", sizeof buildingText);
+    strlcpy(st.lastResult, "server still preparing", sizeof st.lastResult);
+    http.end();
+    delete client;
+    return SyncResult::Building;
+  }
   if (code != 200) {
     if (code < 0) strlcpy(st.lastResult, "server unreachable", sizeof st.lastResult);
     else snprintf(st.lastResult, sizeof st.lastResult, "HTTP %d", code);
@@ -739,6 +754,7 @@ static SyncResult syncNow(bool progress) {
   const std::vector<uint64_t> have = framesOnCard();
   std::vector<uint64_t> keep, missing;
   String firmware;
+  unsigned dashLines = 0;
   {
     FsFile m = SdMan.open(mpath.c_str(), O_RDONLY);
     FsFile dashOut = SdMan.open((String(SD_ROOT) + "/dash.new").c_str(), O_WRONLY | O_CREAT | O_TRUNC);
@@ -772,6 +788,7 @@ static SyncResult syncNow(bool progress) {
           char out[80];
           snprintf(out, sizeof out, "%u %u %u %s %s %s\n", n, count, current, left, right, refresh);
           dashOut.write(out, strlen(out));
+          dashLines++;
         }
       } else if (!strncmp(line, "show=", 5)) {
         int a = 0, b = 0;
@@ -799,7 +816,14 @@ static SyncResult syncNow(bool progress) {
     if (m) m.close();
   }
 
-  // Download what's missing, on the same connection.
+  if (!dashLines) {
+    // Nothing listed: never treat that as "delete everything on the card".
+    strlcpy(st.lastResult, "server sent nothing", sizeof st.lastResult);
+    delete client;
+    return SyncResult::NoServer;
+  }
+
+  // Download what's missing, on the same connection. POWER stops (the rest comes next time).
   std::sort(missing.begin(), missing.end());
   missing.erase(std::unique(missing.begin(), missing.end()), missing.end());  // a frame can be listed twice
   size_t failed = 0, done = 0;
@@ -809,10 +833,16 @@ static SyncResult syncNow(bool progress) {
     if (progress && missing.size() > 4 && done % 20 == 0) {
       char l1[48];
       snprintf(l1, sizeof l1, "%u of %u frames", (unsigned)done, (unsigned)missing.size());
-      messageScreen("Downloading", l1, "Everything the X4 can show is", "kept on its SD card.");
+      messageScreen("Downloading", l1, "Everything the X4 can show is", "kept on its SD card.",
+                    "POWER stops; the rest comes later.");
     }
     if (!downloadFrame(http, *client, key)) failed++;
     done++;
+    input.update();
+    if (input.isPressed(InputManager::BTN_POWER)) {
+      failed += missing.size() - done;
+      break;
+    }
     if (batteryPercent() > 0 && batteryPercent() < LOW_BATTERY_SYNC) break;  // finish next time
   }
   delete client;
@@ -846,12 +876,37 @@ static SyncResult syncNow(bool progress) {
 
 // Connects if needed, syncs, and shows what the server says to show now.
 static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
+  if (progress && WiFi.status() != WL_CONNECTED) messageScreen("Syncing", "Connecting to WiFi...");
   if (WiFi.status() != WL_CONNECTED && !wifiConnect(true)) {
     strlcpy(st.lastResult, "no WiFi", sizeof st.lastResult);
     return SyncResult::NoServer;
   }
   rememberWifi();
-  const SyncResult r = syncNow(progress);
+  if (progress) messageScreen("Syncing", "Asking the server what changed...");
+  SyncResult r = syncNow(progress);
+  // A first sync: the server may need minutes to draw everything. Wait where someone is
+  // looking (up to 10 minutes, POWER cancels); a timed wake just tries again next time.
+  const uint32_t waitStart = millis();
+  while (r == SyncResult::Building && progress && millis() - waitStart < 10 * 60 * 1000UL) {
+    messageScreen("Preparing your dashboards", "The server is drawing every frame", "for the SD card:", buildingText,
+                  "POWER cancels.");
+    const uint32_t t = millis();
+    bool cancel = false;
+    while (millis() - t < 10000 && !cancel) {
+      input.update();
+      cancel = input.wasPressed(InputManager::BTN_POWER);
+      delay(20);
+    }
+    if (cancel) {
+      freeink::PowerManager::waitForPowerButtonRelease();
+      input.update();
+      if (!showItem(st.dash, st.item, EInkDisplay::HALF_REFRESH, liveBadge, false))
+        messageScreen("Sync cancelled", "Nothing on the SD card yet.", "Menu (POWER) > Sync now", "to try again.");
+      return SyncResult::Cancelled;
+    }
+    r = syncNow(progress);
+  }
+  if (r == SyncResult::Building) return SyncResult::NoServer;  // try again later
   if (r == SyncResult::Rejected) {
     messageScreen("Not authorised", "The server rejected this", "device token.", "Menu > WiFi setup", "to change it.");
     return r;
