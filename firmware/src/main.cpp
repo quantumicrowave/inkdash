@@ -111,8 +111,10 @@ struct RtcState {
   bool onScreenIsDash;  // false when a menu/error screen is showing
   uint32_t nextSyncAt;  // epoch: when to turn WiFi on again (the server says; 0 = at the next wake)
   uint32_t holdS;       // how long a dashboard picked on the X4 stays before the plan takes over
+  uint32_t clockSetAt;  // epoch when the server last set the clock
+  float clockRate;      // real seconds per second of the X4's sleep clock (measured between syncs)
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D08;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D09;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -136,12 +138,32 @@ static void resetState() {
   st.grayDelayS = 3;
   st.chosenDash = -1;
   st.holdS = 1800;
+  st.clockRate = 1.0f;
 }
 
-static uint32_t nowEpoch() {
+// The clock runs on through deep sleep, but on the chip's own RC oscillator, which can be
+// off by a percent or more: hours of sleep can leave it minutes out. Each sync measures
+// how far it ran off since the last one, and the time and sleep lengths are corrected.
+static uint32_t rawEpoch() {
   struct timeval tv;
   gettimeofday(&tv, nullptr);
   return tv.tv_sec > 1600000000 ? static_cast<uint32_t>(tv.tv_sec) : 0;  // 0 until the first sync set the clock
+}
+static float clockRate() { return st.clockRate > 0.9f && st.clockRate < 1.1f ? st.clockRate : 1.0f; }
+static uint32_t nowEpoch() {
+  const uint32_t raw = rawEpoch();
+  if (!raw || !st.clockSetAt || raw < st.clockSetAt) return raw;
+  return st.clockSetAt + static_cast<uint32_t>((raw - st.clockSetAt) * clockRate());
+}
+static void setClock(uint32_t real) {
+  const uint32_t raw = rawEpoch();
+  if (raw && st.clockSetAt && raw > st.clockSetAt + 3600) {  // over an hour: enough to measure
+    const float measured = float(real - st.clockSetAt) / float(raw - st.clockSetAt);
+    if (measured > 0.9f && measured < 1.1f) st.clockRate = st.clockRate > 0.9f ? (st.clockRate + measured) / 2 : measured;
+  }
+  struct timeval tv = {static_cast<time_t>(real), 0};
+  settimeofday(&tv, nullptr);
+  st.clockSetAt = real;
 }
 
 // ---- the SD card: every frame the X4 can show -----------------------------------
@@ -946,8 +968,8 @@ static SyncResult syncNow(bool progress) {
         sscanf(line + 5, "%d %d", &a, &b);
         showDash = a, showItemNo = b;
       } else if (!strncmp(line, "now=", 4)) {
-        struct timeval tv = {static_cast<time_t>(strtoul(line + 4, nullptr, 10)), 0};
-        if (tv.tv_sec > 1600000000) settimeofday(&tv, nullptr);
+        const uint32_t real = strtoul(line + 4, nullptr, 10);
+        if (real > 1600000000) setClock(real);
       } else if (!strncmp(line, "sleep=", 6)) {
         const long v = atol(line + 6);
         if (v > 0) st.sleepS = constrain(v, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
@@ -1041,10 +1063,10 @@ static SyncResult syncNow(bool progress) {
 static void logSync(const char* why, SyncResult r, uint32_t t0, uint32_t wifiMs) {
   static const char* const NAMES[] = {"ok", "no server", "token rejected", "partial", "server still preparing",
                                       "cancelled"};
-  char l[160];
-  snprintf(l, sizeof l, "%s: %s (%s), wifi %.1f s, manifest %.1f s, %u new frames, %u failed, %.1f s, battery %u%%",
+  char l[200];
+  snprintf(l, sizeof l, "%s: %s (%s), wifi %.1f s, manifest %.1f s, %u new frames, %u failed, %.1f s, battery %u%%, clock x%.4f",
            why, NAMES[(int)r], st.lastResult, wifiMs / 1000.0, syncManifestMs / 1000.0, (unsigned)syncDownloaded,
-           (unsigned)syncFailed, (millis() - t0) / 1000.0, (unsigned)batteryPercent());
+           (unsigned)syncFailed, (millis() - t0) / 1000.0, (unsigned)batteryPercent(), clockRate());
   appendLog(l);
 }
 
@@ -1120,7 +1142,8 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
   gpio_set_level(BATTERY_LATCH, 1);
   gpio_hold_en(BATTERY_LATCH);
 
-  if (seconds > 0) esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);
+  // `seconds` of real time: the sleep timer runs on the same drifting clock
+  if (seconds > 0) esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds / clockRate() * 1e6));
   freeink::PowerManager::armPowerButtonWakeup();
   freeink::PowerManager::deepSleep();
 }

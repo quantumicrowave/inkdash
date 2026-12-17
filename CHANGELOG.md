@@ -4,6 +4,7 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
+- The X4 measures how far its sleep clock drifts between syncs (it runs on the chip's RC oscillator) and corrects both the time and its sleep lengths, so highlights and artworks change on time even late in a long sync interval. The wake log shows the measured rate.
 - X4 corner: icons only, no words. Moon asleep, eye awake, a WiFi icon while connected, "!" when what you pressed for isn't on the card (or the button is empty). Being offline is how it normally works now, so it is no longer flagged.
 - The X4 turns WiFi on only every few hours ("Sync every", 3 h by default, in Settings and the device menu; it replaces "Refresh every" minutes) and just after midnight for the new day. Each sync brings a plan of when highlights and artworks change and when the schedule switches dashboards; timed wakes in between follow it from the SD card without WiFi, which is where most of the battery went. Quiet hours mean no wakes at all. Dashboards no longer have their own refresh interval.
 - The X4 keeps a short log of its syncs and timed wakes in its internal flash (when, WiFi time, how long the server took, frames downloaded or failed, what it showed, battery) and sends it with each sync; the Device tab shows it, newest first, in your timezone.
