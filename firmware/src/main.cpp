@@ -923,8 +923,13 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
-  if (st.quickOnScreen) showFrame(st.curKey, EInkDisplay::HALF_REFRESH, Status::Asleep, String());  // sleep in 4 grays
-  else drawStatus(Status::Asleep);
+  if (st.quickOnScreen || (!st.onScreenIsDash && st.curKey[0])) {
+    // in 4 grays, and never asleep on top of the menu or a message: back to the dashboard
+    showFrame(st.curKey, st.onScreenIsDash ? EInkDisplay::HALF_REFRESH : EInkDisplay::FULL_REFRESH, Status::Asleep,
+              String());
+  } else {
+    drawStatus(Status::Asleep);
+  }
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
 
@@ -1643,23 +1648,9 @@ static int16_t stepItem(const DashInfo& d, int16_t k, int8_t dir) {
 // once and shown in quick black and white; the frame turns 4-gray when the buttons rest.
 // The choice is remembered and told to the server at the next sync.
 static void interactive(bool wokeByPower) {
-  // The press that woke us is still in progress: a long hold opens the menu.
-  if (wokeByPower) {
-    const uint32_t t0 = millis();
-    bool menuHold = false;
-    while (input.isPowerButtonPhysicallyPressed()) {
-      if (millis() - t0 > LONG_PRESS_MS) {
-        menuHold = true;
-        break;
-      }
-      delay(10);
-    }
-    if (menuHold) {
-      const bool sleep = runMenu();
-      freeink::PowerManager::waitForPowerButtonRelease();
-      if (sleep) return;
-    }
-  }
+  // The press that woke us only wakes: let it go before reading buttons, so it isn't
+  // also taken as "open the menu" (short) or "sleep again" (long).
+  if (wokeByPower) freeink::PowerManager::waitForPowerButtonRelease();
   input.update();
   if (!loadDashInfo()) {  // nothing on the card yet: the first sync
     liveBadge = Status::Awake;

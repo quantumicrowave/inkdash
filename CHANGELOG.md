@@ -2,6 +2,12 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- Readwise: Reader is no longer used anywhere. Current book, reading sessions and the streak come only from the Readwise Books API, highlights from the Readwise highlights API. A Books API problem now shows as an error instead of quietly switching to Reader data.
+- Reading sessions show words and words per minute whenever the position moved: the Books API has no reading-speed figure, so it's estimated from how far you got times the edition's word count, or its page count at 275 words a page (marked ≈) when the word count is missing.
+- X4: sleeping from the menu (long POWER) no longer leaves the menu on screen; the dashboard comes back with the moon. Waking with POWER only wakes: holding it while waking no longer opens the menu, so a long press never looks like "it went to settings".
+
 ## [1.7.1] - 2026-12-17
 
 - Fix: the X4's first sync after updating to 1.7.0 could leave it stuck on the "Updating" screen. The server drew every frame (hundreds, with a full highlight pool) before answering, so the X4 gave up waiting; the drawing also kept the server from answering anything else. The server now draws in the background and off its main loop, answers within 15 seconds, and tells the X4 how far it has got.

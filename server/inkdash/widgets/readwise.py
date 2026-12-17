@@ -1,4 +1,4 @@
-"""Readwise and Readwise Reader: highlights, last book + recap, reading streak.
+"""Readwise (highlights) and Readwise Books (books, sessions, stats): highlights, last book + recap, reading streak.
 
 Highlights are mirrored locally (/config/data/state/readwise.json) through the
 export API, incrementally, so a random or favourite highlight never needs a
@@ -290,15 +290,11 @@ class ReadwiseBook(Widget):
     name = "readwise_book"
     side_buttons = "previous / next book"
     title = "Last book + recap"
-    description = ("The book you most recently read: cover, progress, last session and a recap. From the Readwise "
-                   "Books API (your reading sessions; recap = the book's publisher summary, or your review), else "
-                   "Readwise Reader, else Readwise highlights. Side buttons go back through recent books.")
+    description = ("The book you most recently read in Readwise Books: cover, progress, last session and a recap "
+                   "(the book's publisher summary, or your review). Side buttons go back through recent books.")
     options = {
-        "source": {"default": "auto", "help": "auto | books | reader | readwise (auto tries them in that order)"},
-        "recap": {"default": "summary", "help": "Readwise Books: summary (publisher description) | review (yours, "
+        "recap": {"default": "summary", "help": "summary (publisher description) | review (yours, "
                                                 "falls back to summary)"},
-        "categories": {"default": ["epub", "pdf"], "type": "list", "help": "Reader categories counted as books."},
-        "recap_highlights": {"default": 3, "type": "int", "help": "Highlights used as the recap for Readwise books."},
         "books": {"default": 5, "type": "int", "help": "How many recent books the side buttons step through."},
     }
     secrets = ["readwise_token"]
@@ -306,38 +302,6 @@ class ReadwiseBook(Widget):
 
     def cache_key(self, ctx):
         return str(ctx.page)
-
-    async def _reader_books(self, ctx):
-        after = (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()
-        docs, cursor = [], None
-        for cat in self.opts["categories"]:
-            cursor = None
-            for _ in range(5):
-                params = {"category": cat, "updatedAfter": after}
-                if cursor:
-                    params["pageCursor"] = cursor
-                r = await ctx.http.json(f"{API}/v3/list/", params=params, headers=_auth(ctx), ttl=1800)
-                docs += [d for d in r.get("results", []) if d.get("last_opened_at") and not d.get("parent_id")]
-                cursor = r.get("nextPageCursor")
-                if not cursor:
-                    break
-        docs.sort(key=lambda d: d["last_opened_at"], reverse=True)
-        return [{"title": d.get("title"), "author": d.get("author"), "recap": d.get("summary") or "",
-                 "progress": d.get("reading_progress"), "cover": d.get("image_url"),
-                 "when": d.get("last_opened_at"), "words": d.get("word_count"), "kind": "reader"} for d in docs[:30]]
-
-    async def _readwise_books(self, ctx):
-        st = await sync_mirror(ctx)
-        books = []
-        for bid, b in st.get("books", {}).items():
-            if b.get("category") != "books" or not b.get("h"):
-                continue
-            hs = sorted(b["h"].values(), key=lambda h: h.get("at") or "", reverse=True)
-            books.append({"title": b.get("title"), "author": b.get("author"), "cover": b.get("cover"),
-                          "when": hs[0].get("at"), "kind": "readwise", "count": len(hs),
-                          "recap_items": [h["text"] for h in hs[: int(self.opts["recap_highlights"])]]})
-        books.sort(key=lambda b: b["when"] or "", reverse=True)
-        return books[:30]
 
     async def _bookwise_books(self, ctx):
         st = await bookwise.sync_sessions(ctx)
@@ -373,18 +337,7 @@ class ReadwiseBook(Widget):
         return out
 
     async def fetch(self, ctx):
-        src = self.opts["source"]
-        books = []
-        if src in ("auto", "books"):
-            try:
-                books = await self._bookwise_books(ctx)
-            except Exception:
-                if src == "books":
-                    raise
-        if not books and src in ("auto", "reader"):
-            books = await self._reader_books(ctx)
-        if not books and src in ("auto", "readwise"):
-            books = await self._readwise_books(ctx)
+        books = await self._bookwise_books(ctx)
         books = books[:max(1, int(self.opts["books"] or 5))]
         if not books:
             return {"books": []}
@@ -397,7 +350,7 @@ class ReadwiseBook(Widget):
 
     def draw(self, c, data, ctx):
         if not data["books"]:
-            c.error("No books", "Nothing opened in Reader or highlighted in Readwise yet.")
+            c.error("No books", "Read something in Readwise Books and it will show up here.")
             return
         b = data["books"][data["index"]]
         img = open_image(data.get("cover"))
@@ -417,7 +370,7 @@ class ReadwiseBook(Widget):
         if b.get("author"):
             c.text((x, y), b["author"], size=16, max_width=tw)
             y += 26
-        if b["kind"] in ("reader", "books") and b.get("progress") is not None:
+        if b["kind"] == "books" and b.get("progress") is not None:
             pct = b["progress"]
             c.rect((x, y + 4, tw, 12), radius=6)
             c.gray((x + 2, y + 6, max(2, (tw - 4) * pct), 8), 1.0, radius=4)
@@ -458,7 +411,7 @@ class ReadwiseBook(Widget):
         if b.get("author"):
             c.text((x, y), b["author"], size=17, max_width=tw)
             y += 28
-        if b["kind"] in ("reader", "books") and b.get("progress") is not None:
+        if b["kind"] == "books" and b.get("progress") is not None:
             pct = b["progress"]
             bar_w = tw * 0.55
             c.rect((x, y + 3, bar_w, 12), radius=6)
@@ -491,6 +444,8 @@ class ReadingSession(Widget):
     side_buttons = "earlier / later reading sessions"
     title = "Last reading session"
     description = ("Your most recent Readwise Books session: the book, when and how long you read, how far you got, "
+                   "words and words per minute (estimated: how far you got times the edition's word count, or its "
+                   "pages at 275 words each; the Books API has no reading-speed figure), "
                    "and a recap made of the passages you highlighted during that session. (The Books API doesn't "
                    "expose the in-app AI recap, so your highlights stand in for it; with none, the book's own "
                    "summary is shown.) Side buttons step back through earlier sessions.")
@@ -559,6 +514,8 @@ class ReadingSession(Widget):
                      "status": book.get("status")},
             "highlights": hl, "latest_highlight": latest, "cover": cover, "index": i,
             "words": words, "wpm": round(words / minutes) if words and minutes >= 1 else None,
+            # no word count for this edition: estimated from its pages
+            "approx": not ((book.get("product") or {}).get("word_count")),
         }
 
     def draw(self, c, data, ctx):
@@ -595,10 +552,11 @@ class ReadingSession(Widget):
             stats.append(f"{p0:.{nd}f}% → {p1:.{nd}f}%")
         elif sess.get("page_at_start") is not None and sess.get("page_at_end") is not None:
             stats.append(f"p. {sess['page_at_start']} → {sess['page_at_end']}")
+        approx = "≈" if data.get("approx") else ""
         if data.get("words"):
-            stats.append(f"{data['words']:,} words")
+            stats.append(f"{approx}{data['words']:,} words")
         if data.get("wpm"):
-            stats.append(f"{data['wpm']} wpm")
+            stats.append(f"{approx}{data['wpm']} wpm")
         n_hl = len(data["highlights"]) or (sess.get("total_highlights") or 0)
         if n_hl:
             stats.append(f"{n_hl} highlight{'s' if n_hl != 1 else ''}")
@@ -679,48 +637,14 @@ def _ago(iso: str, now: datetime) -> str:
 
 # ---------------------------------------------------------------- reading streak
 
-async def snapshot_reader_progress(ctx) -> None:
-    """Credits words read by diffing Reader's reading_progress between polls."""
-    st = ctx.state("reading")
-    snaps = st.setdefault("reader_snapshots", {})
-    first_run = not st.get("reader_polled_at")
-    after = st.get("reader_polled_at") or (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-    started = datetime.now(timezone.utc).isoformat()
-    cursor, docs = None, []
-    for _ in range(5):
-        params = {"updatedAfter": after}
-        if cursor:
-            params["pageCursor"] = cursor
-        r = await ctx.http.json(f"{API}/v3/list/", params=params, headers=_auth(ctx))
-        docs += r.get("results", [])
-        cursor = r.get("nextPageCursor")
-        if not cursor:
-            break
-    days = st.setdefault("days", {})
-    for d in docs:
-        if d.get("parent_id") or not d.get("word_count") or d.get("reading_progress") is None:
-            continue
-        prev = snaps.get(d["id"])
-        p = float(d["reading_progress"])
-        snaps[d["id"]] = p
-        if first_run or prev is None or p <= prev:
-            continue
-        when = d.get("last_opened_at") or d.get("updated_at")
-        day = datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(ctx.tz).date().isoformat()
-        days[day] = days.get(day, 0) + int((p - prev) * d["word_count"])
-    st["reader_polled_at"] = started
-    st.save()
-
-
 @register
 class ReadingStreak(Widget):
     name = "reading_streak"
     title = "Reading streak"
     description = ("Calendar of the last few weeks of reading (any day with a session is shaded, darker for more), "
                    "your current streak and this year's book goal. From the Readwise Books API: words per day are estimated from each session's start "
-                   "and end position times the book's word count; minutes and XP come straight from its stats. "
-                   "Without Readwise Books it falls back to "
-                   "Reader progress, then to highlights per day.")
+                   "and end position times the book's length; minutes and XP come straight from its stats. "
+                   "The highlights metric counts Readwise highlights per day instead.")
     options = {
         "metric": {"default": "minutes", "help": "What shades a day: minutes | words | xp | sessions | highlights | auto"},
         "layout": {"default": "heatmap", "help": "heatmap (weeks across, like GitHub) | calendar (month grid with day numbers)"},
@@ -728,8 +652,6 @@ class ReadingStreak(Widget):
         "thresholds": {"default": None, "type": "list",
                        "help": "Four lower bounds for the shades, e.g. [1, 2000, 6000, 12000] words."},
         "show_goal": {"default": True, "type": "bool", "help": "Books finished this year vs. your goal."},
-        "reader": {"default": False, "type": "bool",
-                   "help": "Also count words from Readwise Reader progress (if you read in Reader)."},
     }
     secrets = ["readwise_token"]
     ttl = 1800
@@ -740,22 +662,11 @@ class ReadingStreak(Widget):
     async def fetch(self, ctx):
         series: dict[str, dict[str, int]] = {"words": {}, "minutes": {}, "xp": {}, "sessions": {}, "highlights": {}}
         goal = None
-        books_ok = False
-        try:
+        if self.opts["metric"] != "highlights":
             series |= await bookwise.daily_series(ctx)
-            books_ok = True
             if self.opts["show_goal"]:
                 goal = await bookwise.year_summary(ctx)
-        except Exception:
-            pass
-        if self.opts["reader"]:
-            try:
-                await snapshot_reader_progress(ctx)
-            except Exception:
-                pass
-        for day, n in ctx.state("reading").get("days", {}).items():  # Reader progress
-            series["words"][day] = series["words"].get(day, 0) + n
-        if self.opts["metric"] == "highlights" or (not books_ok and not series["words"]):
+        if self.opts["metric"] == "highlights":
             st = await sync_mirror(ctx)
             for h in all_highlights(st):
                 if h.get("at"):

@@ -103,17 +103,30 @@ async def year_summary(ctx) -> dict:
                                headers=_auth(ctx), ttl=1800)
 
 
-def session_words(s: dict, book: dict | None) -> int:
-    """Words read in one session, estimated from how far the position moved."""
+WORDS_PER_PAGE = 275  # a typical printed page, for editions without a word count
+
+
+def book_words(book: dict | None) -> tuple[int, bool]:
+    """(words in the edition, whether that is estimated from its page count)."""
     product = (book or {}).get("product") or {}
-    words = product.get("word_count") or 0
-    if not words:
-        return 0
+    if product.get("word_count"):
+        return int(product["word_count"]), False
+    pages = product.get("page_count") or (book or {}).get("manual_total_pages")
+    return (int(pages) * WORDS_PER_PAGE, True) if pages else (0, False)
+
+
+def session_words(s: dict, book: dict | None) -> int:
+    """Words read in one session: how far the position moved times the edition's length.
+    The Books API has no words-read figure of its own."""
+    words, _ = book_words(book)
+    product = (book or {}).get("product") or {}
     fmt = s.get("format")
-    if fmt == "ebook" and s.get("percent_at_end") is not None and s.get("percent_at_start") is not None:
+    if s.get("percent_at_end") is not None and s.get("percent_at_start") is not None:
         frac = s["percent_at_end"] - s["percent_at_start"]
-    elif fmt == "paper" and s.get("page_at_end") is not None and s.get("page_at_start") is not None:
+    elif s.get("page_at_end") is not None and s.get("page_at_start") is not None:
         pages = product.get("page_count") or (book or {}).get("manual_total_pages")
+        if not words and not pages:
+            return max(0, int((s["page_at_end"] - s["page_at_start"]) * WORDS_PER_PAGE))
         frac = (s["page_at_end"] - s["page_at_start"]) / pages if pages else 0
     elif fmt == "audiobook" and s.get("seconds_at_end") is not None and s.get("seconds_at_start") is not None:
         total = (book or {}).get("manual_total_seconds")
