@@ -48,7 +48,7 @@ def _vtuple(v: str) -> tuple:
 
 async def latest_release(cfg, http) -> dict:
     """Newest `firmware-v*` release of the configured repo (published by its GitHub Action)."""
-    repo = cfg.device.get("firmware_repo") or "quantumicrowave/xteink-dashboard"
+    repo = cfg.device.get("firmware_repo") or "quantumicrowave/inkdash"
     try:
         rels = await http.json(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 20},
                                headers={"Accept": "application/vnd.github+json"}, ttl=600)

@@ -67,7 +67,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "timezone": "Europe/Madrid",
         "manual_hold_minutes": 30,
         "firmware_auto_update": False,
-        "firmware_repo": "quantumicrowave/xteink-dashboard",
+        "firmware_repo": "quantumicrowave/inkdash",
     },
     "location": {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
     "units": "metric",

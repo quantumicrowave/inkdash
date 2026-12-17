@@ -5,15 +5,15 @@
 <Container version="2">
   <Name>inkdash</Name>
   <Repository>ghcr.io/quantumicrowave/inkdash:latest</Repository>
-  <Registry>https://github.com/quantumicrowave/xteink-dashboard/pkgs/container/inkdash</Registry>
+  <Registry>https://github.com/users/quantumicrowave/packages/container/package/inkdash</Registry>
   <Network>proxynet</Network>
   <Privileged>false</Privileged>
-  <Support>https://github.com/quantumicrowave/xteink-dashboard/issues</Support>
-  <Project>https://github.com/quantumicrowave/xteink-dashboard</Project>
+  <Support>https://github.com/quantumicrowave/inkdash/issues</Support>
+  <Project>https://github.com/quantumicrowave/inkdash</Project>
   <Overview>Server-rendered e-paper dashboards for the Xteink X4: Readwise, Readwise Books, Home Assistant, weather and art. Dashboards, schedule and device settings are edited in the web UI; widgets are plugins in /config/plugins.</Overview>
   <Category>Tools: HomeAutomation:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <Icon>https://raw.githubusercontent.com/quantumicrowave/xteink-dashboard/main/docs/icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/quantumicrowave/inkdash/main/docs/icon.png</Icon>
   <Config Name="Web UI / device port" Target="8080" Default="8080" Mode="tcp" Type="Port" Display="always" Required="true">8080</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/inkdash" Mode="rw" Type="Path" Display="always" Required="true">/mnt/user/appdata/inkdash</Config>
   <Config Name="TZ" Target="TZ" Default="Europe/Madrid" Type="Variable" Display="always" Required="false">Europe/Madrid</Config>

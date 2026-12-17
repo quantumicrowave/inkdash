@@ -8,7 +8,7 @@ device:
   timezone: Europe/Madrid
   manual_hold_minutes: 30       # after a button press, keep that dashboard this long before the schedule resumes
   firmware_auto_update: false
-  firmware_repo: quantumicrowave/xteink-dashboard
+  firmware_repo: quantumicrowave/inkdash
 location:
   name: Madrid
   latitude: 40.4168
