@@ -12,6 +12,7 @@ from ..plugins import Widget, register
 @register
 class Art(Widget):
     name = "art"
+    side_buttons = "previous / next artwork in the collection"
     title = "Artwork"
     description = ("Shows one artwork at a time from a collection you build on the Art tab (with per-artwork "
                    "crop, rotation, tone adjustments and dithering), a folder in /config/art, or a museum search. "

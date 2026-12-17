@@ -37,6 +37,8 @@ class Widget:
       secrets      names of secrets this widget needs (shown in the UI)
       source       id of the data source it belongs to (optional; you can also assign it
                    to one of your sources on the Data sources tab)
+      side_buttons what the side buttons do (it reads ctx.page), e.g. "earlier / later items";
+                   leave empty if they do nothing, and the UI hides that setting
     """
 
     name: str = ""
@@ -46,6 +48,7 @@ class Widget:
     ttl: int = 900
     secrets: list[str] = []
     source: str | None = None
+    side_buttons: str = ""  # what the side buttons do with this widget, e.g. "previous / next highlight"
 
     def __init__(self, opts: dict[str, Any] | None = None):
         self.opts = {k: v.get("default") for k, v in self.options.items()}
@@ -131,6 +134,9 @@ def _unload(path: str) -> None:
     _FILE_STATE.pop(path, None)
     PLUGIN_ERRORS.pop(path, None)
     sys.modules.pop(f"inkdash_plugin_{Path(path).stem}", None)
+    from . import sources
+
+    sources.forget_file(path)
     # a builtin that the plugin had overridden comes back
     load_builtins_if_missing()
 
@@ -159,6 +165,7 @@ def describe() -> list[dict[str, Any]]:
             "secrets": cls.secrets,
             "ttl": cls.ttl if isinstance(cls.ttl, int) else None,
             "origin": _ORIGIN.get(name, "builtin"),
+            "side_buttons": getattr(cls, "side_buttons", "") or "",
         })
     return out
 

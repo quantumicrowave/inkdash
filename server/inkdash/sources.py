@@ -51,10 +51,24 @@ def register_source(spec: dict[str, Any]) -> dict[str, Any]:
          "templates": {}, "origin": "plugin"} | copy.deepcopy(spec)
     if isinstance(s["templates"], list):  # names of bundled template files
         s["templates"] = {t: None for t in s["templates"]}
+    try:
+        from . import plugins
+
+        s["_file"] = plugins._current_origin  # the plugin file that registered it
+    except Exception:
+        s["_file"] = "builtin"
     SOURCES[sid] = s
     if sid not in _ORDER:
         _ORDER.append(sid)
     return s
+
+
+def forget_file(path: str) -> None:
+    """A plugin file was removed or changed: drop the sources it registered."""
+    for sid in [k for k, v in SOURCES.items() if v.get("_file") == path]:
+        SOURCES.pop(sid, None)
+        if sid in _ORDER:
+            _ORDER.remove(sid)
 
 
 # ---- sources ----------------------------------------------------------------------------
@@ -228,7 +242,7 @@ def variable_values(tpl: dict, given: dict | None) -> dict:
     return vals
 
 
-TEMPLATE_ONLY = ("source", "variables", "tags")
+TEMPLATE_ONLY = ("source", "variables", "tags", "portrait", "landscape")
 
 
 def resolve_dashboard(raw: dict, settings: dict) -> dict:
@@ -241,10 +255,17 @@ def resolve_dashboard(raw: dict, settings: dict) -> dict:
     if not t:
         raise ConfigError(f"template '{tid}' no longer exists; open the dashboard and save its layout to keep it")
     base = {k: v for k, v in t["data"].items() if k not in TEMPLATE_ONLY}
+    # dashboards that follow a template follow the X4's orientation too, with the
+    # template's portrait layout when it has one
+    orient = (settings.get("device") or {}).get("orientation", "landscape")
+    variant = t["data"].get("portrait" if orient.startswith("portrait") else "landscape")
+    if isinstance(variant, dict):
+        base |= variant
     base = substitute(base, variable_values(t["data"], raw.get("variables")))
     for k, v in raw.items():
-        if k not in ("template", "variables"):
+        if k not in ("template", "variables", "orientation", "colors", "grid", "style", "widgets"):
             base[k] = v
+    base["orientation"] = orient
     base["_template"] = tid
     base["_template_source"] = t["source"]
     base["_variables"] = variable_values(t["data"], raw.get("variables"))

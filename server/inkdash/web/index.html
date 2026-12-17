@@ -13,11 +13,31 @@
     --x4-body: #e9e6df; --x4-edge: #cfcabf; --x4-btn: #bdb8ad; --x4-btn-ink: #2a2a28;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
+    :root:not([data-theme="light"]) { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
       --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2a2a27;
-      --x4-body: #2b2b29; --x4-edge: #3c3b38; --x4-btn: #4a4945; --x4-btn-ink: #e8e6e0; }
-  }
+      --x4-body: #2b2b29; --x4-edge: #3c3b38; --x4-btn: #4a4945; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1); }
+  
+  :root[data-theme="dark"] { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
+      --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2a2a27;
+      --x4-body: #2b2b29; --x4-edge: #3c3b38; --x4-btn: #4a4945; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1); }
+}
   * { box-sizing: border-box; }
+  .menu-wrap { position: relative; }
+  .iconbtn { font-size: 18px; line-height: 1; padding: 7px 11px; }
+  .dropdown { position: absolute; right: 0; top: calc(100% + 6px); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 6px; min-width: 230px; z-index: 30; display: flex; flex-direction: column; }
+  .dropdown > button { border: none; text-align: left; padding: 8px 10px; border-radius: 8px; display: flex; flex-direction: column; }
+  .dropdown > button:hover { background: var(--chip); }
+  .dropdown > button .muted { font-size: 12px; }
+  .dd-sep { height: 1px; background: var(--line); margin: 6px 4px; }
+  .dd-label { font-size: 12px; color: var(--muted); padding: 2px 10px; }
+  .dd-seg { display: flex; gap: 4px; padding: 4px 6px; }
+  .dd-seg button { flex: 1; padding: 5px 0; font-size: 13px; }
+  .dd-seg button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .small-dlg { max-width: 520px !important; margin-top: 12vh !important; }
+  .dlg-body { margin-top: 10px; }
+  .dlg-body p { margin: 0 0 8px; }
+  a { color: var(--accent); }
   [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg);
     color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
@@ -144,7 +164,9 @@
   .src { display: flex; flex-direction: column; gap: 12px; }
   .src-head { display: flex; align-items: center; gap: 12px; }
   .src-head img { width: 34px; height: 34px; }
-  @media (prefers-color-scheme: dark) { .src-head img { filter: invert(1); } }
+  .src-head img { filter: var(--icon-filter, none); }
+  .choice { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .danger-fill { background: var(--bad) !important; border-color: var(--bad) !important; color: #fff !important; }
   .card.off .src-body { opacity: .55; }
   .src-card .src-head { cursor: pointer; }
   .src-card .src-body { display: none; }
@@ -159,6 +181,7 @@
   .lib-group { margin-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   .vtable td, .vtable th { border: none; padding: 3px 4px 3px 0; }
   .vtable input { min-width: 120px; }
+  .upload-drop { margin-top: 12px; padding: 22px; border: 2px dashed var(--line); border-radius: 12px; }
   .art-side { display: flex; flex-direction: column; gap: 8px; }
   .side-h { font-weight: 700; font-size: 15px; }
   .art-side .vlist button { border-radius: 10px; padding: 9px 12px; }
@@ -196,7 +219,16 @@
   <span id="chip-showing" class="chip" hidden></span>
   <span id="chip-plugins" class="chip bad" hidden></span>
   <span class="grow"></span>
-  <button id="btn-refresh" title="Throw away cached data and fetch everything again">Refetch data</button>
+  <div class="menu-wrap"><button id="menu-btn" class="iconbtn" title="Menu" aria-haspopup="true">☰</button>
+    <div id="menu" class="dropdown" hidden>
+      <button data-m="refetch">Refetch all data<span class="muted">throw away cached data</span></button>
+      <div class="dd-sep"></div>
+      <div class="dd-label">Theme</div>
+      <div class="dd-seg"><button data-theme-set="auto">Auto</button><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div>
+      <div class="dd-sep"></div>
+      <button data-m="logs">Logs</button>
+      <button data-m="about">About inkdash</button>
+    </div></div>
 </header>
 <main>
   <section id="left">
@@ -224,6 +256,7 @@
       <button data-tab="dashboards" class="active">Dashboards</button>
       <button data-tab="sources">Data sources</button>
       <button data-tab="devtab">Device</button>
+      <button data-tab="settings">Settings</button>
     </nav>
 
     <!-- ============================================== dashboards -->
@@ -247,13 +280,12 @@
       </div>
 
       <div id="lib-view" class="card" hidden>
-        <div class="row"><h2 class="grow">Your dashboards</h2><button id="lib-new">New blank dashboard</button></div>
-        <p class="help">Drawn by you, or made from a template and then changed. Newest first.</p>
+        <div class="row"><h2 class="grow">Your dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
+        <p class="help">Dashboards you drew or changed. One made from a template and left as it is lives on its button only.</p>
         <div id="lib-own"></div>
-        <h2 style="margin-top:22px">From templates</h2>
-        <p class="help">These follow their template: change their settings here, the layout lives with the template (Data sources).</p>
+        <h2 style="margin-top:22px">Your templates</h2>
+        <p class="help">Templates you wrote or saved from a dashboard; each also shows under its data source.</p>
         <div id="lib-tpl"></div>
-        <div id="lib-hidden" class="help" style="margin-top:14px"></div>
       </div>
 
       <div id="dash-pane" class="card" hidden>
@@ -264,10 +296,9 @@
         <div id="vars" style="margin-top:12px"></div>
         <div class="grid2" style="margin-top:12px">
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
-          <div class="field"><label class="f">Side buttons</label>
+          <div class="field" id="side-field"><label class="f">Side buttons</label>
             <div class="inline"><select id="m-left" title="Left side button"></select><select id="m-right" title="Right side button"></select></div>
-            <div class="help">What the two side buttons do here. Highlights and artworks also change on their own.</div></div>
-          <div class="field"><label class="f">Colours</label><select id="m-colors"><option value="">Device default</option><option value="4">4 grays</option><option value="2">Black and white (faster buttons)</option></select></div>
+            <div class="help" id="side-help"></div></div>
           <div class="field"><label class="f">Refresh every</label><div class="inline"><input type="number" id="m-refresh" placeholder="device default" min="5"><span class="muted" style="flex:0">min</span></div></div>
         </div>
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
@@ -294,6 +325,10 @@
           <h3>Add your own data source</h3>
           <p class="help">For your plugins (<code>/config/plugins</code>): give it a name, its keys (API tokens and the like, read with <code>ctx.secret("name")</code>), the widgets it provides, and templates.</p>
           <div class="inline" style="max-width:520px"><input type="text" id="src-new-name" placeholder="e.g. Plants"><button id="src-new" style="flex:0">Add</button></div>
+          <h3 style="margin-top:18px">Plugin files</h3>
+          <p class="help">Widgets written in Python, kept in <code>/config/plugins</code>. Start from <code>_example_plugin.py</code> there; it can also register a data source of its own.</p>
+          <div id="plugin-list"></div>
+          <div class="row" style="margin-top:8px"><input type="file" id="plugin-file" accept=".py" style="width:auto"><button id="plugin-up">Upload plugin</button><span id="plugin-msg"></span></div>
         </div>
       </div>
       <div id="art-panel" hidden>
@@ -305,9 +340,6 @@
             <div class="inline"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
             <div class="side-h" style="margin-top:18px">Add artworks</div>
             <div class="vlist" id="art-src-list"></div>
-            <div class="inline" id="art-search-row"><input type="search" id="art-q" placeholder="search"><button id="art-go" style="flex:0">go</button></div>
-            <div id="art-upload-row" hidden><input type="file" id="art-upload" accept="image/*" style="width:100%"></div>
-            <div class="help" id="art-src-note">Search for new artworks</div>
           </aside>
           <div id="art-main">
             <div id="col-view">
@@ -317,7 +349,9 @@
             </div>
             <div id="res-view" hidden>
               <div class="row"><h2 class="grow" id="res-title"></h2><button class="small" id="res-close"></button></div>
-              <p class="help">Click a result to preview and adjust it before adding it to <b id="art-target"></b>.</p>
+              <div class="row" id="art-search-row" style="margin-top:10px"><input type="search" id="art-q" placeholder="Artist, title, subject…" style="max-width:420px"><button class="primary" id="art-go">Search</button></div>
+              <div id="art-upload-row" class="upload-drop" hidden><input type="file" id="art-upload" accept="image/*"><div class="help">A JPEG or PNG from your computer. It's kept in /config/art/uploads.</div></div>
+              <p class="help"><span id="art-src-note"></span> Click a result to preview and adjust it before adding it to <b id="art-target"></b>.</p>
               <div class="cards results" id="art-results"></div>
             </div>
           </div>
@@ -325,7 +359,7 @@
       </div>
     </div>
     <!-- ============================================== device -->
-    <div class="tab" id="devtab">
+    <div class="tab" id="settings">
       <div class="grid2">
         <div class="card">
           <h3>Display</h3>
@@ -344,7 +378,7 @@
           <h3>Refreshing</h3>
           <div class="field" style="margin-top:10px"><label class="f">Refresh every</label>
             <div class="inline"><input type="number" id="s-refresh" min="5" max="1440"><span class="muted">minutes</span></div>
-            <div class="help">Lined up with the clock. Dashboards can override it.</div></div>
+            <div class="help">Lined up with the clock. A dashboard can set its own.</div></div>
           <div class="field"><label class="f">Quiet hours (no timed refreshes)</label>
             <div class="inline"><input type="time" id="s-quiet-from"><span class="muted" style="flex:0">to</span><input type="time" id="s-quiet-to"></div>
             <label class="muted"><input type="checkbox" id="s-quiet-off"> none</label></div>
@@ -367,7 +401,10 @@
         <table id="rules"></table>
         <div class="row" style="margin-top:10px"><button id="add-rule">Add rule</button><span class="grow"></span><span class="muted" id="sched-now"></span></div>
       </div>
-      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save device settings</button></div>
+      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save settings</button></div>
+    </div>
+
+    <div class="tab" id="devtab">
       <div class="grid2">
         <div class="card">
           <h3>Firmware</h3>
@@ -393,12 +430,29 @@
             <div class="help">Exactly as you open this page, including https:// behind SWAG. A LAN address is faster (less battery).</div></div>
           <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
           <button id="new-token">Generate a new token</button>
-          <details style="margin-top:10px"><summary class="muted">Push reading data from elsewhere</summary><pre id="ingest-example"></pre></details>
         </div>
       </div>
     </div>
   </section>
 </main>
+
+<!-- ============================================== dialogs, logs, about -->
+<div id="dlg" class="modal"><div class="dialog small-dlg">
+  <h2 id="dlg-title"></h2><div id="dlg-body" class="dlg-body"></div>
+  <div class="row" style="margin-top:16px"><span class="grow"></span><button id="dlg-cancel">Cancel</button><button class="primary" id="dlg-ok">OK</button></div>
+</div></div>
+<div id="logs" class="modal"><div class="dialog" style="max-width:1100px">
+  <div class="row"><h2 class="grow">Logs</h2><select id="log-level" style="width:auto"><option value="">Everything</option><option value="warning">Warnings</option><option value="error">Errors</option></select>
+    <label class="muted"><input type="checkbox" id="log-follow" checked> follow</label><button id="logs-close">Close</button></div>
+  <pre id="log-text" style="height:65vh;margin-top:12px;white-space:pre-wrap"></pre>
+</div></div>
+<div id="about" class="modal"><div class="dialog small-dlg">
+  <div class="row"><img src="/icon.png" alt="" style="width:44px"><div class="grow"><h2>inkdash</h2><div class="muted" id="about-ver"></div></div><button id="about-close">Close</button></div>
+  <table id="about-table" style="margin-top:12px"></table>
+  <p class="help">Server-rendered dashboards for the Xteink X4. Open source:
+    <a id="about-repo" target="_blank" rel="noopener"></a> (<a id="about-changes" target="_blank" rel="noopener">changelog</a>).
+    Fonts: Inter and Literata (SIL OFL). Icons: Material Design Icons (Pictogrammers Free License).</p>
+</div></div>
 
 <!-- ============================================== template editor -->
 <div id="tmodal" class="modal"><div class="dialog" style="max-width:900px">
@@ -480,12 +534,74 @@ async function setSlots(mut) {
   await loadStatus();
 }
 
+// ------------------------------------------------------------------ dialogs (in the page: browsers can block their own)
+function dialog({ title, body = "", ok = "OK", cancel = "Cancel", danger = false, input = null, choices = null, value = null }) {
+  return new Promise(resolve => {
+    $("#dlg-title").textContent = title;
+    let html = body ? `<p class="muted">${esc(body)}</p>` : "";
+    if (input !== null) html += `<input type="text" id="dlg-input" value="${esc(input)}">`;
+    if (choices) html += `<div class="vlist">${choices.map(([v, l]) => `<label class="choice"><input type="radio" name="dlg-c" value="${esc(v)}" ${v === value ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>`;
+    $("#dlg-body").innerHTML = html;
+    $("#dlg-ok").textContent = ok; $("#dlg-ok").className = danger ? "primary danger-fill" : "primary";
+    $("#dlg-cancel").hidden = cancel === null; $("#dlg-cancel").textContent = cancel || "";
+    const done = v => { $("#dlg").classList.remove("open"); document.removeEventListener("keydown", key); resolve(v); };
+    const val = () => input !== null ? $("#dlg-input").value : choices ? ($("input[name=dlg-c]:checked")?.value ?? null) : true;
+    const key = e => { if (e.key === "Escape") done(input !== null || choices ? null : false); if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") done(val()); };
+    $("#dlg-ok").onclick = () => done(val());
+    $("#dlg-cancel").onclick = () => done(input !== null || choices ? null : false);
+    document.addEventListener("keydown", key);
+    $("#dlg").classList.add("open");
+    setTimeout(() => ($("#dlg-input") || $("#dlg-ok")).focus(), 30);
+  });
+}
+const ask = (title, o = {}) => dialog({ title, ...o });
+const askText = (title, value) => dialog({ title, input: value, ok: "Save" });
+const choose = (title, body, choices, value, ok = "OK") => dialog({ title, body, choices, value, ok });
+const tell = (title, body) => dialog({ title, body, cancel: null });
+
+// ------------------------------------------------------------------ corner menu: refetch, theme, logs, about
+$("#menu-btn").onclick = e => { e.stopPropagation(); $("#menu").hidden = !$("#menu").hidden; };
+document.addEventListener("click", e => { if (!e.target.closest(".menu-wrap")) $("#menu").hidden = true; });
+function applyTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = t;
+  $$("[data-theme-set]").forEach(b => b.classList.toggle("on", b.dataset.themeSet === t));
+}
+let theme = "auto"; try { theme = localStorage.getItem("inkdash-theme") || "auto"; } catch (e) {}
+applyTheme(theme);
+$$("[data-theme-set]").forEach(b => b.onclick = () => { applyTheme(b.dataset.themeSet); try { localStorage.setItem("inkdash-theme", b.dataset.themeSet); } catch (e) {} });
+$$("[data-m]").forEach(b => b.onclick = async () => {
+  $("#menu").hidden = true;
+  if (b.dataset.m === "refetch") { await json("/api/refresh-data", { method: "POST" }); setTimeout(refreshPreview, 1500); }
+  if (b.dataset.m === "logs") openLogs();
+  if (b.dataset.m === "about") openAbout();
+});
+async function loadLogs() {
+  const t = await (await api(`/api/logs?lines=600&level=${$("#log-level").value}`)).text();
+  const el = $("#log-text"); el.textContent = t || "Nothing logged yet.";
+  if ($("#log-follow").checked) el.scrollTop = el.scrollHeight;
+}
+function openLogs() { $("#logs").classList.add("open"); loadLogs(); clearInterval(S.logTimer); S.logTimer = setInterval(() => $("#logs").classList.contains("open") ? loadLogs() : clearInterval(S.logTimer), 3000); }
+$("#log-level").onchange = loadLogs;
+$("#logs-close").onclick = () => $("#logs").classList.remove("open");
+async function openAbout() {
+  const a = await json("/api/about");
+  $("#about-ver").textContent = `Version ${a.version}`;
+  const rows = [["Server", a.version], ["X4 firmware", a.device_firmware || "not seen yet"], ["Firmware offered", a.firmware_offered || "none"],
+    ["Dashboards", a.dashboards], ["Widgets", a.widgets], ["Config folder", a.config_dir], ["Python", a.python]];
+  $("#about-table").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join("");
+  const repo = `https://github.com/${a.repo || "quantumicrowave/inkdash"}`;
+  $("#about-repo").href = repo; $("#about-repo").textContent = repo.replace("https://", "");
+  $("#about-changes").href = repo + "/blob/main/CHANGELOG.md";
+  $("#about").classList.add("open");
+}
+$("#about-close").onclick = () => $("#about").classList.remove("open");
+
 // ------------------------------------------------------------------ tabs
 $$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 function openTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
-  ({ dashboards: renderDashboards, sources: loadSources, devtab: loadDevice })[t]?.();
+  ({ dashboards: renderDashboards, sources: loadSources, devtab: loadDevice, settings: loadDevice })[t]?.();
 }
 function showTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
@@ -521,7 +637,23 @@ function layoutX4() {
   });
 }
 $$("[data-front]").forEach(b => b.onclick = async () => { showTab("dashboards"); if (!S.sources) await loadSourceData(); selectView(+b.dataset.front); });
-function setPreview(p) { S.preview = p; S.page = 0; if (p) refreshPreview(); else { $("#preview").removeAttribute("src"); $("#boxes").innerHTML = ""; $("#preview-title").textContent = "Nothing on this button"; } }
+function previewScale(w, h) {
+  const portrait = h > w, narrow = window.innerWidth <= 1100;
+  const maxW = narrow ? window.innerWidth - 120 : window.innerWidth * 0.62 - 140;
+  return portrait ? Math.min(1, (window.innerHeight - 250) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 230) / 480);
+}
+function setPreview(p) {
+  S.preview = p; S.page = 0;
+  if (p) { refreshPreview(); return; }
+  // an empty screen, at the panel's shape for the current orientation
+  const portrait = (S.settings?.device?.orientation || "landscape").startsWith("portrait");
+  const [w, h] = portrait ? [480, 800] : [800, 480];
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#9a978f"; g.font = "22px system-ui, sans-serif"; g.textAlign = "center"; g.fillText("Nothing on this button", w / 2, h / 2);
+  const img = $("#preview"); img.src = cv.toDataURL(); img.style.width = w * previewScale(w, h) + "px";
+  $("#boxes").innerHTML = ""; $("#preview-title").textContent = "Empty button"; $("#side-legend").textContent = "";
+}
 async function refreshPreview() {
   const p = S.preview; if (!p) return;
   const scr = $("#screen"); scr.classList.add("loading");
@@ -532,13 +664,12 @@ async function refreshPreview() {
                               : await api(`/api/preview/${p.id}.png?${q}`);
     const img = $("#preview");
     img.src = URL.createObjectURL(await r.blob()); await img.decode();
-    const portrait = img.naturalHeight > img.naturalWidth, narrow = window.innerWidth <= 1100;
-    const maxW = narrow ? window.innerWidth - 120 : window.innerWidth * 0.62 - 140;
-    const scale = portrait ? Math.min(1, (window.innerHeight - 250) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 230) / 480);
+    const scale = previewScale(img.naturalWidth, img.naturalHeight);
     img.style.width = img.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
     $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
     S.side = (r.headers.get("X-Side-Buttons") || "previous,next").split(",");
-    $("#side-legend").textContent = `Side buttons: left = ${actionLabel(S.side[0])} · right = ${actionLabel(S.side[1])}`;
+    S.sideHelp = decodeURIComponent(r.headers.get("X-Side-Help") || "");
+    $("#side-legend").textContent = S.sideHelp ? `Side buttons: ${S.sideHelp} (left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])})` : "Side buttons do nothing on this dashboard";
     const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
     const el = $("#boxes"); el.innerHTML = "";
     if ($("#show-boxes").checked) boxes.forEach((b, i) => {
@@ -551,6 +682,7 @@ async function refreshPreview() {
   finally { scr.classList.remove("loading"); }
 }
 function sidePress(which) {
+  if (!S.sideHelp) return;
   const a = S.side[which];
   if (a === "previous") S.page--; else if (a === "next") S.page++; else if (a === "random") S.page = Math.floor(Math.random() * 1e6); else if (a === "first") S.page = 0; else return;
   refreshPreview();
@@ -558,7 +690,6 @@ function sidePress(which) {
 $("#side-l").onclick = () => sidePress(0);
 $("#side-r").onclick = () => sidePress(1);
 $("#show-boxes").onchange = refreshPreview;
-$("#btn-refresh").onclick = async () => { await json("/api/refresh-data", { method: "POST" }); setTimeout(refreshPreview, 1500); };
 window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(refreshPreview, 300); });
 
 // ------------------------------------------------------------------ dashboards
@@ -574,7 +705,7 @@ async function renderDashboards() { await loadStatus(); if (!S.sources) await lo
 async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.freeWidgets = r.unassigned_widgets; S.templates = await json("/api/templates"); }
 function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
 async function selectView(v, keepCur) {
-  if (dirtyLayout() && !confirm("Discard unsaved layout changes?")) return;
+  if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return;
   S.view = v; renderSeg(); layoutX4();
   $("#slot-view").hidden = $("#slot-empty").hidden = true; $("#lib-view").hidden = v !== "lib";
   if (v === "lib") {
@@ -639,19 +770,28 @@ function libRow(d, sub) {
         <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`;
 }
 function renderLibrary() {
-  const vis = visibleDash();
-  const own = vis.filter(d => d.kind === "personal").sort((a, b) => b.mtime - a.mtime);
-  $("#lib-own").innerHTML = own.map(d => libRow(d, d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("") || `<p class="muted">None yet. Start a blank one, or open one made from a template and change its layout.</p>`;
-  const bySrc = {};
-  vis.filter(d => d.kind === "template").forEach(d => (bySrc[d.template_source] ||= []).push(d));
   const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
-  $("#lib-tpl").innerHTML = Object.entries(bySrc).map(([sid, list]) => `<div class="lib-group">${esc(names[sid] || sid)}</div>` +
-    list.sort((a, b) => a.name.localeCompare(b.name)).map(d => libRow(d, `${d.template_name} template`)).join("")).join("") || `<p class="muted">None. Use a template from Data sources, or from an empty button.</p>`;
-  const hidden = S.status.dashboards.filter(d => d.hidden_by.length);
-  $("#lib-hidden").textContent = hidden.length ? `Put away while their source is off: ${hidden.map(d => `${d.name} (${d.hidden_by.join(", ")})`).join(", ")}.` : "";
+  const own = visibleDash().filter(d => d.customized).sort((a, b) => b.mtime - a.mtime);
+  $("#lib-own").innerHTML = own.map(d => libRow(d, d.kind === "template" ? `${d.template_name} template, with your settings` : d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("")
+    || `<p class="muted">None yet. Start a blank one, or change a dashboard on one of the buttons.</p>`;
+  const tpls = S.templates.filter(t => t.origin === "user" && t.enabled);
+  $("#lib-tpl").innerHTML = tpls.map(t => `<div class="lib-row"><div><b>${esc(t.name)}</b> <span class="chip">${esc(names[t.source] || t.source)}</span>
+      <div class="help">${esc(t.description || "")}${t.dashboards.length ? ` In use: ${esc(t.dashboards.map(dashName).join(", "))}` : ""}</div></div>
+      <div class="row"><select data-tuse="${esc(t.id)}" style="width:auto"><option value="">Use on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select>
+        <button class="small" data-tprev="${esc(t.id)}">Preview</button><button class="small" data-tedit="${esc(t.id)}">Edit</button><button class="small danger" data-tdel="${esc(t.id)}">Delete</button></div></div>`).join("")
+    || `<p class="muted">None yet. Use “Save as template” on one of your dashboards, or “New template” on a data source.</p>`;
+  $("#lib-fromtpl").innerHTML = `<option value="">New from a template…</option>` + S.templates.filter(t => t.enabled).map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(names[t.source] || t.source)})</option>`).join("");
   $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
   $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
+  $$("[data-tuse]").forEach(sel => sel.onchange = () => newDashboard({ template: sel.dataset.tuse, slot: sel.value }));
+  $$("[data-tprev]").forEach(b => b.onclick = async () => { const t = S.templates.find(x => x.id === b.dataset.tprev); setPreview({ id: t.id, text: await (await api(`/api/templates/${t.id}?resolved=1`)).text(), name: t.name }); });
+  $$("[data-tedit]").forEach(b => b.onclick = () => openTemplateEditor(b.dataset.tedit, S.templates.find(x => x.id === b.dataset.tedit).source));
+  $$("[data-tdel]").forEach(b => b.onclick = async () => {
+    if (!(await ask("Delete this template?", { body: "Dashboards made from it keep their layout as your own.", ok: "Delete", danger: true }))) return;
+    await json(`/api/templates/${b.dataset.tdel}`, { method: "DELETE" }); await loadSourceData(); await loadStatus(); renderLibrary();
+  });
 }
+$("#lib-fromtpl").onchange = () => { const t = $("#lib-fromtpl").value; if (t) newDashboard({ template: t, own: true }); };
 
 async function openPane(id) {
   if (!id) return;
@@ -665,7 +805,8 @@ async function openPane(id) {
   $("#m-name").value = d?.name || "";
   const opt = v => ACTIONS.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
   $("#m-left").innerHTML = opt(d?.side_buttons?.left || "previous"); $("#m-right").innerHTML = opt(d?.side_buttons?.right || "next");
-  $("#m-colors").value = d && d.colors !== (S.settings.device.colors || 4) ? String(d.colors) : "";
+  $("#side-field").hidden = !d.side_help.length;
+  $("#side-help").textContent = d.side_help.length ? `Here they step through ${[...new Set(d.side_help)].join(" and ")}.` : "";
   $("#m-refresh").value = d?.refresh_minutes || "";
   S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
@@ -735,7 +876,7 @@ async function previewVars() {
 $("#m-save").onclick = async () => {
   try {
     const body = { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value },
-      colors: $("#m-colors").value ? +$("#m-colors").value : null, refresh_minutes: +$("#m-refresh").value || null };
+      refresh_minutes: +$("#m-refresh").value || null };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
     flash($("#m-msg"), "saved"); await loadStatus(); renderSeg();
@@ -749,13 +890,14 @@ $("#pane-dup").onclick = async () => {
 };
 $("#pane-astpl").onclick = async () => {
   const opts = S.sources.map(s => s.id);
-  const src = prompt(`Save "${dashName(S.cur)}" as a template. Which data source does it belong to?\n${S.sources.map(s => `${s.id} (${s.name})`).join("\n")}`, dash(S.cur).sources[0] || opts[0]);
+  const src = await choose(`Save “${dashName(S.cur)}” as a template`, "Templates belong to a data source. Which one?",
+    S.sources.map(s => [s.id, s.name]), dash(S.cur).sources[0] || opts[0], "Save template");
   if (!src) return;
-  try { await send("POST", "/api/templates", { dashboard: S.cur, source: src.trim(), name: dashName(S.cur) }); S.templates = await json("/api/templates"); flash($("#m-msg"), "saved as a template under Data sources"); }
+  try { await send("POST", "/api/templates", { dashboard: S.cur, source: src.trim(), name: dashName(S.cur) }); S.templates = await json("/api/templates"); flash($("#m-msg"), "saved to Your templates"); if (S.view === "lib") renderLibrary(); }
   catch (e) { flash($("#m-msg"), e.message, "bad"); }
 };
 $("#pane-del").onclick = async () => {
-  if (!confirm(`Delete "${dashName(S.cur)}"? A backup stays in /config/data/backups.`)) return;
+  if (!(await ask(`Delete “${dashName(S.cur)}”?`, { body: "A backup stays in /config/data/backups.", ok: "Delete", danger: true }))) return;
   await json(`/api/dashboards/${S.cur}`, { method: "DELETE" }); S.cur = null; S.saved = "";
   S.settings = await json("/api/settings"); await renderDashboards();
 };
@@ -767,12 +909,12 @@ function updateGutter() {
 $("#ed-yaml").addEventListener("scroll", () => { $("#ed-gutter").scrollTop = $("#ed-yaml").scrollTop; });
 $("#ed-yaml").addEventListener("input", () => { updateGutter(); clearTimeout(S.timer); S.timer = setTimeout(refreshPreview, 700); });
 $("#ed-yaml").addEventListener("keydown", e => {
-  if (e.key === "Tab") { e.preventDefault(); const t = e.target; t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end"); updateGutter(); }
+  if (e.key === "Tab") { e.preventDefault(); undoableInsert(e.target, e.target.selectionStart, "  ", e.target.selectionEnd); updateGutter(); }
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveYaml(); }
 });
 async function saveYaml() {
   const d = dash(S.cur);
-  if (d.kind === "template" && !confirm(`Make "${d.name}" your own? It will keep this layout and stop following the ${d.template_name} template.`)) return;
+  if (d.kind === "template" && !(await ask(`Make “${d.name}” your own?`, { body: `It keeps this layout and stops following the ${d.template_name} template.`, ok: "Make it mine" }))) return;
   try {
     await api(`/api/dashboards/${S.cur}`, { method: "PUT", body: $("#ed-yaml").value });
     S.saved = $("#ed-yaml").value; updateGutter();
@@ -794,6 +936,11 @@ function jumpToWidget(n) {
     ta.focus(); ta.setSelectionRange(pos, pos + lines[i].length); ta.scrollTop = Math.max(0, i * 19.5 - ta.clientHeight / 3); return;
   }
 }
+// Typing through execCommand keeps the browser's undo history, so Ctrl+Z undoes an insert.
+function undoableInsert(ta, start, text, end = start) {
+  ta.focus(); ta.setSelectionRange(start, end);
+  if (!document.execCommand || !document.execCommand("insertText", false, text)) ta.setRangeText(text, start, end, "end");
+}
 function renderWref() {
   const groups = [["Always available", S.coreWidgets], ...S.sources.filter(s => s.enabled).map(s => [s.name, s.widgets])].filter(([, w]) => w.length);
   $("#wref-list").innerHTML = groups.map(([name, ws]) => `<div style="margin-top:8px"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(name)}</div>`
@@ -806,10 +953,12 @@ function renderWref() {
     const opts = Object.entries(w.options || {}).slice(0, 3);
     const snip = `  - type: ${w.name}\n    area: [0, 0, 6, 4]` + (opts.length ? `\n    options:\n` + opts.map(([k, o]) => `      ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "") + "\n";
     const ta = $("#ed-yaml"); $("#yaml-details").open = true;
+    ta.focus();
     let pos = ta.selectionStart || ta.value.length;
-    if (!/^widgets:/m.test(ta.value)) { ta.value = ta.value.replace(/\s*$/, "\n") + "widgets:\n"; pos = ta.value.length; }
-    const lineStart = ta.value.lastIndexOf("\n", pos - 1) + 1;
-    ta.setRangeText(snip, lineStart, lineStart, "end"); ta.focus(); updateGutter(); refreshPreview();
+    let text = snip;
+    if (!/^widgets:/m.test(ta.value)) { pos = ta.value.length; text = (ta.value.endsWith("\n") ? "" : "\n") + "widgets:\n" + snip; }
+    const lineStart = /^widgets:/m.test(ta.value) ? ta.value.lastIndexOf("\n", pos - 1) + 1 : pos;
+    undoableInsert(ta, lineStart, text); updateGutter(); refreshPreview();
   });
 }
 
@@ -843,6 +992,8 @@ async function loadSources() {
             <div class="help">${esc(x.help)}</div></div>`).join("")}
           ${custom ? `<div class="field"><label class="f">Add a key</label><div class="inline"><input type="text" data-newkey placeholder="name, e.g. plants_api_key"><input type="password" data-newval placeholder="value"></div></div>` : ""}
         </div>` : ""}
+        ${custom ? `<div class="field"><label class="f">Upload a plugin for this source</label><div class="row"><input type="file" accept=".py" data-pfile style="width:auto"><button class="small" data-pup>Upload</button><span data-pmsg></span></div>
+          <div class="help">Its widgets are added to this source.</div></div>` : ""}
         ${custom ? `<div class="field"><label class="f">Widgets from your plugins</label><div class="wchips">${freeFor(src).map(w => `<label><input type="checkbox" data-cw="${esc(w.name)}" ${src.widgets.find(x => x.name === w.name) ? "checked" : ""}> ${esc(w.title)}</label>`).join("") || `<span class="muted">No plugin widgets found in /config/plugins.</span>`}</div></div>` : ""}
         ${src.fields.length || src.secrets.length || custom ? `<div class="row"><button class="primary" data-save>Save</button><span data-msg></span>${custom ? `<span class="grow"></span><button class="danger" data-delsrc>Remove this source</button>` : ""}</div>` : ""}
         ${!custom && src.widgets.length ? `<div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>` : ""}
@@ -851,12 +1002,13 @@ async function loadSources() {
             <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3>${t.origin === "user" ? `<span class="chip">yours</span>` : ""}</div>
             <div class="help">${esc(t.description)}${Object.keys(t.variables).length ? ` <i>Set ${esc(Object.values(t.variables).map(v => (v.label || "").toLowerCase()).join(", "))} in the dashboard.</i>` : ""}</div>
             ${t.dashboards.length ? `<div class="help">In use: ${esc(t.dashboards.map(dashName).join(", "))}</div>` : ""}
-            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px"><option value="">Make a dashboard in the library</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Make a dashboard on button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}</select>
-            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}" ${src.enabled ? "" : "disabled"}>Make it</button>
+            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px" ${src.enabled ? "" : "disabled"}>${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="own">As a copy to change, in the library</option></select>
+            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}" ${src.enabled ? "" : "disabled"}>Use it</button>
               ${t.origin === "user" ? `<span class="grow"></span><button class="small" data-edtpl="${esc(t.id)}">Edit</button><button class="small danger" data-deltpl="${esc(t.id)}">Delete</button>` : ""}</div></div>`).join("") || `<p class="muted">No templates yet.</p>`}</div></div>
       </div>
     </div>`;
   }).join("");
+  loadPlugins();
   for (const src of S.sources) if (S.open.has(src.id)) src.templates.forEach(t => thumbTemplate(t, $(`[data-tpl="${t.id}"]`)));
   $$("[data-src]").forEach(card => bindSourceCard(card, S.sources.find(s => s.id === card.dataset.src)));
 }
@@ -891,15 +1043,20 @@ function bindSourceCard(card, src) {
   card.querySelectorAll("[data-rmkey]").forEach(b => b.onclick = e => { e.preventDefault(); const row = b.closest("[data-keyrow]"); row.classList.toggle("removed"); b.textContent = row.classList.contains("removed") ? "Keep" : "Remove"; });
   const del = card.querySelector("[data-delsrc]");
   if (del) del.onclick = async () => {
-    if (!confirm(`Remove "${src.name}"? Its keys and templates are deleted; dashboards made from its templates keep their layout as your own.`)) return;
+    if (!(await ask(`Remove “${src.name}”?`, { body: "Its keys and templates are deleted; dashboards made from its templates keep their layout as your own.", ok: "Remove", danger: true }))) return;
     await json(`/api/sources/${sid}`, { method: "DELETE" }); S.open.delete(sid); rememberOpen(); loadSources();
   };
-  card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => newDashboard({ template: b.dataset.add, slot: card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value }));
+  card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
+    const v = card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value;
+    newDashboard(v === "own" ? { template: b.dataset.add, own: true } : { template: b.dataset.add, slot: v });
+  });
   card.querySelectorAll("[data-geo-go]").forEach(b => b.onclick = () => geocode(card));
+  const pup = card.querySelector("[data-pup]");
+  if (pup) pup.onclick = () => uploadPlugin(card.querySelector("[data-pfile]"), sid, card.querySelector("[data-pmsg]"));
   card.querySelector("[data-newtpl]").onclick = () => openTemplateEditor(null, sid);
   card.querySelectorAll("[data-edtpl]").forEach(b => b.onclick = () => openTemplateEditor(b.dataset.edtpl, sid));
   card.querySelectorAll("[data-deltpl]").forEach(b => b.onclick = async () => {
-    if (!confirm("Delete this template? Dashboards made from it keep their layout as your own.")) return;
+    if (!(await ask("Delete this template?", { body: "Dashboards made from it keep their layout as your own.", ok: "Delete", danger: true }))) return;
     await json(`/api/templates/${b.dataset.deltpl}`, { method: "DELETE" }); loadSources();
   });
 }
@@ -917,6 +1074,28 @@ async function geocode(card) {
     card.querySelector('[data-field="location.longitude"]').value = r.longitude;
     box.innerHTML = r.timezone ? `<span class="help">Time zone there: ${esc(r.timezone)} (set it on the Device tab). Press Save.</span>` : ""; });
 }
+async function uploadPlugin(input, source, msg) {
+  const f = input.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  try {
+    const r = await json(`/api/plugins?source=${encodeURIComponent(source || "")}`, { method: "POST", body: fd });
+    if (r.error) { await tell(`${r.file} failed to load`, r.error); }
+    else flash(msg, r.widgets.length ? `loaded: ${r.widgets.join(", ")}` : "loaded, but it registers no widgets");
+    await loadSources();
+  } catch (e) { tell("Upload failed", e.message); }
+}
+async function loadPlugins() {
+  const list = await json("/api/plugins");
+  $("#plugin-list").innerHTML = list.map(p => `<div class="lib-row"><div><code>${esc(p.file)}</code> ${p.error ? `<span class="chip bad">error</span>` : ""}
+      <div class="help">${p.widgets.length ? "Widgets: " + esc(p.widgets.join(", ")) : "No widgets"}${p.sources.length ? " · Source: " + esc(p.sources.join(", ")) : ""}</div>
+      ${p.error ? `<pre class="msg bad">${esc(p.error)}</pre>` : ""}</div>
+      <div class="row"><button class="small danger" data-pdel="${esc(p.file)}">Remove</button></div></div>`).join("") || `<p class="muted">No plugins yet.</p>`;
+  $$("[data-pdel]").forEach(b => b.onclick = async () => {
+    if (!(await ask(`Remove ${b.dataset.pdel}?`, { body: "A copy stays in /config/data/backups. Its widgets show as unknown on dashboards that use them.", ok: "Remove", danger: true }))) return;
+    await json(`/api/plugins/${encodeURIComponent(b.dataset.pdel)}`, { method: "DELETE" }); loadSources();
+  });
+}
+$("#plugin-up").onclick = () => uploadPlugin($("#plugin-file"), "", $("#plugin-msg"));
 $("#src-new").onclick = async () => {
   const name = $("#src-new-name").value.trim(); if (!name) return;
   const r = await send("POST", "/api/sources", { name }); $("#src-new-name").value = "";
@@ -943,7 +1122,10 @@ $("#tm-preview").onclick = async () => {
 $("#tm-save").onclick = async () => {
   const id = ($("#tm-id").value || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
   if (!id) { $("#tm-msg").innerHTML = `<div class="msg bad">Give it an id.</div>`; return; }
-  try { await api(`/api/templates/${id}`, { method: "PUT", body: $("#tm-yaml").value }); $("#tmodal").classList.remove("open"); S.open.add(S.tedit.sid); loadSources(); }
+  try {
+    await api(`/api/templates/${id}`, { method: "PUT", body: $("#tm-yaml").value }); $("#tmodal").classList.remove("open"); S.open.add(S.tedit.sid);
+    if ($("#sources").classList.contains("active")) loadSources(); else { await loadSourceData(); renderLibrary(); }
+  }
   catch (e) { $("#tm-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 };
 
@@ -961,9 +1143,10 @@ async function loadArt() {
 async function saveCollections() { await send("PUT", "/api/art/collections", { collections: S.collections }); }
 function renderCollections() {
   $("#col-list").innerHTML = Object.entries(S.collections).map(([id, c]) => `<button class="${id === S.col ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">(${(c.items || []).length})</span></button>`).join("") || `<span class="muted">No collections yet.</span>`;
-  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; S.artMode = "col"; renderCollections(); });
+  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; S.artMode = "col"; renderCollections(); renderArtSources(); });
   const c = S.collections[S.col];
   $("#col-view").hidden = S.artMode === "res"; $("#res-view").hidden = S.artMode !== "res";
+  $$("[data-col]").forEach(b => b.classList.toggle("on", S.artMode !== "res" && b.dataset.col === S.col));
   $("#art-target").textContent = c ? (c.name || S.col) : "a collection";
   $("#res-close").textContent = `Back to ${c ? c.name || S.col : "collections"}`;
   if (S.artMode === "res") return;
@@ -983,7 +1166,7 @@ async function renderArtThumb(item, img) {
         img.src = URL.createObjectURL(await r.blob()); }
   catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; d.onclick = img.onclick; img.replaceWith(d); }
 }
-$("#res-close").onclick = () => { S.artMode = "col"; renderCollections(); };
+$("#res-close").onclick = () => { S.artMode = "col"; renderCollections(); renderArtSources(); };
 $("#col-new").onclick = async () => {
   const name = $("#col-new-name").value.trim(); if (!name) return;
   let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
@@ -991,26 +1174,41 @@ $("#col-new").onclick = async () => {
   S.collections[id] = { name, items: [] }; S.col = id; $("#col-new-name").value = "";
   await saveCollections(); renderCollections();
 };
-$("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = prompt("Collection name", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
-$("#col-delete").onclick = async () => { if (!S.col || !confirm(`Delete the collection "${S.collections[S.col].name || S.col}"?`)) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
+$("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = await askText("Rename collection", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
+$("#col-delete").onclick = async () => { if (!S.col || !(await ask(`Delete the collection “${S.collections[S.col].name || S.col}”?`, { ok: "Delete", danger: true }))) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
 function renderArtSources() {
-  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artSrc === k ? "on" : ""}">${l}</button>`).join("");
-  $$("[data-asrc]").forEach(b => b.onclick = () => { S.artSrc = b.dataset.asrc; renderArtSources(); if (S.artSrc !== "upload") $("#art-q").focus(); });
-  $("#art-search-row").hidden = S.artSrc === "upload"; $("#art-upload-row").hidden = S.artSrc !== "upload";
-  $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows the licence.", met: "The Met's API refuses some servers.", upload: "Stored in /config/art/uploads." }[S.artSrc] || "Search for new artworks";
+  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artMode === "res" && S.artSrc === k ? "on" : ""}">${l}${S.artCache?.[k] ? ` <span class="muted">(${esc(short(S.artCache[k].q, 14))})</span>` : ""}</button>`).join("");
+  $$("[data-asrc]").forEach(b => b.onclick = () => openArtSource(b.dataset.asrc));
+}
+// A source opens on the right with its search box on top, showing its last search.
+function openArtSource(src) {
+  S.artSrc = src; S.artMode = "res"; S.artCache ||= {};
+  renderCollections(); renderArtSources();
+  const label = ART_SOURCES.find(x => x[0] === src)[1];
+  $("#res-title").textContent = label;
+  $("#art-search-row").hidden = src === "upload"; $("#art-upload-row").hidden = src !== "upload";
+  $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows each one's licence.", met: "The Met's API refuses some servers; if it does, try another source." }[src] || "";
+  const cached = S.artCache[src];
+  $("#art-q").value = cached?.q || "";
+  showArtResults(cached?.results || null);
+  if (src !== "upload") setTimeout(() => $("#art-q").focus(), 30);
+}
+function showArtResults(results) {
+  if (!results) { $("#art-results").innerHTML = ""; return; }
+  $("#art-results").innerHTML = results.map((a, i) => `<div class="card" style="padding:10px"><img loading="lazy" data-res="${i}" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
+    <div style="margin-top:6px"><b>${esc(short(a.title, 60))}</b></div><div class="help">${esc(short([a.artist, a.date].filter(Boolean).join(", "), 70))}</div>
+    <button class="small" data-res="${i}" style="margin-top:6px;width:100%">Preview and add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
+  $$("[data-res]").forEach(b => b.onclick = () => openArtEditor({ ref: results[+b.dataset.res].ref, name: [results[+b.dataset.res].title, results[+b.dataset.res].artist].filter(Boolean).join(", ") }, null));
 }
 $("#art-go").onclick = async () => {
   const q = $("#art-q").value.trim(); if (!q) return;
-  S.artMode = "res"; renderCollections();
-  const label = ART_SOURCES.find(x => x[0] === S.artSrc)[1];
-  $("#res-title").textContent = `${label}: “${q}”`;
+  const src = S.artSrc;
   $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
   try {
-    const r = await json(`/api/art/search?source=${S.artSrc}&q=${encodeURIComponent(q)}`);
-    $("#art-results").innerHTML = r.results.map((a, i) => `<div class="card" style="padding:10px"><img loading="lazy" data-res="${i}" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
-      <div style="margin-top:6px"><b>${esc(short(a.title, 60))}</b></div><div class="help">${esc(short([a.artist, a.date].filter(Boolean).join(", "), 70))}</div>
-      <button class="small" data-res="${i}" style="margin-top:6px;width:100%">Preview and add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
-    $$("[data-res]").forEach(b => b.onclick = () => openArtEditor({ ref: r.results[+b.dataset.res].ref, name: [r.results[+b.dataset.res].title, r.results[+b.dataset.res].artist].filter(Boolean).join(", ") }, null));
+    const r = await json(`/api/art/search?source=${src}&q=${encodeURIComponent(q)}`);
+    S.artCache[src] = { q, results: r.results };
+    if (S.artSrc === src) showArtResults(r.results);
+    renderArtSources();
   } catch (e) { $("#art-results").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 };
 $("#art-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-go").click(); });
@@ -1018,7 +1216,7 @@ $("#art-upload").onchange = async () => {
   const f = $("#art-upload").files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
   try { const r = await json("/api/art/upload", { method: "POST", body: fd }); openArtEditor({ ref: r.ref, name: f.name }, null); }
-  catch (e) { alert(e.message); }
+  catch (e) { tell("Upload failed", e.message); }
   $("#art-upload").value = "";
 };
 const SLIDERS = [["brightness", 0.5, 1.6, 0.01], ["contrast", 0.5, 2.0, 0.01], ["gamma", 0.4, 2.2, 0.01], ["sharpness", 0, 3, 0.05]];
@@ -1100,8 +1298,7 @@ async function loadDevice() {
   renderRules();
   const sec = await json("/api/secrets");
   $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
-  $("#ingest-example").textContent = `curl -X POST ${location.origin}/api/ingest/reading \\\n  -H "Authorization: Bearer ${sec.device_token || "<token>"}" \\\n  -H "Content-Type: application/json" -d '{"words": 1200}'`;
-  const t = S.status.device || {};
+    const t = S.status.device || {};
   const rows = [["Last seen", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"], ["Woke by", t.wake], ["Showing", t.dashboard ? dashName(t.dashboard) : "–"],
     ["Battery", t.battery !== undefined ? `${t.battery}% · ${t.mv} mV` : "–"], ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
   $("#telemetry").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v ?? "–")}</td></tr>`).join("");
@@ -1153,7 +1350,7 @@ function drawBattery(h) {
   $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg><div class="help">${days.toFixed(1)} days shown${est}</div>`;
 }
 $("#new-token").onclick = async () => {
-  if (!confirm("Generate a new device token? The X4 will need it (hold POWER → WiFi setup).")) return;
+  if (!(await ask("Generate a new device token?", { body: "The X4 will need it: open its menu → WiFi setup.", ok: "Generate" }))) return;
   const t = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("");
   await send("PUT", "/api/secrets", { device_token: t }); loadDevice();
 };

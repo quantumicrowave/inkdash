@@ -81,6 +81,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art", "review")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
 MIGRATION_MARK = "migrated-1.4"
+MIGRATION_MARK_15 = "migrated-1.5"
+CUSTOM_KEYS = ("variables", "name", "description", "side_buttons", "refresh_minutes", "refresh")
 
 
 class ConfigError(Exception):
@@ -141,6 +143,7 @@ class Config:
         self.error: str | None = None
         self.bootstrap()
         self.reload(force=True)
+        self.tidy()
 
     # ---- setup / migration ------------------------------------------------------
     def bootstrap(self) -> None:
@@ -151,11 +154,14 @@ class Config:
         if not SETTINGS_FILE.exists():
             atomic_write(SETTINGS_FILE, (EXAMPLE_DIR / "settings.yaml").read_text(encoding="utf-8"))
         if not any(DASH_DIR.glob("*.yaml")):
-            for t in DEFAULT_DASHBOARDS:
+            for t in DEFAULT_DASHBOARDS[:4]:  # the ones on the buttons
                 atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml({"template": t}))
             (DATA_DIR / MIGRATION_MARK).touch()
+            (DATA_DIR / MIGRATION_MARK_15).touch()
         if not (DATA_DIR / MIGRATION_MARK).exists():
             self._migrate_13()
+        if not (DATA_DIR / MIGRATION_MARK_15).exists():
+            self._migrate_14()
         if not COLLECTIONS_FILE.exists():
             shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
         example_plugin = PLUGIN_DIR / "_example_plugin.py"
@@ -220,6 +226,53 @@ class Config:
                 atomic_write(p, dump_yaml(new))
         (DATA_DIR / MIGRATION_MARK).touch()
 
+    def _migrate_14(self) -> None:
+        """Copies of a template whose widgets are the template's (options aside) follow it
+        again; option values the template now asks for become the dashboard's variables."""
+        for p in sorted(DASH_DIR.glob("*.yaml")):
+            try:
+                d = read_yaml(p)
+            except Exception:
+                continue
+            if d.get("template"):
+                continue
+            base = re.sub(r"(-\d+|-copy.*)$", "", p.stem)
+            tp = TEMPLATE_DIR / f"{base}.yaml"
+            if not tp.exists():
+                continue
+            t = read_yaml(tp)
+            tw, dw = t.get("widgets") or [], d.get("widgets") or []
+            if [w.get("type") for w in tw] != [w.get("type") for w in dw] or t.get("grid") != d.get("grid"):
+                continue
+            variables = {}
+            for a, b in zip(tw, dw):
+                for k, v in (a.get("options") or {}).items():
+                    m = re.fullmatch(r"\$\{([a-z_][a-z0-9_]*)\}", str(v).strip())
+                    if m and k in (b.get("options") or {}):
+                        variables[m.group(1)] = b["options"][k]
+            defaults = {k: s.get("default") for k, s in (t.get("variables") or {}).items()}
+            new = {"template": base}
+            if any(variables.get(k) != defaults.get(k) for k in variables):
+                new["variables"] = variables
+            for k in ("name", "side_buttons", "refresh_minutes"):
+                if k in d and d[k] != t.get(k):
+                    new[k] = d[k]
+            _backup(p)
+            atomic_write(p, dump_yaml(new))
+        (DATA_DIR / MIGRATION_MARK_15).touch()
+
+    def tidy(self) -> None:
+        """Dashboards that only follow a template, unchanged, live on the buttons (or the
+        schedule): taken off everywhere, they go. Anything you changed stays in the library."""
+        used = set(self.settings.get("slots") or []) | {r.get("dashboard") for r in self.settings.get("schedule") or []}
+        gone = False
+        for did, raw in list(self.raw.items()):
+            if raw.get("template") and did not in used and not any(k in raw for k in CUSTOM_KEYS):
+                (DASH_DIR / f"{did}.yaml").unlink(missing_ok=True)
+                gone = True
+        if gone:
+            self.reload(force=True)
+
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
         tdir = CONFIG_DIR / "templates"
@@ -274,6 +327,7 @@ class Config:
         _backup(SETTINGS_FILE)
         atomic_write(SETTINGS_FILE, dump_yaml(s))
         self.reload(force=True)
+        self.tidy()
 
     def dashboard_text(self, did: str) -> str:
         p = DASH_DIR / f"{did}.yaml"

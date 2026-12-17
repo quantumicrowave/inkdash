@@ -8,11 +8,14 @@ Server-rendered dashboards for the **Xteink X4**. A small container on your Unra
 
 ## What's in the box
 
-The web UI has three tabs, built around one distinction: **templates** belong to data sources, **dashboards** are what you put on the X4.
+The web UI is built around one distinction: **templates** belong to data sources, **dashboards** are what you put on the X4.
 
-- **Data sources:** one collapsible card per source (Weather, Readwise, Home Assistant, Art, any your plugins register, and sources you add yourself). Each has an on/off switch, its settings and keys, its widgets, and its **templates**. A template is a layout with placeholders: the Home template, for example, asks for rooms and sensors instead of naming entities. *Make a dashboard* turns a template into a dashboard, in the library or straight onto a button. You can write your own templates for any source (*New template*, or *Save as template* on a dashboard). Art's collections and museum search open from the Art card.
-- **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in its variables (Home Assistant entities with suggestions from your server, an art collection, text) and set its name, side buttons, colours and refresh, and template updates reach it. Change its layout and it becomes **your own**. *Library* lists your own dashboards (newest first) separately from those made from templates (grouped by source). Each dashboard is one file, `/config/dashboards/<id>.yaml`.
-- **Device:** display, refreshing, time and language, the schedule, firmware updates, the X4's last report, and the server URL and token it connects with.
+- **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers one of your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in what it asks for (Home Assistant entities with suggestions from your server, an art collection, text), set its name, refresh and, where something on it reacts to them, its side buttons. It follows the X4's orientation too, with the template's portrait layout when there is one. Change its layout and it becomes **your own**. The **Library** holds what is yours: dashboards you drew or changed, and your own templates. A template dashboard left as it is lives on its button only. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
+- **Data sources:** one collapsible card per source (Weather, Readwise, Home Assistant, Art, any your plugins register, and sources you add yourself), each with an on/off switch, its settings and keys, its widgets and its templates. Art's collections and museum search open from the Art card. Plugin files (`.py`) can be uploaded here.
+- **Device:** firmware updates, the X4's last report, and the server URL and token it connects with.
+- **Settings:** display (orientation, 4 grays or black and white), refreshing, quiet hours, time and language, and the schedule.
+
+The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the server's logs, and an about window with the version and links.
 
 **Switching a source off** puts away everything made from it: its dashboards leave the Dashboards tab and their buttons go blank on the X4, and its widgets leave the editor's reference. Switch it back on and they return where they were.
 
@@ -21,7 +24,7 @@ The web UI has three tabs, built around one distinction: **templates** belong to
 | Widget | Shows |
 |---|---|
 | `header` | Day and date, location, X4 battery |
-| `weather` | Open-Meteo (no key): now, range, wind, sunset, hourly strip with rain, the next two days, **what to wear** and **umbrella yes/maybe/no** |
+| `weather` | Open-Meteo (no key): now, range, wind, sunset, hourly strip with rain, the next days, **what to wear** and **umbrella yes/maybe/no**; the side buttons step through the week |
 | `ha_climate` | One compact line per room: temperature large, humidity small |
 | `ha_sensors`, `ha_template` | Any Home Assistant entities, or a Jinja template |
 | `readwise_highlight` | One highlight, rotating by itself every N minutes, with **rules** for what to show when (Daily Review in the morning, favourites at night…) |
@@ -44,7 +47,7 @@ Or build on the server itself: `docker compose -f deploy/docker-compose.yml up -
 Everything lives in `/mnt/user/appdata/inkdash`:
 
 ```
-settings.yaml       device, sources, buttons, schedule    (Device and Data sources tabs)
+settings.yaml       device, sources, buttons, schedule    (Settings and Data sources tabs)
 dashboards/*.yaml   one file per dashboard                (Dashboards tab)
 templates/          your own templates                    (Data sources tab)
 art/                collections.yaml + your own images    (Data sources → Art)
@@ -56,7 +59,7 @@ data/               caches, Readwise mirrors, reading history, backups of every 
 
 A v1 `config.yaml` is split into these files on first start.
 
-Open `http://<unraid-ip>:8080`. On **Data sources**, search your city under Weather, paste your Readwise token (one token covers highlights and Readwise Books), and add the Home Assistant URL and token. Set the time zone on **Device**, and you're done.
+Open `http://<unraid-ip>:8080`. On **Data sources**, search your city under Weather, paste your Readwise token (one token covers highlights and Readwise Books), and add the Home Assistant URL and token. Set the time zone on **Settings**, and you're done.
 
 ### SWAG
 
@@ -68,7 +71,7 @@ Flash once over USB. Take `inkdash-x4-<version>.bin` from the newest [firmware r
 
 On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Device** tab. Use the URL exactly as you open the web UI, including `https://` if it goes through SWAG. If you type `http://` and the server redirects to https, the X4 now switches over by itself.
 
-After that, updates come over WiFi. On the Device tab, *Check GitHub → Download and offer to the X4* (or tick *automatically*), and the X4 installs the new firmware on its next wake if its battery is at 30 % or more.
+After that, updates come over WiFi: on the X4, open the menu → *Firmware* (it asks the server to fetch the newest release, then installs it), or on the Device tab use *Check GitHub → Download and offer to the X4* (or tick *automatically*) and the X4 installs it on its next wake with at least 30 % battery. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ### Buttons and the status corner
 
@@ -76,35 +79,36 @@ The top-right corner of the screen, as you hold it, always tells you the X4's st
 
 | Corner | Means |
 |---|---|
-| moon + "asleep" | **Asleep.** Press POWER first |
-| eye + "awake" | Awake: the buttons work for 45 s after the last press |
-| ••• + "waking up" / "loading" / "refreshing" / "connecting" | Busy; the buttons are already read |
+| moon | **Asleep.** Press POWER first |
+| eye | Awake: the buttons work for 45 s after the last press |
+| three dots | Busy (connecting, loading); the buttons are already read |
 | ✕ "offline" / "no WiFi" | The last fetch failed |
 
-On a gray frame the corner is drawn into the picture and the whole screen refreshes, because the X4's panel can't update a small window without losing the grays. On a black-and-white dashboard only the corner flashes.
+On a gray frame the corner is drawn into the picture and the whole screen refreshes, because the X4's panel can't update a small window without losing the grays, so waking up doesn't redraw at once: the buttons work immediately and the corner changes with the first new frame. On a black-and-white dashboard only the corner flashes.
 
 | Button | Does |
 |---|---|
-| **Power** (short) | Wake up, or go back to sleep |
-| **Power** (hold) | The device menu (below) |
+| **Power** while asleep | Wake up (hold it to go straight to the menu) |
+| **Power** while awake | Short press: the device menu. Long press: sleep |
 | **Front 1–4** | Show that button's dashboard straight from memory, then fetch it fresh |
-| **Side buttons** | Set per dashboard: *previous*, *next*, *random*, *back to the start* or nothing. Highlights and Art default to random / next |
+| **Side buttons** | Whatever the dashboard's widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
 
-Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). Once the **button hold** runs out (30 min by default, Device tab) the X4 goes back to the schedule and every dashboard to its automatic selection.
+Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). Once the **button hold** runs out (30 min by default, Settings tab) the X4 goes back to the schedule and every dashboard to its automatic selection.
 
-**The device menu.** One front rocker moves the highlight up and down (so do the side buttons), *Select* runs or changes the highlighted item and *Back* leaves; labels beside the buttons say which is which. The items: *Connect now*; *Check for updates*, which has the server fetch the newest firmware release from GitHub and, on a second press, installs it; *Orientation*, *Colours* and *Refresh every*, saved to the server straight away; *WiFi setup*; *Web UI* with a QR code; *Restart*; *Power off*.
+**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Connection* shows whether WiFi and the server each answer, and reconnects. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Restart* and *Power off*.
+
+**Low battery:** below 5 % the X4 shows an empty battery and a reminder, stops fetching, and checks every three hours until it is above 10 %.
 
 ## 3. Schedule
 
-Rules on the **Device** tab decide what timed refreshes show for example *weekdays 07:00–09:30 → Today, every day 21:00–23:59 → Reading*. The first rule that matches wins. With none matching, the X4 keeps its last dashboard. The X4 also wakes at the start of each rule, so a switch happens on time even with a long refresh interval. A scheduled dashboard doesn't need to be on a button.
+Rules on the **Settings** tab decide what timed refreshes show, for example *weekdays 07:00–09:30 → Weather, every day 21:00–23:59 → Reading*. The first rule that matches wins. With none matching, the X4 keeps its last dashboard. The X4 also wakes at the start of each rule, so a switch happens on time even with a long refresh interval. A scheduled dashboard doesn't need to be on a button.
 
 ## 4. Dashboard files
 
 ```yaml
-name: Today
+name: Morning
 description: shown in the library
-orientation: landscape      # optional; default from the Device tab
-colors: 4                   # optional: 4 grays or 2 = black/white (faster button presses)
+orientation: landscape      # your own dashboards keep theirs; template ones follow the X4
 refresh_minutes: 30         # optional override
 refresh: full               # optional, for 1-bit dashboards: full | half | fast
 grid: [12, 8]               # columns, rows
@@ -126,13 +130,13 @@ variables:
     - {name: Bedroom, temperature: sensor.bedroom_temperature, humidity: sensor.bedroom_humidity}
 ```
 
-A template (`/config/templates/<id>.yaml`) is a full layout plus `source:` and `variables:` (types `text`, `number`, `select`, `entity`, `entities`, `list`, `collection`), used as `${name}` in widget options.
+A template (`/config/templates/<id>.yaml`) is a full layout plus `source:` and `variables:` (types `text`, `number`, `select`, `entity`, `entities`, `list`, `collection`), used as `${name}` in widget options. An optional `portrait:` block (its own `grid`, `style` and `widgets`) is used when the X4 is held upright.
 
 `side_buttons: {left: random, right: next}` sets the side buttons (previous, next, random, first, none). Click a dashed widget area in the preview to jump to its YAML. Every save keeps a backup in `data/backups/`. The top 22 px stay clear for the status corner.
 
 ## 5. Art
 
-Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks) and, under *Add artworks*, the image sources. Pick a source (Wikimedia Commons, the Cleveland Museum of Art, the Art Institute of Chicago, the Met, or your own images) and search; results replace the collection view until you go back. Clicking a result opens it in the editor, so you can crop and tune it and see it as the X4 will before adding it. The Met's API refuses some servers' addresses; if it does, the other sources still work. Every artwork in a collection is shown as the X4 will show it; click one to change:
+Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks) and, under *Add artworks*, the image sources: Wikimedia Commons, the Cleveland Museum of Art, the Art Institute of Chicago, the Met, or your own images. A source opens on the right with its search box (or the upload) on top and its last search. Clicking a result opens it in the editor, so you can crop and tune it and see it as the X4 will before adding it. The Met's API refuses some servers' addresses; if it does, the other sources still work. Every artwork in a collection is shown as the X4 will show it; click one to change:
 
 - **Crop** (drag on the picture) and **rotate**
 - **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (regular, print-like) or none (flat tones)
@@ -148,11 +152,10 @@ An `art` widget plays one collection: `options: {collection: favourites, rotate:
   - `reading_session` shows the latest session. The Books API has no field for the in-app AI recap of a session, so the recap is made of the highlights you made during that session, matched by time. A session without highlights shows the newest highlight from that book (`recap_fallback: latest`; or `summary`, `caption`, `none`). Words read and words per minute come from the session's start/end position and the book's word count.
   - `reading_streak` shades every day with a session; white means you didn't read. It shades by minutes by default (or `metric: words` / `xp`), over `weeks: 18` by default.
 - **Readwise highlights** come from the classic export API, mirrored locally, so rotating highlights never hit the rate limits.
-- `POST /api/ingest/reading` lets anything add words read for a day (example on the Device tab).
 
 ## 7. Writing a widget
 
-Save a `.py` file in `/config/plugins/`; it loads within seconds, and errors show in the header. A plugin can also add a card to Data sources with `register_source(...)`; see the example. Start from `plugins/_example_plugin.py`.
+Upload a `.py` file on **Data sources** (or save it in `/config/plugins/`); it loads within seconds, and errors show there and in the header. Assign its widgets to a source of your own, or let the plugin add a card itself with `register_source(...)`; set `side_buttons = "…"` on a widget that reads `ctx.page`, so the UI knows what the side buttons do. Start from `plugins/_example_plugin.py`.
 
 ```python
 from inkdash import Widget, register
@@ -183,7 +186,7 @@ What a widget can use:
 
 ## Notes
 
-- **Four grays:** frames are sent as three planes (144 KB): the black-and-white image, then the absolute LSB and MSB gray planes. The firmware shows them through the FreeInk SDK's grayscale path, the one CrossPoint uses for images. A gray refresh always runs the full waveform, so a dashboard set to `colors: 2` reacts faster to the buttons.
+- **Four grays:** frames are sent as three planes (144 KB): the black-and-white image, then the absolute LSB and MSB gray planes. The firmware shows them through the FreeInk SDK's grayscale path, the one CrossPoint uses for images. A gray refresh always runs the full waveform, so black and white (Settings) reacts faster to the buttons.
 - **Waking up:** only the power button can wake the X4 from deep sleep. The front and side buttons sit on resistor-ladder pins that can't wake the ESP32-C3.
 - **Timed wakes on battery:** the firmware keeps the battery latch (GPIO13) held high through deep sleep.
 - **Open data:** Open-Meteo is free for non-commercial use. The museum images are public domain (AIC, Met Open Access, CMA Open Access, CC0). Wikimedia Commons files carry their own licences, which the label shows. Requests identify themselves honestly as inkdash.

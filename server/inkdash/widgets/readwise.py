@@ -130,6 +130,7 @@ SOURCE_LABELS = {"review": "Daily review", "random": "From your library", "favor
 @register
 class ReadwiseHighlight(Widget):
     name = "readwise_highlight"
+    side_buttons = "previous / next highlight"
     title = "Readwise highlight"
     description = ("One highlight at a time. It changes by itself every `rotate_minutes`; `rules` choose what to "
                    "show when (e.g. the Daily Review in the morning, favourites at night, one book on weekends). "
@@ -250,6 +251,7 @@ class ReadwiseHighlight(Widget):
 @register
 class ReadwiseBook(Widget):
     name = "readwise_book"
+    side_buttons = "previous / next book"
     title = "Last book + recap"
     description = ("The book you most recently read: cover, progress, last session and a recap. From the Readwise "
                    "Books API (your reading sessions; recap = the book's publisher summary, or your review), else "
@@ -447,6 +449,7 @@ class ReadwiseBook(Widget):
 @register
 class ReadingSession(Widget):
     name = "reading_session"
+    side_buttons = "earlier / later reading sessions"
     title = "Last reading session"
     description = ("Your most recent Readwise Books session: the book, when and how long you read, how far you got, "
                    "and a recap made of the passages you highlighted during that session. (The Books API doesn't "
@@ -626,13 +629,6 @@ def _ago(iso: str, now: datetime) -> str:
 
 # ---------------------------------------------------------------- reading streak
 
-def add_words(ctx_state, day: str, words: int, mode: str = "add") -> None:
-    st = ctx_state("reading")
-    days = st.setdefault("days", {})
-    days[day] = (days.get(day, 0) if mode == "add" else 0) + int(words)
-    st.save()
-
-
 async def snapshot_reader_progress(ctx) -> None:
     """Credits words read by diffing Reader's reading_progress between polls."""
     st = ctx.state("reading")
@@ -673,7 +669,7 @@ class ReadingStreak(Widget):
     description = ("Calendar of the last few weeks of reading (any day with a session is shaded, darker for more), "
                    "your current streak and this year's book goal. From the Readwise Books API: words per day are estimated from each session's start "
                    "and end position times the book's word count; minutes and XP come straight from its stats. "
-                   "Words you POST to /api/ingest/reading are added in. Without Readwise Books it falls back to "
+                   "Without Readwise Books it falls back to "
                    "Reader progress, then to highlights per day.")
     options = {
         "metric": {"default": "minutes", "help": "What shades a day: minutes | words | xp | sessions | highlights | auto"},
@@ -707,7 +703,7 @@ class ReadingStreak(Widget):
                 await snapshot_reader_progress(ctx)
             except Exception:
                 pass
-        for day, n in ctx.state("reading").get("days", {}).items():  # Reader progress + /api/ingest/reading
+        for day, n in ctx.state("reading").get("days", {}).items():  # Reader progress
             series["words"][day] = series["words"].get(day, 0) + n
         if self.opts["metric"] == "highlights" or (not books_ok and not series["words"]):
             st = await sync_mirror(ctx)

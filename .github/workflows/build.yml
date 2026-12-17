@@ -49,15 +49,17 @@ jobs:
           V=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' firmware/src/main.cpp)
           BIN="inkdash-x4-$V.bin"
           cp firmware/.pio/build/x4/firmware.bin "$BIN"
+          # release notes: this version's section of CHANGELOG.md
+          awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          printf '\n---\nFlash over USB (web flasher, Custom .bin at 0x10000), or let the inkdash server offer it over WiFi (Device tab, or Firmware in the X4 menu).\n' >> notes.md
           if gh release view "firmware-v$V" >/dev/null 2>&1; then
             # finish a release a failed run left behind (a draft, or one without the .bin)
             if [ "$(gh release view "firmware-v$V" --json isDraft,assets --jq '.isDraft or (.assets | length == 0)')" = "true" ]; then
               gh release upload "firmware-v$V" "$BIN" --clobber
-              gh release edit "firmware-v$V" --draft=false --latest
+              gh release edit "firmware-v$V" --draft=false --latest --title "inkdash $V" --notes-file notes.md
             else
               echo "firmware-v$V already released"
             fi
           else
-            gh release create "firmware-v$V" "$BIN" --title "X4 firmware $V" \
-              --notes "Flash over USB (web flasher, Custom .bin at 0x10000), or let the inkdash server offer it over WiFi (Device tab, or Check for updates in the X4's menu)."
+            gh release create "firmware-v$V" "$BIN" --title "inkdash $V" --notes-file notes.md
           fi

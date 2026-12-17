@@ -53,9 +53,17 @@ def wmo(code, is_day=True):
     return (d if is_day else n), label
 
 
+def _day_name(day, today, ctx) -> str:
+    if (day - today).days == 1:
+        return "Tomorrow"
+    names = ctx.locale.get("days")
+    return names[day.weekday()] if names and len(names) == 7 else day.strftime("%A")
+
+
 @register
 class Weather(Widget):
     name = "weather"
+    side_buttons = "the coming days: tomorrow, then the rest of the week"
     title = "Weather"
     description = ("Current conditions, today's range and an hourly strip from Open-Meteo, with advice on what to "
                    "wear and whether to take an umbrella. Uses `location:` from the config.")
@@ -81,7 +89,7 @@ class Weather(Widget):
             raise ValueError("set location: latitude/longitude in the config")
         imperial = ctx.units == "imperial"
         params = {
-            "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 3,
+            "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 7,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day",
             "hourly": "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,"
                       "wind_speed_10m,uv_index,is_day",
@@ -100,14 +108,21 @@ class Weather(Widget):
             for i in range(len(h["time"]))
         ]
 
-    def advice(self, data, ctx) -> dict:
+    def page_count(self, data):
+        return len((data.get("daily") or {}).get("time") or []) or None
+
+    def advice(self, data, ctx, offset: int = 0) -> dict:
         imperial = ctx.units == "imperial"
         now = datetime.fromisoformat(data["current"]["time"])
         hours = self._hours(data)
         start, end = int(self.opts["day_start"]), int(self.opts["day_end"])
         day = now.date()
         label = "Rest of today" if now.hour >= 12 else "Today"
-        if now.hour >= end:
+        if offset:
+            day = (now + timedelta(days=offset)).date()
+            label = _day_name(day, now.date(), ctx)
+            now = datetime.combine(day, datetime.min.time())
+        elif now.hour >= end:
             day = (now + timedelta(days=1)).date()
             label = "Tomorrow"
         window = [h for h in hours if h["dt"].date() == day and start <= h["dt"].hour < end and h["dt"] >= now.replace(minute=0)]
@@ -152,6 +167,9 @@ class Weather(Widget):
         if variant == "auto":
             variant = "compact" if c.h < 150 else ("full" if c.h >= 260 else "medium")
         cur, daily = data["current"], data["daily"]
+        if ctx.page:
+            self._day(c, data, ctx, ctx.page, variant)
+            return
         icon, label = wmo(cur["weather_code"], cur.get("is_day", 1))
         adv = self.advice(data, ctx)
         if variant == "advice":
@@ -205,6 +223,21 @@ class Weather(Widget):
             c.text((xx + rs * 1.6, yy), txt, size=rs, anchor="lm", max_width=cw - rs * 1.7)
 
     def _full(self, c, data, ctx, icon, label, adv):
+        if c.h > c.w * 1.3:  # portrait: room for the days as a list under everything
+            top_h = round(c.h * 0.24)
+            self._now(c, data, icon, label, (0, 0, c.w, top_h), ctx)
+            y = top_h + 10
+            strip_h = round(c.h * 0.24)
+            c.hline(y - 5, 0, c.w, dotted=True)
+            self._hourly(c, data, (0, y, c.w, strip_h))
+            y += strip_h + 10
+            c.hline(y - 5, 0, c.w, dotted=True)
+            adv_h = round(c.h * 0.16)
+            self._advice(c, adv, (0, y, c.w, adv_h), big=False)
+            y += adv_h + 8
+            c.hline(y - 4, 0, c.w, dotted=True)
+            self._days(c, data, (0, y + 4, c.w, c.h - y - 4), n=5)
+            return
         top_h = round(c.h * 0.33)
         self._now(c, data, icon, label, (0, 0, c.w, top_h), ctx)
         y = top_h + 10
@@ -219,10 +252,10 @@ class Weather(Widget):
         if days_w:
             self._days(c, data, (c.w - days_w, y, days_w, rest))
 
-    def _days(self, c, data, box):
+    def _days(self, c, data, box, n=2):
         x0, y0, w, h = box
         d = data["daily"]
-        n = min(2, len(d["time"]) - 1) if "time" in d else 0
+        n = min(n, len(d["time"]) - 1) if "time" in d else 0
         if n <= 0:
             return
         lh = h / n
@@ -237,10 +270,56 @@ class Weather(Widget):
                    + (f"  {d['precipitation_probability_max'][i]}%" if (d['precipitation_probability_max'][i] or 0) >= 30 else ""),
                    size=min(15, lh * 0.3), weight="bold", anchor="la", max_width=w - s - 8)
 
-    def _hourly(self, c, data, box):
+    def _day(self, c, data, ctx, i, variant):
+        """A later day (side buttons): its summary, hours and advice."""
+        d = data["daily"]
+        today = datetime.fromisoformat(data["current"]["time"]).date()
+        day = datetime.fromisoformat(d["time"][i]).date()
+        icon, label = wmo(d["weather_code"][i])
+        wind_u = "mph" if ctx.units == "imperial" else "km/h"
+        compact = variant == "compact" or c.h < 150
+        top_h = c.h if compact else round(c.h * (0.33 if variant == "full" else 0.55))
+        narrow = c.w < 600 and not compact
+        head_h = top_h * 0.5 if narrow else top_h
+        isz = min(head_h * 0.8, c.w * 0.2, 120)
+        c.icon(icon, (isz / 2, head_h * 0.5), size=isz)
+        x = isz + 14
+        name_s = min(head_h * 0.3 if narrow else head_h * 0.2, 30)
+        c.text((x, head_h * 0.5 - 4), _day_name(day, today, ctx), size=name_s, weight="bold", anchor="ls")
+        c.text((x, head_h * 0.5 + 2), f"{round(d['temperature_2m_max'][i])}° / {round(d['temperature_2m_min'][i])}° · {label}",
+               size=min(head_h * (0.22 if narrow else 0.17), 24), anchor="la", max_width=c.w - x if narrow else c.w * 0.5 - x)
+        if not compact:
+            stats = [("water-outline", f"{d['precipitation_probability_max'][i] or 0}% · {d['precipitation_sum'][i] or 0:g}"
+                      + (" in" if ctx.units == "imperial" else " mm")),
+                     ("weather-windy", f"{round(d['wind_speed_10m_max'][i] or 0)} {wind_u}"),
+                     ("weather-sunset-up", (d.get("sunrise") or [""] * 7)[i][11:16]),
+                     ("weather-sunset-down", (d.get("sunset") or [""] * 7)[i][11:16])]
+            if narrow:
+                rx, cw, sy, sh = 0, c.w / 2, head_h, top_h - head_h
+            else:
+                rx, cw, sy, sh = c.w * 0.56, c.w * 0.22, 0, top_h
+            rs = max(13, min(19, sh / 4.4))
+            for k, (ic, txt) in enumerate(stats):
+                xx, yy = rx + (k % 2) * cw, sy + sh * (k // 2 + 0.5) / 2
+                c.icon(ic, (xx, yy), size=rs * 1.35, anchor="lm")
+                c.text((xx + rs * 1.6, yy), txt, size=rs, anchor="lm", max_width=cw - rs * 1.7)
+        if compact:
+            return
+        y = top_h + 10
+        c.hline(y - 5, 0, c.w, dotted=True)
+        if variant == "full":
+            strip_h = round(c.h * 0.36)
+            self._hourly(c, data, (0, y, c.w, strip_h), day=day)
+            y += strip_h + 10
+            c.hline(y - 5, 0, c.w, dotted=True)
+        self._advice(c, self.advice(data, ctx, i) | {"label": ""}, (0, y, c.w, c.h - y), big=False)
+
+    def _hourly(self, c, data, box, day=None):
         x0, y0, w, h = box
         now = datetime.fromisoformat(data["current"]["time"])
         hours = [hh for hh in self._hours(data) if hh["dt"] > now]
+        if day is not None:  # a later day: its daytime hours
+            hours = [hh for hh in self._hours(data) if hh["dt"].date() == day and hh["dt"].hour >= 6]
         step = max(1, int(self.opts["step"]))
         want = int(self.opts["hours"]) or max(4, int(w // 70))
         pts = hours[step - 1::step][:max(2, want)]
@@ -266,7 +345,7 @@ class Weather(Widget):
     def _advice(self, c, adv, box, big):
         x0, y0, w, h = box
         wear = adv["wear"] + (" · " + ", ".join(adv["extras"]) if adv["extras"] else "")
-        if not big and adv["label"] != "Today":
+        if not big and adv["label"] not in ("Today", ""):
             wear = f"{adv['label']}: {wear[0].lower()}{wear[1:]}"
         lines = [("tshirt-crew-outline", wear)]
         u = adv["umbrella"]

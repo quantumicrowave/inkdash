@@ -9,3 +9,12 @@ widgets:
   - type: reading_streak
     area: [0, 4, 12, 4]
     options: {layout: heatmap, weeks: 18, metric: minutes}
+# used when the X4 is held upright (Device settings → Orientation)
+portrait:
+  grid: [1, 10]
+  widgets:
+    - type: reading_session
+      area: [0, 0, 1, 5]
+    - type: reading_streak
+      area: [0, 5, 1, 5]
+      options: {layout: heatmap, weeks: 13, metric: minutes}

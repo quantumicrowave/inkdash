@@ -44,7 +44,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.5.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -88,6 +88,8 @@ struct RtcState {
   Status status;          // what the status badge in the top corner currently shows
   char statusText[28];
   char lastResult[28];    // outcome of the last fetch, for the info screen
+  bool serverOk;          // the server answered the last request
+  bool lowBattery;        // the low-battery screen is showing
   uint32_t sleepS;
   uint8_t sinceFull;
   uint8_t failures;
@@ -95,7 +97,7 @@ struct RtcState {
   uint8_t wifiBssid[6];
   bool onScreenIsDash;  // false when a menu/error screen is showing
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D03;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D04;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -175,35 +177,6 @@ static void refresh(EInkDisplay::RefreshMode mode) {
   display.displayBuffer(mode);
 }
 
-static void drawFooterLabels(const char* a, const char* b, const char* c, const char* d) {
-  // Four labels next to the four front buttons, in slot order.
-  const char* labels[4] = {a, b, c, d};
-  gfx.setFont(&FreeSans9pt7b);
-  const uint8_t r = gfxRotation();
-  for (int i = 0; i < 4; i++) {
-    if (!labels[i] || !*labels[i]) continue;
-    int16_t bx, by;
-    uint16_t bw, bh;
-    gfx.getTextBounds(labels[i], 0, 0, &bx, &by, &bw, &bh);
-    if (buttonsOnSide()) {
-      // a column of labels along the button edge (right for landscape, left when flipped)
-      const int16_t rowH = gfx.height() / 4;
-      const int16_t y = i * rowH + rowH / 2 + bh / 2;
-      const int16_t x = r == 0 ? gfx.width() - 16 - bw - bx : 16 - bx;
-      gfx.setCursor(x, y);
-      gfx.print(labels[i]);
-      if (i) gfx.drawFastHLine(r == 0 ? gfx.width() - 170 : 0, i * rowH, 170, 1);
-    } else {
-      const int16_t colW = gfx.width() / 4;
-      const int16_t y = r == 1 ? gfx.height() - 14 : 28;
-      gfx.setCursor(i * colW + (colW - bw) / 2 - bx, y);
-      gfx.print(labels[i]);
-    }
-  }
-  if (buttonsOnSide()) gfx.drawFastVLine(r == 0 ? gfx.width() - 172 : 171, 0, gfx.height(), 1);
-  else gfx.drawFastHLine(0, r == 1 ? gfx.height() - 36 : 40, gfx.width(), 1);
-}
-
 static void messageScreen(const char* title, const char* l1, const char* l2 = nullptr, const char* l3 = nullptr,
                           const char* l4 = nullptr) {
   gfx.setRotation(gfxRotation());
@@ -235,11 +208,13 @@ static bool readPlane(File& f, uint8_t plane, uint8_t* dst) {
 static Status liveBadge = Status::Asleep;  // badge for frames drawn by the next fetch
 static String liveText;
 
-static void drawBadgeInto(Status s, const String& text) {
+static void drawBadgeInto(Status s, const String& label) {
   if (s == Status::None) return;
   gfx.setRotation(gfxRotation());
   gfx.setFont(&FreeSans9pt7b);
   gfx.setTextColor(1);
+  // the icon says asleep / awake / busy by itself; only problems get words
+  const String text = s == Status::Offline ? label : String();
   int16_t bx = 0, by = 0;
   uint16_t bw = 0, bh = 0;
   if (text.length()) gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
@@ -348,7 +323,8 @@ static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_
 }
 
 // Changes the badge on the dashboard that is on screen.
-static void drawStatus(Status s, const String& text = String()) {
+static void drawStatus(Status s, const String& label = String()) {
+  const String text = s == Status::Offline ? label : String();  // the icon says the rest
   liveBadge = s;
   liveText = text;
   if (!st.onScreenIsDash) return;
@@ -522,6 +498,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
 
   const int code = http.GET();
   FetchResult result = FetchResult::Failed;
+  st.serverOk = code == 200 || code == 304;
   if (code == 200) strlcpy(st.lastResult, "OK, updated", sizeof(st.lastResult));
   else if (code == 304) strlcpy(st.lastResult, "OK, up to date", sizeof(st.lastResult));
   else if (code < 0) strlcpy(st.lastResult, "server unreachable", sizeof(st.lastResult));
@@ -759,9 +736,13 @@ static String deviceApi(const char* method, const String& path, int& code) {
   return body;
 }
 
-enum MenuItem : uint8_t { M_CONNECT, M_UPDATE, M_ORIENT, M_COLORS, M_REFRESH, M_WIFI, M_WEBUI, M_RESTART, M_OFF, M_COUNT };
-static const char* const MENU_LABELS[M_COUNT] = {"Connect now", "Check for updates", "Orientation", "Colours",
-                                                 "Refresh every", "WiFi setup", "Web UI", "Restart", "Power off"};
+enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_REFRESH, M_UPDATE, M_WEBUI, M_WIFI, M_RESTART, M_OFF, M_COUNT };
+static const char* const MENU_LABELS[M_COUNT] = {"Connection", "Orientation", "Colours",  "Refresh every", "Firmware",
+                                                 "Web UI",     "WiFi setup",  "Restart",  "Power off"};
+// section headings shown above these items
+static const char* menuSection(uint8_t i) {
+  return i == M_CONNECT ? "CONNECTION" : i == M_ORIENT ? "DISPLAY" : i == M_UPDATE ? "SYSTEM" : nullptr;
+}
 static const char* const ORIENTS[4] = {"landscape", "landscape_flipped", "portrait", "portrait_flipped"};
 static const char* const ORIENT_NAMES[4] = {"Landscape", "Landscape, flipped", "Portrait", "Portrait, flipped"};
 static const uint16_t REFRESH_CHOICES[] = {10, 15, 30, 60, 120, 240};
@@ -778,6 +759,7 @@ static MenuState menu;
 static void loadServerSettings() {
   int code;
   const String b = deviceApi("GET", "/api/device/settings", code);
+  st.serverOk = code == 200;
   if (code != 200) return;
   menu.haveSettings = true;
   menu.colors = kvGet(b, "colors");
@@ -788,27 +770,32 @@ static void loadServerSettings() {
   setOrientation(kvGet(b, "orientation"));
 }
 
+static String connectionValue() {
+  if (WiFi.status() != WL_CONNECTED) return "offline";
+  return st.serverOk ? "online" : "no server";
+}
+
 static String menuValue(uint8_t i) {
   switch (i) {
+    case M_CONNECT:
+      return connectionValue();
     case M_ORIENT:
       for (uint8_t k = 0; k < 4; k++)
         if (orientation == ORIENTS[k]) return ORIENT_NAMES[k];
       return orientation;
     case M_COLORS:
-      return !menu.haveSettings ? "-" : menu.colors == "2" ? "Black and white" : "4 grays";
+      return !menu.haveSettings ? "-" : menu.colors == "2" ? "Black & white" : "4 grays";
     case M_REFRESH:
       return menu.haveSettings ? menu.refresh + " min" : "-";
     case M_UPDATE:
       return menu.installable.length() ? "install " + menu.installable : String(FW_VERSION);
-    case M_CONNECT:
-      return WiFi.status() == WL_CONNECTED ? "connected" : "offline";
     default:
       return String();
   }
 }
 
-// Which physical buttons move the highlight: the nav rocker's half that comes first
-// (top or left as the X4 is held) goes up.
+// Which physical buttons move the highlight: of the Left/Right pair, the one that comes
+// first as the X4 is held goes up.
 static void navButtons(uint8_t& up, uint8_t& down) {
   uint8_t fb[SLOTS];
   frontButtons(fb);
@@ -820,123 +807,176 @@ static void navButtons(uint8_t& up, uint8_t& down) {
   }
 }
 
+// Small boxed hints right next to the four front buttons, as CrossPoint does.
+static constexpr int16_t HINT_AT[SLOTS] = {78, 183, 298, 403};  // button centres along their edge
+static constexpr int16_t HINT_BAND = 82;                         // room the hints take at that edge
+static void drawHints(const char* const labels[SLOTS]) {
+  gfx.setFont(&FreeSans9pt7b);
+  const int16_t W = gfx.width(), H = gfx.height();
+  const uint8_t r = gfxRotation();
+  for (uint8_t i = 0; i < SLOTS; i++) {
+    if (!labels[i] || !*labels[i]) continue;
+    int16_t bx, by;
+    uint16_t tw, th;
+    gfx.getTextBounds(labels[i], 0, 0, &bx, &by, &tw, &th);
+    const int16_t w = max<int16_t>(66, tw + 18), h = 28;
+    int16_t x, y;
+    if (buttonsOnSide()) {
+      x = r == 0 ? W - w - 6 : 6;
+      y = HINT_AT[i] - h / 2;
+    } else {
+      x = HINT_AT[i] - w / 2;
+      y = r == 1 ? H - h - 4 : 4;
+    }
+    gfx.fillRoundRect(x, y, w, h, 6, 0);
+    gfx.drawRoundRect(x, y, w, h, 6, 1);
+    gfx.setTextColor(1);
+    gfx.setCursor(x + (w - tw) / 2 - bx, y + h / 2 + th / 2 - 1);
+    gfx.print(labels[i]);
+  }
+}
+
+static void contentRect(int16_t& left, int16_t& top, int16_t& right, int16_t& bottom) {
+  const int16_t W = gfx.width(), H = gfx.height();
+  const uint8_t r = gfxRotation();
+  left = r == 2 ? HINT_BAND : 0;
+  right = r == 0 ? W - HINT_BAND : W;
+  top = r == 3 ? 38 : 0;
+  bottom = r == 1 ? H - 38 : H;
+}
+
 static void drawMenu() {
   gfx.setRotation(gfxRotation());
   gfx.setTextColor(1);
   gfx.clear();
-  const int16_t W = gfx.width(), H = gfx.height();
-  const bool side = buttonsOnSide();
-  const int16_t left = gfxRotation() == 2 ? 176 : 0;
-  const int16_t right = side && gfxRotation() == 0 ? W - 176 : W;
-  const int16_t top = side ? 0 : (gfxRotation() == 3 ? 44 : 0);
-  const int16_t bottom = side ? H : (gfxRotation() == 1 ? H - 40 : H);
+  int16_t left, top, right, bottom;
+  contentRect(left, top, right, bottom);
+  const int16_t cw = right - left;
+  int16_t bx, by;
+  uint16_t bw, bh;
 
-  // title bar: name, connection, battery
-  gfx.fillRect(left, top, right - left, 44, 1);
-  gfx.setTextColor(0);
+  // header: name, connection, battery
   gfx.setFont(&FreeSansBold12pt7b);
-  gfx.setCursor(left + 16, top + 30);
+  gfx.setCursor(left + 20, top + 32);
   gfx.print("inkdash");
   gfx.setFont(&FreeSans9pt7b);
   char pct[8];
   snprintf(pct, sizeof pct, "%u%%", batteryPercent());
-  int16_t bx, by;
-  uint16_t bw, bh;
   gfx.getTextBounds(pct, 0, 0, &bx, &by, &bw, &bh);
-  gfx.setCursor(right - 52 - bw, top + 28);
+  drawBattery(right - 48, top + 18, batteryPercent(), 1);
+  gfx.setCursor(right - 56 - bw, top + 30);
   gfx.print(pct);
-  drawBattery(right - 44, top + 15, batteryPercent(), 0);
-  gfx.setTextColor(1);
+  const String conn = connectionValue();
+  gfx.getTextBounds(conn.c_str(), 0, 0, &bx, &by, &bw, &bh);
+  int16_t cx = right - 56 - 14 - bw - (WiFi.status() == WL_CONNECTED ? 28 : 0) - 30;
+  if (WiFi.status() == WL_CONNECTED) drawSignal(cx, top + 15, WiFi.RSSI());
+  gfx.setCursor(cx + (WiFi.status() == WL_CONNECTED ? 32 : 0), top + 30);
+  gfx.print(conn);
+  gfx.drawFastHLine(left + 16, top + 46, cw - 32, 1);
 
   // the list
-  const int16_t listW = (right - left) >= 600 ? 330 : right - left;
-  const int16_t rowH = 38;
+  const bool twoCol = cw >= 600;
+  const int16_t listW = twoCol ? 350 : cw;
+  const int16_t rowH = 30;
   int16_t y = top + 56;
   for (uint8_t i = 0; i < M_COUNT; i++) {
+    if (const char* sec = menuSection(i)) {
+      gfx.setFont(&FreeSansBold9pt7b);
+      gfx.setTextColor(1);
+      gfx.setCursor(left + 22, y + 18);
+      gfx.print(sec);
+      y += 24;
+    }
     const bool on = i == menu.sel;
-    if (on) gfx.fillRect(left + 8, y, listW - 16, rowH - 4, 1);
+    if (on) gfx.fillRoundRect(left + 12, y, listW - 24, rowH - 2, 6, 1);
     gfx.setTextColor(on ? 0 : 1);
-    gfx.setFont(on ? &FreeSansBold9pt7b : &FreeSans9pt7b);
-    gfx.setCursor(left + 20, y + 23);
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.setCursor(left + 22, y + 20);
     gfx.print(MENU_LABELS[i]);
     const String v = menuValue(i);
     if (v.length()) {
-      gfx.setFont(&FreeSans9pt7b);
       gfx.getTextBounds(v.c_str(), 0, 0, &bx, &by, &bw, &bh);
-      gfx.setCursor(left + listW - 20 - bw, y + 23);
+      gfx.setCursor(left + listW - 22 - bw, y + 20);
       gfx.print(v);
     }
     y += rowH;
   }
   gfx.setTextColor(1);
 
-  // details of the highlighted item, beside the list (landscape) or under it
-  int16_t dx = listW >= right - left ? left + 20 : left + listW + 14;
-  int16_t dy = listW >= right - left ? y + 16 : top + 76;
-  const int16_t dw = right - dx - 14;
+  // details of the highlighted item: beside the list, or under it in portrait
+  int16_t dx = twoCol ? left + listW + 16 : left + 22;
+  int16_t dy = twoCol ? top + 80 : y + 22;
+  const int16_t dw = right - dx - 16;
+  if (twoCol) gfx.drawFastVLine(left + listW + 2, top + 60, y - top - 64, 1);
   gfx.setFont(&FreeSans9pt7b);
   auto line = [&](const String& s) {
     if (dy > bottom - 8) return;
     gfx.setCursor(dx, dy);
-    gfx.print(s.length() > 40 ? s.substring(0, 39) + ".." : s);
+    gfx.print(s.length() > 36 ? s.substring(0, 35) + ".." : s);
     dy += 22;
   };
-  if (listW < right - left) gfx.drawFastVLine(dx - 8, top + 56, M_COUNT * rowH - 4, 1);
+  auto heading = [&](const char* s) {
+    gfx.setFont(&FreeSansBold9pt7b);
+    line(s);
+    gfx.setFont(&FreeSans9pt7b);
+  };
   switch (menu.sel) {
     case M_CONNECT:
+      heading("WiFi");
       if (WiFi.status() == WL_CONNECTED) {
-        line(WiFi.SSID());
-        drawSignal(dx, dy - 15, WiFi.RSSI());
-        line(String("        ") + WiFi.RSSI() + " dBm");
+        line(WiFi.SSID() + "  (" + WiFi.RSSI() + " dBm)");
         line(WiFi.localIP().toString());
       } else {
-        line(storedSsid().length() ? "Saved network: " + storedSsid() : String("No network saved"));
+        line(storedSsid().length() ? storedSsid() + ": not connected" : String("No network saved"));
       }
-      line("Last fetch: " + String(st.lastResult[0] ? st.lastResult : "-"));
+      dy += 6;
+      heading("Server");
+      line(serverUrl.length() ? serverUrl : String("not set"));
+      line(String("Last fetch: ") + (st.lastResult[0] ? st.lastResult : "-"));
       line("Refreshes every " + String(st.sleepS / 60) + " min");
-      break;
-    case M_UPDATE:
-      line(String("This X4: ") + FW_VERSION);
-      if (menu.server.length()) line("Server: inkdash " + menu.server);
-      line(menu.offered.length() ? "Offered: " + menu.offered : String("No firmware offered yet"));
-      line("Select fetches the newest release");
-      line("from GitHub through the server.");
+      dy += 6;
+      line("Select reconnects and fetches.");
       break;
     case M_ORIENT:
     case M_COLORS:
     case M_REFRESH:
-      line(menu.haveSettings ? "Select to change. Saved on the" : "Needs the server: connect first.");
-      if (menu.haveSettings) line("server; the web UI shows it too.");
-      if (menu.sel == M_COLORS) line("Black and white reacts faster.");
+      line(menu.haveSettings ? "Select changes it. It's saved on" : "Needs the server: Connection first.");
+      if (menu.haveSettings) line("the server, like the web UI's Settings.");
+      if (menu.sel == M_COLORS) line("Black & white reacts faster.");
       if (menu.sel == M_REFRESH && menu.quiet.length()) line("Quiet hours: " + menu.quiet);
+      break;
+    case M_UPDATE:
+      line(String("This X4 runs ") + FW_VERSION);
+      if (menu.server.length()) line("Server: inkdash " + menu.server);
+      if (menu.offered.length()) line("Offered: " + menu.offered);
+      dy += 6;
+      line(menu.installable.length() ? "Select installs it now." : "Select checks GitHub for a release.");
+      break;
+    case M_WEBUI:
+      if (serverUrl.length() && dw >= 140) {
+        const int16_t q = min<int16_t>(160, dw);
+        drawQr(serverUrl, dx, dy - 12, q);
+        dy += q + 6;
+      }
+      line(serverUrl.length() ? serverUrl : String("Server not set"));
       break;
     case M_WIFI:
       line("Opens the inkdash-setup network");
       line("to change WiFi, server or token.");
       break;
-    case M_WEBUI:
-      if (serverUrl.length() && dw >= 150) {
-        const int16_t q = min<int16_t>(150, dw);
-        drawQr(serverUrl, dx, dy - 10, q);
-        dy += q + 4;
-      }
-      line(serverUrl.length() ? serverUrl : String("Server not set"));
-      break;
     case M_RESTART:
       line("Starts the firmware again.");
       break;
     case M_OFF:
-      line("Turns the X4 off. Hold POWER");
-      line("to turn it back on.");
+      line("Turns the X4 off; it no longer");
+      line("refreshes. Hold POWER to start.");
       break;
   }
   if (menu.note.length()) {
-    dy += 6;
-    gfx.setFont(&FreeSansBold9pt7b);
-    line(menu.note);
+    dy += 10;
+    heading(menu.note.c_str());
   }
 
-  // button labels, in the order the buttons sit
   uint8_t fb[SLOTS], up, down;
   frontButtons(fb);
   navButtons(up, down);
@@ -946,7 +986,7 @@ static void drawMenu() {
               : fb[i] == up                     ? "Up"
                                                 : "Down";
   }
-  drawFooterLabels(labels[0], labels[1], labels[2], labels[3]);
+  drawHints(labels);
   refresh(EInkDisplay::FAST_REFRESH);
   st.onScreenIsDash = false;
 }
@@ -954,8 +994,9 @@ static void drawMenu() {
 static bool saveDeviceSetting(const String& query) {
   int code;
   const String b = deviceApi("POST", "/api/device/settings?" + query, code);
+  st.serverOk = code == 200;
   if (code != 200) {
-    menu.note = "Couldn't save: server unreachable.";
+    menu.note = "Couldn't save: no server.";
     return false;
   }
   menu.colors = kvGet(b, "colors");
@@ -969,21 +1010,21 @@ static bool saveDeviceSetting(const String& query) {
 // Connects (or reconnects) to the saved WiFi and fetches the dashboard. True when
 // the fresh dashboard is on screen.
 static bool connectNow() {
-  menu.note = "Connecting to " + (storedSsid().length() ? storedSsid() : String("WiFi")) + "...";
+  menu.note = "Connecting...";
   drawMenu();
   WiFi.disconnect();
   st.wifiChannel = 0;  // full scan, in case the router changed
   if (!wifiConnect(true)) {
-    menu.note = "Couldn't connect. Try WiFi setup.";
+    menu.note = "No WiFi. Try WiFi setup.";
     return false;
   }
   rememberWifi();
   loadServerSettings();
   memset(st.etag, 0, sizeof(st.etag));
   liveBadge = Status::Awake;
-  liveText = "awake";
+  liveText = "";
   if (fetchFrame(st.slot, true, EInkDisplay::HALF_REFRESH) == FetchResult::Failed) {
-    menu.note = "WiFi OK, but the server didn't answer.";
+    menu.note = "WiFi works; the server doesn't answer.";
     return false;
   }
   return true;
@@ -1003,33 +1044,36 @@ static void checkForUpdates() {
     menu.note = "Update failed.";
     return;
   }
-  menu.note = "Checking GitHub...";
+  menu.note = "Checking...";
   drawMenu();
   int code;
   const String b = deviceApi("POST", "/api/device/update", code);
+  st.serverOk = code == 200;
   if (code != 200) {
-    menu.note = code < 0 ? "Server unreachable." : "Server said HTTP " + String(code);
+    menu.note = code < 0 ? "No server." : "Server said HTTP " + String(code);
     return;
   }
   menu.offered = kvGet(b, "offered");
   const String err = kvGet(b, "error");
   if (menu.offered.length() && menu.offered != FW_VERSION) {
     menu.installable = menu.offered;
-    menu.note = "Version " + menu.offered + " ready: Select installs.";
+    menu.note = menu.offered + " is ready: Select installs.";
   } else if (err.length()) {
     menu.note = err;
   } else {
-    menu.note = String("Up to date (") + FW_VERSION + ").";
+    menu.note = "Up to date.";
   }
 }
 
-// Returns when the user leaves the menu (or after a minute without a press).
-static void runMenu() {
+// Runs until Back (or POWER) leaves, or a minute without a press. True when a long
+// POWER press asked to sleep.
+static bool runMenu() {
   menu.note = "";
   menu.installable = "";
   if (WiFi.status() == WL_CONNECTED) loadServerSettings();
   drawMenu();
-  uint32_t last = millis();
+  uint32_t last = millis(), powerDownAt = 0;
+  bool sleep = false;
   while (millis() - last < 60000) {
     input.update();
     uint8_t up, down;
@@ -1046,11 +1090,18 @@ static void runMenu() {
       redraw = true;
     }
     if (input.wasPressed(InputManager::BTN_BACK)) break;
+    // POWER: a short press closes the menu, a long one puts the X4 to sleep
+    if (input.wasPressed(InputManager::BTN_POWER)) powerDownAt = millis();
+    if (powerDownAt && input.isPressed(InputManager::BTN_POWER) && millis() - powerDownAt > LONG_PRESS_MS) {
+      sleep = true;
+      break;
+    }
+    if (input.wasReleased(InputManager::BTN_POWER) && powerDownAt) break;
     if (input.wasPressed(InputManager::BTN_CONFIRM)) {
       redraw = true;
       switch (menu.sel) {
         case M_CONNECT:
-          if (connectNow()) return;
+          if (connectNow()) return false;
           break;
         case M_UPDATE:
           checkForUpdates();
@@ -1098,10 +1149,35 @@ static void runMenu() {
     if (redraw) drawMenu();
     delay(10);
   }
+  if (sleep) return true;
   if (!showCached(st.slot, EInkDisplay::HALF_REFRESH)) {
     display.clearScreen(0xFF);
     refresh(EInkDisplay::HALF_REFRESH);
   }
+  return false;
+}
+
+// ---- low battery ------------------------------------------------------------------
+// Below LOW_BATTERY the X4 stops fetching and shows an empty battery until it is
+// charged; it checks again every few hours.
+static constexpr uint8_t LOW_BATTERY = 5, BATTERY_OK_AGAIN = 10;
+static constexpr uint32_t LOW_BATTERY_CHECK_S = 3 * 3600;
+static void drawLowBattery() {
+  gfx.setRotation(gfxRotation());
+  gfx.setTextColor(1);
+  gfx.clear();
+  const int16_t W = gfx.width(), H = gfx.height();
+  const int16_t bw = 180, bh = 90, x = (W - bw) / 2, y = H / 2 - bh - 30;
+  for (int k = 0; k < 5; k++) gfx.drawRoundRect(x + k, y + k, bw - 2 * k, bh - 2 * k, 14, 1);
+  gfx.fillRoundRect(x + bw, y + bh / 2 - 18, 14, 36, 4, 1);
+  gfx.fillRect(x + 14, y + 14, 14, bh - 28, 1);  // the last sliver
+  gfx.setFont(&FreeSansBold18pt7b);
+  gfx.centered("Battery low", y + bh + 64);
+  gfx.setFont(&FreeSans9pt7b);
+  gfx.centered("Charge the X4 to keep the dashboard updating.", y + bh + 104);
+  gfx.centered("Refreshes are paused until then.", y + bh + 130);
+  refresh(EInkDisplay::FULL_REFRESH);
+  st.onScreenIsDash = false;
 }
 
 // ---- modes ----------------------------------------------------------------------
@@ -1137,13 +1213,17 @@ static void interactive(bool wokeByPower) {
       delay(10);
     }
     if (menu) {
-      runMenu();
+      const bool sleep = runMenu();
       freeink::PowerManager::waitForPowerButtonRelease();
+      if (sleep) return;
     }
   }
   input.update();
-  // Feedback first: the badge flips from the moon to "waking up" straight away.
-  drawStatus(Status::Loading, "waking up");
+  // No redraw yet: on a 4-gray frame any change of the corner is a full refresh, which
+  // would hold up the buttons. The badge changes with the first new frame; only if
+  // WiFi is slow does a "busy" badge appear after a moment.
+  const uint32_t wokeAt = millis();
+  bool busyShown = false;
 
   bool pendingFetch = true;  // the user woke the device: show fresh data
   String label = "awake";     // badge text once the fetch is done
@@ -1185,21 +1265,21 @@ static void interactive(bool wokeByPower) {
       lastActivity = millis();
     }
 
-    // Power: short press sleeps, long press opens the menu.
+    // Power: a short press opens the menu, a long press sleeps.
     if (input.wasPressed(InputManager::BTN_POWER)) {
       powerDownAt = millis();
       powerLongHandled = false;
     }
     if (powerDownAt && input.isPressed(InputManager::BTN_POWER) && !powerLongHandled &&
         millis() - powerDownAt > LONG_PRESS_MS) {
-      powerLongHandled = true;
-      runMenu();
-      pendingFetch = true;
-      lastActivity = millis();
+      return;  // long press: sleep (goToSleep waits for the release)
     }
-    if (input.wasReleased(InputManager::BTN_POWER)) {
-      if (!powerLongHandled && powerDownAt) return;  // short press: sleep
+    if (input.wasReleased(InputManager::BTN_POWER) && powerDownAt) {
       powerDownAt = 0;
+      if (runMenu()) return;
+      freeink::PowerManager::waitForPowerButtonRelease();
+      input.update();
+      lastActivity = millis();
     }
 
     if (pendingFetch && WiFi.status() == WL_CONNECTED) {
@@ -1214,6 +1294,10 @@ static void interactive(bool wokeByPower) {
       st.sinceFull++;
       if (r == FetchResult::Failed) drawStatus(Status::Offline, "offline");
       else drawStatus(Status::Awake, label);  // no-op when the new frame already carries it
+    }
+    if (pendingFetch && !busyShown && WiFi.status() != WL_CONNECTED && millis() - wokeAt > 1500) {
+      busyShown = true;
+      drawStatus(Status::Loading);  // still connecting: say we're awake and busy
     }
     if (pendingFetch && millis() - lastActivity > WIFI_TIMEOUT_MS && WiFi.status() != WL_CONNECTED) {
       pendingFetch = false;
@@ -1245,6 +1329,15 @@ void setup() {
   loadSettings();
 
   if (serverUrl.isEmpty() || !hasStoredWifi()) runSetupPortal();  // does not return
+
+  // Nearly empty: show an empty battery once and check again every few hours.
+  const uint16_t bat = batteryPercent();
+  if (bat > 0 && (st.lowBattery ? bat < BATTERY_OK_AGAIN : bat <= LOW_BATTERY)) {
+    if (!st.lowBattery) drawLowBattery();
+    st.lowBattery = true;
+    goToSleep(LOW_BATTERY_CHECK_S);
+  }
+  st.lowBattery = false;
 
   if (cause == ESP_SLEEP_WAKEUP_TIMER) {
     scheduledRefresh();

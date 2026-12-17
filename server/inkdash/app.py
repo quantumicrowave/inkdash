@@ -25,16 +25,35 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from . import art as artlib
 from . import firmware, plugins, render, sources
-from .config import slugify
+from .config import CONFIG_DIR, PLUGIN_DIR, slugify
 from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
                      dump_yaml,
                      validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+class _Ring(logging.Handler):
+    """The last log lines, for the web UI's Logs window."""
+    def __init__(self, n=800):
+        super().__init__()
+        self.lines: list[str] = []
+        self.n = n
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
+
+    def emit(self, record):
+        try:
+            self.lines.append(self.format(record))
+            del self.lines[:-self.n]
+        except Exception:
+            pass
+
+
+LOG_RING = _Ring()
+logging.getLogger().addHandler(LOG_RING)
 
 cfg: Config
 http: Http
@@ -87,7 +106,7 @@ def _device_token_ok(request: Request) -> bool:
 @app.middleware("http")
 async def auth(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/device/") or path.startswith("/api/ingest/"):
+    if path.startswith("/api/device/"):
         if not _device_token_ok(request):
             return JSONResponse({"error": "bad or missing device token"}, status_code=401)
     elif UI_PASSWORD and path not in ("/healthz", "/icon.png"):
@@ -363,17 +382,6 @@ async def device_update():
     return _kv({"offered": (fw or {}).get("version", ""), "latest": rel.get("version", ""), "error": msg})
 
 
-@app.post("/api/ingest/reading")
-async def ingest_reading(request: Request):
-    """{"words": 1200, "date": "2026-12-16", "mode": "add"|"set"}"""
-    body = await request.json()
-    from .widgets.readwise import add_words
-
-    day = body.get("date") or render.make_context(cfg, http, state).now.date().isoformat()
-    add_words(state, day, int(body["words"]), body.get("mode", "add"))
-    return {"ok": True, "date": day, "total": state("reading")["days"][day]}
-
-
 # ---------------------------------------------------------------------- UI: general
 @app.get("/", response_class=HTMLResponse)
 async def index():
@@ -415,6 +423,10 @@ def _dash_view(did: str, d: dict) -> dict:
     names = {s["id"]: s["name"] for s in sources.all_sources(cfg.settings)}
     return {"id": did, "name": d.get("name", did), "description": d.get("description", ""),
             "kind": "template" if tid else "personal", "template": tid,
+            "customized": bool(not tid or any(k in raw for k in ("variables", "name", "description", "side_buttons",
+                                                                    "refresh_minutes", "refresh"))),
+            "side_help": [w.side_buttons for w in (plugins.REGISTRY.get(x.get("type")) for x in d.get("widgets") or [])
+                          if w is not None and getattr(w, "side_buttons", "")],
             "template_name": (tpl or {}).get("name"), "template_source": d.get("_template_source"),
             "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},
             "sources": sources.dashboard_sources(d, cfg.settings),
@@ -422,7 +434,6 @@ def _dash_view(did: str, d: dict) -> dict:
             "mtime": raw.get("_mtime", 0),
             "orientation": d.get("orientation", cfg.orientation),
             "side_buttons": DEFAULT_SIDE | (d.get("side_buttons") or {}),
-            "colors": int(d.get("colors") or cfg.device.get("colors", 4)),
             "refresh_minutes": d.get("refresh_minutes"),
             "widgets": [w.get("type") for w in d.get("widgets") or []]}
 
@@ -499,8 +510,7 @@ async def patch_dashboard(did: str, request: Request):
     """Change a dashboard's top-level settings (name, side buttons, colours…) without the YAML editor."""
     body = await request.json()
     d = yaml.safe_load(cfg.dashboard_text(did)) or {}
-    for k in ("name", "description", "side_buttons", "colors", "refresh_minutes", "refresh", "orientation",
-              "variables"):
+    for k in ("name", "description", "side_buttons", "refresh_minutes", "refresh", "variables"):
         if k in body:
             if body[k] in (None, ""):
                 d.pop(k, None)
@@ -521,6 +531,9 @@ async def new_dashboard(request: Request):
         if tid not in tpls:
             raise HTTPException(404, "no such template")
         data, base = {"template": tid}, tid
+        if body.get("own"):  # a copy of the layout to change freely: yours from the start
+            d = sources.resolve_dashboard({"template": tid}, cfg.settings)
+            data = {k: v for k, v in d.items() if not k.startswith("_") and k not in ("orientation",)}
     elif body.get("copy"):
         data = yaml.safe_load(cfg.dashboard_text(body["copy"])) or {}
         data["name"] = f"{data.get('name') or cfg.dashboards.get(body['copy'], {}).get('name', body['copy'])} (copy)"
@@ -794,8 +807,88 @@ async def _preview(d: dict, page: int, mode: str, scale: float):
     return Response(buf.getvalue(), media_type="image/png",
                     headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
                              "X-Side-Buttons": ",".join((DEFAULT_SIDE | (d.get("side_buttons") or {})).values()),
+                             "X-Side-Help": quote(" · ".join(dict.fromkeys(
+                                 w.side_buttons for w in (plugins.REGISTRY.get(x.get("type")) for x in d.get("widgets") or [])
+                                 if w is not None and getattr(w, "side_buttons", "")))),
                              "X-Boxes": ";".join(f"{w.get('type')},{x},{y},{bw},{bh}"
                                                  for w, (x, y, bw, bh) in render.layout(d))})
+
+
+# ---------------------------------------------------------------------- logs, about, plugins
+@app.get("/api/logs", response_class=PlainTextResponse)
+async def logs(lines: int = 300, level: str = ""):
+    out = LOG_RING.lines
+    if level:
+        out = [x for x in out if f" {level.upper()} " in x]
+    return "\n".join(out[-max(1, min(lines, 800)):])
+
+
+@app.get("/api/about")
+async def about():
+    import platform
+
+    return {"version": VERSION, "python": platform.python_version(), "repo": cfg.device.get("firmware_repo"),
+            "config_dir": str(CONFIG_DIR), "widgets": len(plugins.REGISTRY), "dashboards": len(cfg.dashboards),
+            "firmware_offered": (firmware.local_info() or {}).get("version"),
+            "device_firmware": state("device").get("fw")}
+
+
+@app.get("/api/plugins")
+async def list_plugins():
+    plugins.sync_plugins_cached(0)
+    out = []
+    for p in sorted(PLUGIN_DIR.glob("*.py")):
+        if p.name.startswith("_"):
+            continue
+        out.append({"file": p.name, "widgets": [n for n, o in plugins._ORIGIN.items() if o == str(p)],
+                    "sources": [k for k, v in sources.SOURCES.items() if v.get("_file") == str(p)],
+                    "error": plugins.PLUGIN_ERRORS.get(str(p))})
+    return out
+
+
+@app.post("/api/plugins")
+async def upload_plugin(file: UploadFile = File(...), source: str = ""):
+    """A widget plugin (.py) from the browser. With ?source=<your source>, its widgets
+    are added to that source."""
+    name = Path(file.filename or "").name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py", name):
+        raise HTTPException(400, "a plugin is a .py file named with letters, digits, - and _")
+    data = await file.read()
+    try:
+        compile(data, name, "exec")
+    except SyntaxError as e:
+        raise HTTPException(400, f"{name} line {e.lineno}: {e.msg}")
+    dest = PLUGIN_DIR / name
+    dest.write_bytes(data)
+    plugins.sync_plugins(PLUGIN_DIR)
+    widgets_ = [n for n, o in plugins._ORIGIN.items() if o == str(dest)]
+    err = plugins.PLUGIN_ERRORS.get(str(dest))
+    if source and not err and widgets_:
+        st = copy.deepcopy(cfg.settings)
+        c = (st.get("custom_sources") or {}).get(source)
+        if c is not None:
+            c["widgets"] = list(dict.fromkeys((c.get("widgets") or []) + widgets_))
+            cfg.save_settings(st)
+    log.info("plugin %s uploaded: widgets %s", name, ", ".join(widgets_) or "none")
+    return {"ok": not err, "file": name, "widgets": widgets_, "error": err}
+
+
+@app.delete("/api/plugins/{name}")
+async def delete_plugin(name: str):
+    p = PLUGIN_DIR / Path(name).name
+    if p.suffix != ".py" or not p.exists():
+        raise HTTPException(404, "no such plugin")
+    _backup_plugin(p)
+    p.unlink()
+    plugins.sync_plugins(PLUGIN_DIR)
+    return {"ok": True}
+
+
+def _backup_plugin(p: Path) -> None:
+    from .config import BACKUP_DIR
+
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    (BACKUP_DIR / f"{p.stem}-{time.strftime('%Y%m%d-%H%M%S')}.py").write_bytes(p.read_bytes())
 
 
 # ---------------------------------------------------------------------- widgets & secrets

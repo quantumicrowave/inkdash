@@ -36,3 +36,20 @@ widgets:
     options:
       style: list
       entities: ${sensors}
+# used when the X4 is held upright
+portrait:
+  grid: [1, 10]
+  widgets:
+    - type: header
+      area: [0, 0, 1, 1]
+    - type: ha_climate
+      area: [0, 1, 1, 5]
+      title: Rooms
+      options:
+        rooms: ${rooms}
+    - type: ha_sensors
+      area: [0, 6, 1, 4]
+      title: Sensors
+      options:
+        style: list
+        entities: ${sensors}
