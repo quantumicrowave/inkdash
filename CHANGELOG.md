@@ -2,7 +2,7 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
-## [Unreleased]
+## [1.8.1] - 2026-12-17
 
 - Web UI: on phones the preview no longer has a white band under the dashboard (the mockup's screen was stretched to the height of its front buttons).
 

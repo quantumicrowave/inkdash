@@ -31,7 +31,7 @@ from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWAR
                      validate_dashboard)
 from .store import Http, State
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
