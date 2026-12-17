@@ -2,6 +2,12 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- X4: downloads run in the background while awake, so every button press is read at once instead of being lost while a frame downloads. A front button shows that dashboard's saved frame immediately; pressing it again refreshes it, with the busy dots at once. Side presses show a counter in the corner ("+2") and are sent together; a newer press cancels the download it makes obsolete, and only the frame you ended on is shown.
+- Server: side presses sent together move that many items (previous / next).
+- Web UI: the front buttons on the X4 picture no longer open their dashboard's page (Button 1–4 above the editor still do).
+
 ## [1.6.0] - 2026-12-17
 
 - Readwise: chapter and section headings (highlights carrying the `.h1`–`.h6` heading tags, which Readwise Books adds for chapters) no longer show up as highlights, in rotating highlights, the Daily Review or a session's latest highlight.

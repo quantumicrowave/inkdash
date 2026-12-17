@@ -219,7 +219,8 @@ static void drawBadgeInto(Status s, const String& label) {
   gfx.setFont(&FreeSans9pt7b);
   gfx.setTextColor(1);
   // the icon says asleep / awake / busy by itself; only problems get words
-  const String text = s == Status::Offline ? label : String();
+  const bool counter = s == Status::Loading && (label.startsWith("+") || label.startsWith("-"));
+  const String text = s == Status::Offline || counter ? label : String();
   int16_t bx = 0, by = 0;
   uint16_t bw = 0, bh = 0;
   if (text.length()) gfx.getTextBounds(text.c_str(), 0, 0, &bx, &by, &bw, &bh);
@@ -352,7 +353,8 @@ static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_
 
 // Changes the badge on the dashboard that is on screen.
 static void drawStatus(Status s, const String& label = String()) {
-  const String text = s == Status::Offline ? label : String();  // the icon says the rest
+  const bool counter = s == Status::Loading && (label.startsWith("+") || label.startsWith("-"));
+  const String text = s == Status::Offline || counter ? label : String();  // the icon says the rest
   liveBadge = s;
   liveText = text;
   if (!st.onScreenIsDash) return;
@@ -504,114 +506,223 @@ static void maybeUpdateFirmware(const String& advertised, bool manual = false) {
   }
 }
 
-static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::RefreshMode mode,
-                              bool redirected = false) {
-  if (serverUrl.isEmpty()) return FetchResult::Failed;
-  WiFiClient* client = makeClient();
-  HTTPClient http;
-  String url = serverUrl + "/api/device/frame?slot=" + slot + "&page=" + st.page[slot] + "&bat=" + batteryPercent() +
-               "&mv=" + batteryMv() + "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&fmt=gray4q&wake=" +
-               (userInitiated ? "button" : "timer");
-  if (!http.begin(*client, url)) {
-    delete client;
-    return FetchResult::Failed;
-  }
-  http.setTimeout(20000);
-  http.setReuse(false);
-  http.addHeader("Authorization", "Bearer " + deviceToken);
-  const bool haveCache = LittleFS.exists(cachePath(slot));
-  if (st.etag[slot][0] && haveCache) http.addHeader("If-None-Match", st.etag[slot]);
-  static const char* hdrs[] = {"ETag",      "X-Sleep",       "X-Slot-Count", "X-Page",       "X-Refresh",
-                               "X-Firmware", "X-Orientation", "X-Slot",       "X-Slot-Names", "Location",
-                               "X-Gray-Delay", "X-UI-URL"};
-  http.collectHeaders(hdrs, 12);
+// ---- fetching ---------------------------------------------------------------------
+// A fetch is split in two: download() talks to the server and writes the frame to a
+// temporary file, touching neither the screen nor the X4's state, so it can run on a
+// background task while the buttons keep working; applyFetch() then takes the result
+// over on the main task (state, cache file, screen).
+struct Fetched {
+  uint8_t slot = 0;        // what was asked for
+  int code = -1;           // HTTP status; -1 unreachable, -2 cancelled by a newer press
+  bool file = false;       // a complete new frame is waiting in `tmp`
+  uint8_t target = 0;      // the dashboard the server answered with
+  bool hasSlot = false, hasNames = false, hasUi = false, hasGray = false;
+  long sleepS = 0, slotCount = 0, grayDelay = 0;
+  char etag[40] = "", names[160] = "", refresh[8] = "", firmware[16] = "", orient[24] = "", ui[96] = "";
+  char tmp[24] = "";       // the temporary file it was written to (one per download)
+  char newServer[128] = "";  // http:// was redirected to https://: use this from now on
+};
 
-  const int code = http.GET();
-  FetchResult result = FetchResult::Failed;
+static void download(uint8_t slot, int16_t delta, bool user, String server, const String& token, const String& etag,
+                     Fetched& out, volatile bool* cancel) {
+  out.slot = out.target = slot;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (server.isEmpty()) return;
+    WiFiClient* client = server.startsWith("https://") ? static_cast<WiFiClient*>(new WiFiClientSecure())
+                                                       : new WiFiClient();
+    if (server.startsWith("https://")) static_cast<WiFiClientSecure*>(client)->setInsecure();  // see makeClient()
+    HTTPClient http;
+    const String url = server + "/api/device/frame?slot=" + slot + "&page=" + delta + "&bat=" + batteryPercent() +
+                       "&mv=" + batteryMv() + "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&fmt=gray4q&wake=" +
+                       (user ? "button" : "timer");
+    if (!http.begin(*client, url)) {
+      delete client;
+      return;
+    }
+    http.setTimeout(20000);
+    http.setReuse(false);
+    http.addHeader("Authorization", "Bearer " + token);
+    if (etag.length() && LittleFS.exists(cachePath(slot))) http.addHeader("If-None-Match", etag);
+    static const char* hdrs[] = {"ETag",       "X-Sleep",       "X-Slot-Count", "X-Refresh",    "X-Firmware",
+                                 "X-Orientation", "X-Slot",     "X-Slot-Names", "Location",     "X-Gray-Delay",
+                                 "X-UI-URL"};
+    http.collectHeaders(hdrs, 11);
+    out.code = http.GET();
+    const int code = out.code;
+
+    if ((code == 301 || code == 302 || code == 307 || code == 308) && attempt == 0 &&
+        http.header("Location").startsWith("https://") && server.startsWith("http://")) {
+      const String loc = http.header("Location");
+      const int api = loc.indexOf("/api/");
+      http.end();
+      delete client;
+      if (api <= 0) return;
+      server = loc.substring(0, api);
+      strlcpy(out.newServer, server.c_str(), sizeof(out.newServer));
+      continue;  // once more over https
+    }
+    if (code == 200 || code == 304) {
+      if (http.hasHeader("X-Slot")) {
+        out.hasSlot = true;
+        out.target = constrain(http.header("X-Slot").toInt(), 0L, (long)CACHE_SLOTS - 1);
+      }
+      if (http.hasHeader("X-Slot-Names")) {
+        out.hasNames = true;
+        strlcpy(out.names, http.header("X-Slot-Names").c_str(), sizeof(out.names));
+      }
+      out.sleepS = http.header("X-Sleep").toInt();
+      out.slotCount = http.header("X-Slot-Count").toInt();
+      strlcpy(out.orient, http.header("X-Orientation").c_str(), sizeof(out.orient));
+      strlcpy(out.refresh, http.header("X-Refresh").c_str(), sizeof(out.refresh));
+      strlcpy(out.firmware, http.header("X-Firmware").c_str(), sizeof(out.firmware));
+      strlcpy(out.etag, http.header("ETag").c_str(), sizeof(out.etag));
+      if (http.hasHeader("X-UI-URL")) {
+        out.hasUi = true;
+        strlcpy(out.ui, http.header("X-UI-URL").c_str(), sizeof(out.ui));
+      }
+      if (http.hasHeader("X-Gray-Delay")) {
+        out.hasGray = true;
+        out.grayDelay = http.header("X-Gray-Delay").toInt();
+      }
+    }
+    const int size = http.getSize();
+    if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES || size == (int)QUICK_FRAME_BYTES)) {
+      // into a temporary file: a dropped connection never leaves a corrupt cache entry
+      static uint8_t seq = 0;
+      const String tmp = cachePath(out.target) + ".t" + (seq++ % 8);  // never the file being taken over
+      strlcpy(out.tmp, tmp.c_str(), sizeof(out.tmp));
+      File f = LittleFS.open(tmp, "w");
+      WiFiClient* stream = http.getStreamPtr();
+      static uint8_t chunk[2048];
+      size_t got = 0;
+      uint32_t lastData = millis();
+      while (f && got < (size_t)size && millis() - lastData < 10000) {
+        if (cancel && *cancel) break;  // a newer press wants something else
+        const int avail = stream->available();
+        if (avail > 0) {
+          const size_t n = stream->readBytes(chunk, min<size_t>(min<size_t>(avail, sizeof(chunk)), size - got));
+          if (f.write(chunk, n) != n) break;
+          got += n;
+          lastData = millis();
+        } else {
+          delay(2);
+        }
+      }
+      if (f) f.close();
+      if (got == (size_t)size) {
+        out.file = true;
+      } else {
+        LittleFS.remove(tmp);
+        if (cancel && *cancel) out.code = -2;
+      }
+    }
+    http.end();
+    delete client;
+    return;
+  }
+}
+
+// Takes a download over. `show`: put the frame on screen if it is the dashboard being
+// looked at; quick: in black and white first (button presses).
+static FetchResult applyFetch(const Fetched& f, EInkDisplay::RefreshMode mode, bool quick, bool show) {
+  if (f.newServer[0]) {
+    serverUrl = f.newServer;
+    saveSettings(serverUrl, deviceToken);
+  }
+  const int code = f.code;
+  if (code == -2) return FetchResult::Failed;  // cancelled: nothing to take over (the file is gone)
   st.serverOk = code == 200 || code == 304;
   if (code == 200) strlcpy(st.lastResult, "OK, updated", sizeof(st.lastResult));
   else if (code == 304) strlcpy(st.lastResult, "OK, up to date", sizeof(st.lastResult));
   else if (code < 0) strlcpy(st.lastResult, "server unreachable", sizeof(st.lastResult));
   else snprintf(st.lastResult, sizeof(st.lastResult), "HTTP %d", code);
-
-  // http:// entered but the server (e.g. SWAG) redirects to https://: switch for good.
-  if ((code == 301 || code == 302 || code == 307 || code == 308) && !redirected &&
-      http.header("Location").startsWith("https://") && serverUrl.startsWith("http://")) {
-    String loc = http.header("Location");
-    const int api = loc.indexOf("/api/");
-    if (api > 0) {
-      serverUrl = loc.substring(0, api);
-      saveSettings(serverUrl, deviceToken);
-    }
-    http.end();
-    delete client;
-    return api > 0 ? fetchFrame(slot, userInitiated, mode, true) : FetchResult::Failed;
+  if (code == 401 || code == 403) {
+    messageScreen("Not authorised", "The server rejected this", "device token.", "Menu > WiFi setup", "to change it.");
+    return FetchResult::Failed;
   }
+  if (code != 200 && code != 304) return FetchResult::Failed;
 
-  uint8_t target = slot;  // the server may answer with another dashboard (schedule, button hold)
-  if (code == 200 || code == 304) {
-    if (http.hasHeader("X-Slot")) target = constrain(http.header("X-Slot").toInt(), 0L, (long)CACHE_SLOTS - 1);
-    if (http.hasHeader("X-Slot-Names")) parseSlotNames(http.header("X-Slot-Names"));
-    const long sleepS = http.header("X-Sleep").toInt();
-    if (sleepS > 0) st.sleepS = constrain(sleepS, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
-    const long slots = http.header("X-Slot-Count").toInt();
-    if (slots > 0) st.slotCount = min<long>(slots, SLOTS);
-    if (http.hasHeader("X-Page")) st.page[target] = http.header("X-Page").toInt();
-    setOrientation(http.header("X-Orientation"));
-    if (http.hasHeader("X-UI-URL")) strlcpy(st.uiUrl, http.header("X-UI-URL").c_str(), sizeof(st.uiUrl));
-    if (http.hasHeader("X-Gray-Delay")) st.grayDelayS = constrain(http.header("X-Gray-Delay").toInt(), 0L, 60L);
-    const String hint = http.header("X-Refresh");
-    if (hint == "full") mode = EInkDisplay::FULL_REFRESH;
-    else if (hint == "half" && mode == EInkDisplay::FAST_REFRESH) mode = EInkDisplay::HALF_REFRESH;
-  }
+  const uint8_t target = f.target;
+  if (f.hasNames) parseSlotNames(f.names);
+  if (f.sleepS > 0) st.sleepS = constrain(f.sleepS, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
+  if (f.slotCount > 0) st.slotCount = min<long>(f.slotCount, SLOTS);
+  st.page[target] = 0;  // side presses are sent as deltas; the server has them now
+  setOrientation(f.orient);
+  if (f.hasUi) strlcpy(st.uiUrl, f.ui, sizeof(st.uiUrl));
+  if (f.hasGray) st.grayDelayS = constrain(f.grayDelay, 0L, 60L);
+  if (!strcmp(f.refresh, "full")) mode = EInkDisplay::FULL_REFRESH;
+  else if (!strcmp(f.refresh, "half") && mode == EInkDisplay::FAST_REFRESH) mode = EInkDisplay::HALF_REFRESH;
 
-  const int size = http.getSize();
-  if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES || size == (int)QUICK_FRAME_BYTES)) {
-    // Download into a temporary file first: a dropped connection never leaves a
-    // half-drawn screen or a corrupt cache entry.
-    const String tmp = cachePath(target) + ".tmp";
-    File f = LittleFS.open(tmp, "w");
-    WiFiClient* stream = http.getStreamPtr();
-    static uint8_t chunk[2048];
-    size_t got = 0;
-    uint32_t lastData = millis();
-    while (f && got < (size_t)size && millis() - lastData < 10000) {
-      const int avail = stream->available();
-      if (avail > 0) {
-        const size_t n = stream->readBytes(chunk, min<size_t>(min<size_t>(avail, sizeof(chunk)), size - got));
-        if (f.write(chunk, n) != n) break;
-        got += n;
-        lastData = millis();
-      } else {
-        delay(2);
-      }
-    }
-    if (f) f.close();
-    if (got == (size_t)size) {
-      LittleFS.remove(cachePath(target));
-      LittleFS.rename(tmp, cachePath(target));
-      const String etag = http.header("ETag");
-      strlcpy(st.etag[target], etag.c_str(), sizeof(st.etag[target]));
+  FetchResult result = FetchResult::Unchanged;
+  if (code == 200 && f.file) {
+    LittleFS.remove(cachePath(target));
+    LittleFS.rename(f.tmp, cachePath(target));
+    strlcpy(st.etag[target], f.etag, sizeof(st.etag[target]));
+    if (show) {
       st.slot = target;
-      if (showCached(target, mode, userInitiated)) result = FetchResult::Updated;
-    } else {
-      LittleFS.remove(tmp);
+      if (showCached(target, mode, quick)) result = FetchResult::Updated;
     }
-  } else if (code == 304) {
-    result = FetchResult::Unchanged;
-    if (target != st.slot || !st.onScreenIsDash) {  // e.g. the schedule switched to a cached dashboard
-      st.slot = target;
-      if (showCached(target, mode, userInitiated)) result = FetchResult::Updated;
-    }
-  } else if (code == 401 || code == 403) {
-    messageScreen("Not authorised", "The server rejected this", "device token.", "Hold POWER > WiFi setup", "to change it.");
+  } else if (code == 200) {
+    return FetchResult::Failed;  // the download broke off
+  } else if (show && (target != st.slot || !st.onScreenIsDash)) {  // 304, e.g. the schedule switched dashboards
+    st.slot = target;
+    if (showCached(target, mode, quick)) result = FetchResult::Updated;
   }
-
-  const String fw = http.header("X-Firmware");
-  http.end();
-  delete client;
-  if (result != FetchResult::Failed) maybeUpdateFirmware(fw);
+  maybeUpdateFirmware(f.firmware);
   return result;
+}
+
+// Fetch and show in one go, on the main task (timed refreshes, Connect now).
+static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::RefreshMode mode) {
+  Fetched f;
+  download(slot, st.page[slot], userInitiated, serverUrl, deviceToken, String(st.etag[slot]), f, nullptr);
+  return applyFetch(f, mode, userInitiated, true);
+}
+
+// The background fetcher used while awake: one request at a time; the newest press wins.
+struct Job {
+  uint8_t slot;
+  int16_t delta;
+  String server, token, etag;
+};
+static QueueHandle_t jobQ = nullptr, doneQ = nullptr;
+static volatile bool workerBusy = false, cancelFetch = false;
+
+static void fetchWorker(void*) {
+  for (;;) {
+    Job* j = nullptr;
+    if (xQueueReceive(jobQ, &j, portMAX_DELAY) != pdTRUE || !j) continue;
+    workerBusy = true;
+    cancelFetch = false;
+    auto* f = new Fetched();
+    download(j->slot, j->delta, true, j->server, j->token, j->etag, *f, &cancelFetch);
+    delete j;
+    xQueueSend(doneQ, &f, portMAX_DELAY);
+    workerBusy = false;
+  }
+}
+
+static void startWorker() {
+  if (jobQ) return;
+  jobQ = xQueueCreate(1, sizeof(Job*));
+  doneQ = xQueueCreate(2, sizeof(Fetched*));
+  xTaskCreate(fetchWorker, "fetch", 16384, nullptr, 1, nullptr);  // TLS needs a deep stack
+}
+
+static bool workerIdle() { return !workerBusy && jobQ && uxQueueMessagesWaiting(jobQ) == 0; }
+
+// Waits (up to timeoutMs) for the background fetch to finish, so the main task can use
+// the network itself (menu); its result is taken over without showing it.
+static void settleWorker(uint32_t timeoutMs = 25000) {
+  if (!jobQ) return;
+  cancelFetch = true;
+  const uint32_t t0 = millis();
+  while (!workerIdle() && millis() - t0 < timeoutMs) delay(20);
+  Fetched* f = nullptr;
+  while (xQueueReceive(doneQ, &f, 0) == pdTRUE) {
+    applyFetch(*f, EInkDisplay::FAST_REFRESH, true, false);
+    delete f;
+  }
 }
 
 // ---- sleep -----------------------------------------------------------------
@@ -1235,6 +1346,7 @@ static void scheduledRefresh() {
 static void interactive(bool wokeByPower) {
   // Connect in the background while the user looks at the screen.
   wifiConnect(false);
+  startWorker();
 
   // The press that woke us is still in progress: a long hold opens the menu.
   if (wokeByPower) {
@@ -1254,19 +1366,27 @@ static void interactive(bool wokeByPower) {
     }
   }
   input.update();
-  // No redraw yet: on a 4-gray frame any change of the corner is a full refresh, which
-  // would hold up the buttons. The badge changes with the first new frame; only if
-  // WiFi is slow does a "busy" badge appear after a moment.
+  // No redraw yet: on a 4-gray frame any change of the corner is a full refresh. The
+  // badge changes with the first new frame; only if WiFi is slow does "busy" appear.
   const uint32_t wokeAt = millis();
   bool busyShown = false;
 
-  bool pendingFetch = true;  // the user woke the device: show fresh data
-  String label = "awake";     // badge text once the fetch is done
+  // Every press is read at once, even while a download runs in the background: the
+  // screen answers right away (the saved frame, or a counter for side presses) and the
+  // download for the newest press replaces any older one.
+  bool want = true;           // st.slot needs a fresh frame (the wake itself counts)
+  int16_t unsent = 0;         // side presses on st.slot not sent to the server yet
+  int16_t shownCount = 0;     // side presses shown in the corner since the last frame
   uint32_t lastActivity = millis();
   uint32_t powerDownAt = 0;
-  bool powerLongHandled = false;
   bool wifiRemembered = false;
   uint8_t front[SLOTS];
+
+  auto pressed = [&]() {
+    lastActivity = millis();
+    if (!workerIdle()) cancelFetch = true;  // whatever is downloading is out of date now
+    want = true;
+  };
 
   while (millis() - lastActivity < INTERACTIVE_TIMEOUT_MS) {
     input.update();
@@ -1274,77 +1394,96 @@ static void interactive(bool wokeByPower) {
 
     for (uint8_t i = 0; i < SLOTS; i++) {
       if (!input.wasPressed(front[i])) continue;
-      lastActivity = millis();
-      const bool online = WiFi.status() == WL_CONNECTED;
+      pressed();
+      unsent = shownCount = 0;
       if (i != st.slot) {
-        // the saved copy at once, badge already saying where we are; fresh data follows
+        // the saved copy at once, in quick black and white; fresh data follows
         st.slot = i;
         st.page[i] = 0;
-        if (!showCached(i, EInkDisplay::FAST_REFRESH, online ? Status::Awake : Status::Loading,
-                        online ? "awake" : "connecting", true)) {
-          drawStatus(Status::Loading, "loading");
+        if (!showCached(i, EInkDisplay::FAST_REFRESH, Status::Loading, String(), true)) {
+          drawStatus(Status::Loading);
         }
-      } else {
-        drawStatus(Status::Loading, "refreshing");
+      } else if (!showCached(i, EInkDisplay::FAST_REFRESH, Status::Loading, String(), true)) {
+        drawStatus(Status::Loading);  // same dashboard again: refresh, with the dots meanwhile
       }
-      pendingFetch = true;
     }
-    if (input.wasPressed(prevPageButton())) {
-      st.page[st.slot]--;
-      pendingFetch = true;
-      lastActivity = millis();
-    }
-    if (input.wasPressed(nextPageButton())) {
-      st.page[st.slot]++;
-      pendingFetch = true;
-      lastActivity = millis();
+    int8_t side = 0;
+    if (input.wasPressed(prevPageButton())) side--;
+    if (input.wasPressed(nextPageButton())) side++;
+    if (side) {
+      pressed();
+      unsent += side;
+      shownCount += side;
+      // a counter in the corner says each press was taken ("+2": two items on)
+      const String n = (shownCount > 0 ? "+" : "") + String(shownCount);
+      if (st.quickOnScreen || !st.grayOnScreen) drawStatus(Status::Loading, n);
+      else showCached(st.slot, EInkDisplay::FAST_REFRESH, Status::Loading, n, true);
     }
 
     // Power: a short press opens the menu, a long press sleeps.
-    if (input.wasPressed(InputManager::BTN_POWER)) {
-      powerDownAt = millis();
-      powerLongHandled = false;
-    }
-    if (powerDownAt && input.isPressed(InputManager::BTN_POWER) && !powerLongHandled &&
-        millis() - powerDownAt > LONG_PRESS_MS) {
+    if (input.wasPressed(InputManager::BTN_POWER)) powerDownAt = millis();
+    if (powerDownAt && input.isPressed(InputManager::BTN_POWER) && millis() - powerDownAt > LONG_PRESS_MS) {
+      settleWorker(4000);
       return;  // long press: sleep (goToSleep waits for the release)
     }
     if (input.wasReleased(InputManager::BTN_POWER) && powerDownAt) {
       powerDownAt = 0;
+      settleWorker();  // the menu uses the network itself
       if (runMenu()) return;
       freeink::PowerManager::waitForPowerButtonRelease();
       input.update();
       lastActivity = millis();
     }
 
-    if (pendingFetch && WiFi.status() == WL_CONNECTED) {
+    // A finished download: show it if it is still what's wanted, else just keep it.
+    Fetched* done = nullptr;
+    if (doneQ && xQueueReceive(doneQ, &done, 0) == pdTRUE) {
+      const bool current = done->slot == st.slot && !want;
+      if (current) {
+        liveBadge = Status::Awake;  // new frames arrive with the awake badge
+        liveText = "";
+      }
+      const FetchResult r = applyFetch(*done, EInkDisplay::FAST_REFRESH, true, current);
+      if (current) {
+        shownCount = 0;
+        st.sinceFull++;
+        if (r == FetchResult::Failed) drawStatus(Status::Offline, "no server");  // WiFi works, the server doesn't
+        else drawStatus(Status::Awake);  // no-op when the new frame already carries it
+      }
+      delete done;
+    }
+
+    // Ask for the newest state of things once the fetcher is free.
+    if (want && WiFi.status() == WL_CONNECTED && workerIdle()) {
       if (!wifiRemembered) {
         rememberWifi();
         wifiRemembered = true;
       }
-      pendingFetch = false;
-      liveBadge = Status::Awake;  // new frames arrive with the awake badge
-      liveText = label;
-      const FetchResult r = fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
-      st.sinceFull++;
-      if (r == FetchResult::Failed) drawStatus(Status::Offline, "no server");  // WiFi works, the server doesn't
-      else drawStatus(Status::Awake, label);  // no-op when the new frame already carries it
+      auto* j = new Job{st.slot, unsent, serverUrl, deviceToken, String(st.etag[st.slot])};
+      unsent = 0;
+      want = false;
+      if (xQueueSend(jobQ, &j, 0) != pdTRUE) {
+        delete j;
+        want = true;
+      }
     }
+
     // Browsing done: the frame shown in quick black and white gets its 4 grays.
-    if (st.quickOnScreen && !pendingFetch && millis() - lastActivity > st.grayDelayS * 1000UL &&
+    if (st.quickOnScreen && !want && workerIdle() && millis() - lastActivity > st.grayDelayS * 1000UL &&
         millis() - quickShownAt > st.grayDelayS * 1000UL) {
-      showCached(st.slot, EInkDisplay::HALF_REFRESH);
+      showCached(st.slot, EInkDisplay::HALF_REFRESH, Status::Awake, String());
     }
-    if (pendingFetch && !busyShown && WiFi.status() != WL_CONNECTED && millis() - wokeAt > 1500) {
+    if (want && !busyShown && WiFi.status() != WL_CONNECTED && millis() - wokeAt > 1500) {
       busyShown = true;
       drawStatus(Status::Loading);  // still connecting: say we're awake and busy
     }
-    if (pendingFetch && millis() - lastActivity > WIFI_TIMEOUT_MS && WiFi.status() != WL_CONNECTED) {
-      pendingFetch = false;
+    if (want && millis() - lastActivity > WIFI_TIMEOUT_MS && WiFi.status() != WL_CONNECTED) {
+      want = false;
       drawStatus(Status::Offline, "no WiFi");
     }
     delay(10);
   }
+  settleWorker(4000);
 }
 
 // ---- entry ----------------------------------------------------------------------

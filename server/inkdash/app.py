@@ -246,8 +246,9 @@ def resolve(slot: int, delta: int, wake: str, now: datetime) -> tuple[str | None
         if did and delta:
             action = side_action(did, delta)
             cur = int(nav.get(did, 0))
-            nav[did] = {"previous": cur - 1, "next": cur + 1, "random": random.randint(1, 10 ** 6),
-                        "first": 0}.get(action, cur)
+            # the X4 sends side presses made while a download ran as one delta (e.g. +3)
+            nav[did] = {"previous": cur - abs(delta), "next": cur + abs(delta),
+                        "random": random.randint(1, 10 ** 6), "first": 0}.get(action, cur)
         return did, slot, int(nav.get(did or "", 0))
     if time.time() < dev.get("manual_until", 0):
         s = int(dev.get("manual_slot", slot))

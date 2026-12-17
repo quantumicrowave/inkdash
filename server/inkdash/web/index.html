@@ -79,6 +79,8 @@
   .x4 .rock button { border: none; border-radius: 0; background: transparent; color: var(--x4-btn-ink); font-size: 11px; padding: 0; }
   .x4 .rock button + button { border-left: 1px solid var(--x4-edge); }
   .x4 .rock button:hover { background: color-mix(in srgb, var(--x4-btn-ink) 12%, transparent); }
+  .x4 .front .rock button { cursor: default; }
+  .x4 .front .rock button:hover { background: transparent; }
   .x4 .rock button.cur { background: var(--accent); color: var(--accent-ink); }
   .x4 .side-rock { height: 11px; width: 120px; margin: 0 auto; }
   .x4 .side-rock button { flex: 1; line-height: 11px; }
@@ -642,7 +644,6 @@ function layoutX4() {
     b.classList.toggle("cur", S.view === i);
   });
 }
-$$("[data-front]").forEach(b => b.onclick = async () => { showTab("dashboards"); if (!S.sources) await loadSourceData(); selectView(+b.dataset.front); });
 function previewScale(w, h) {
   const portrait = h > w, narrow = window.innerWidth <= 1100;
   const maxW = narrow ? window.innerWidth - 120 : window.innerWidth * 0.62 - 140;

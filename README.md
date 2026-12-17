@@ -97,6 +97,7 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 | **Power** while asleep | Wake up (hold it to go straight to the menu) |
 | **Power** while awake | Short press: the device menu. Long press: sleep |
 | **Front 1–4** | Show that button's dashboard straight from memory, then fetch it fresh |
+| *(any press)* | Taken at once, even while a frame is downloading in the background; side presses made in a row show a counter in the corner ("+2") and are sent together |
 | *(while browsing)* | Button presses show a quick black-and-white frame (dithered, a fast refresh), and after a few seconds without a press the same frame turns 4-gray; the delay is on the Settings tab (0 = always gray) |
 | **Side buttons** | Whatever the dashboard's widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
 
