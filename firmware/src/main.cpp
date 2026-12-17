@@ -1297,9 +1297,11 @@ static bool formatCard() {
   }
   const bool mounted = SdMan.begin() && SdMan.ready();
   st.lastSync = 0;
+  st.nextSyncAt = 0;  // if the sync on leaving the menu fails, the next timed wake tries again
   st.curKey[0] = 0;
   st.onScreenIsDash = false;
   if (mounted) SdMan.mkdir("/inkdash/f");
+  loadDashInfo();  // nothing now: the buttons say so until the sync
   Serial.printf("[sd] format %s, mount %s\n", ok ? "ok" : "FAILED", mounted ? "ok" : "FAILED");
   return ok && mounted;
 }
