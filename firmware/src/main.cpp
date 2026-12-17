@@ -51,7 +51,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.7.1"
+#define FW_VERSION "1.8.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
