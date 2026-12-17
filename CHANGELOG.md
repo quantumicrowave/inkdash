@@ -2,7 +2,7 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
-## [Unreleased]
+## [1.7.0] - 2026-12-17
 
 - Dashboards with several screens say how many: "8 screens · 1.5 MB on the X4" in the dashboard's settings, and "Screen 1 of 8" under the preview. Templates where the number is a choice have a setting for it: Reading sessions (default 3), Books (5), Highlights (up to 500) and weather Days (7). Where it follows the content (an art collection, today's Daily Review), it's shown but not a setting.
 - Under the preview: how many frames the X4 keeps, their size on its SD card, and how much a sync from scratch downloads.

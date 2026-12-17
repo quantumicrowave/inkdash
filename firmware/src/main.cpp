@@ -50,7 +50,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.6.0"
+#define FW_VERSION "1.7.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -653,6 +653,34 @@ static bool downloadFrame(HTTPClient& http, WiFiClient& client, const char* key)
 
 static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
 
+// One pass over the frame folder: the keys present (sorted), deleting leftovers of
+// interrupted downloads. Looking each key up separately would rescan the FAT directory
+// every time, which with a thousand frames keeps the card busy for many seconds.
+static std::vector<uint64_t> framesOnCard() {
+  std::vector<uint64_t> have;
+  FsFile dir = SdMan.open((String(SD_ROOT) + "/f").c_str(), O_RDONLY);
+  if (!dir) return have;
+  FsFile f;
+  char name[40];
+  std::vector<String> junk;
+  while (f.openNext(&dir, O_RDONLY)) {
+    const size_t len = f.getName(name, sizeof name);
+    f.close();
+    if (len == 20 && !strcmp(name + 16, ".bin")) {
+      name[16] = 0;
+      have.push_back(keyValue(name));
+    } else if (len > 4 && !strcmp(name + len - 4, ".tmp")) {
+      junk.push_back(String(SD_ROOT) + "/f/" + name);
+    }
+  }
+  dir.close();
+  for (const String& j : junk) SdMan.remove(j.c_str());
+  std::sort(have.begin(), have.end());
+  return have;
+}
+
+static void keyName(uint64_t v, char* out) { snprintf(out, 17, "%016llx", (unsigned long long)v); }
+
 // The whole sync. `progress`: show a progress screen when there is a lot to download.
 static SyncResult syncNow(bool progress) {
   if (serverUrl.isEmpty() || WiFi.status() != WL_CONNECTED) return SyncResult::NoServer;
@@ -708,8 +736,8 @@ static SyncResult syncNow(bool progress) {
   // Read it: settings, what to show, the dashboards and their keys (written next to the
   // current files as .new, swapped in at the end), and the keys still missing.
   int16_t showDash = 0, showItemNo = 0;
-  std::vector<uint64_t> keep;
-  std::vector<String> missing;
+  const std::vector<uint64_t> have = framesOnCard();
+  std::vector<uint64_t> keep, missing;
   String firmware;
   {
     FsFile m = SdMan.open(mpath.c_str(), O_RDONLY);
@@ -736,7 +764,7 @@ static SyncResult syncNow(bool progress) {
         }
         const uint64_t v = keyValue(key);
         keep.push_back(v);
-        if (!SdMan.exists(framePath(key).c_str())) missing.push_back(String(key));
+        if (!std::binary_search(have.begin(), have.end(), v)) missing.push_back(v);
       } else if (line[0] == 'd' && line[1] == ' ') {
         unsigned n, count, current;
         char left[12], right[12], refresh[12];
@@ -772,18 +800,18 @@ static SyncResult syncNow(bool progress) {
   }
 
   // Download what's missing, on the same connection.
+  std::sort(missing.begin(), missing.end());
+  missing.erase(std::unique(missing.begin(), missing.end()), missing.end());  // a frame can be listed twice
   size_t failed = 0, done = 0;
-  for (const String& key : missing) {
-    if (SdMan.exists(framePath(key.c_str()).c_str())) {
-      done++;
-      continue;  // listed twice
-    }
+  char key[17];
+  for (const uint64_t v : missing) {
+    keyName(v, key);
     if (progress && missing.size() > 4 && done % 20 == 0) {
       char l1[48];
       snprintf(l1, sizeof l1, "%u of %u frames", (unsigned)done, (unsigned)missing.size());
       messageScreen("Downloading", l1, "Everything the X4 can show is", "kept on its SD card.");
     }
-    if (!downloadFrame(http, *client, key.c_str())) failed++;
+    if (!downloadFrame(http, *client, key)) failed++;
     done++;
     if (batteryPercent() > 0 && batteryPercent() < LOW_BATTERY_SYNC) break;  // finish next time
   }
@@ -801,21 +829,14 @@ static SyncResult syncNow(bool progress) {
 
   // Forget frames nothing refers to any more.
   std::sort(keep.begin(), keep.end());
-  for (const String& name : SdMan.listFiles((String(SD_ROOT) + "/f").c_str(), 20000)) {
-    String base = name.substring(name.lastIndexOf('/') + 1);
-    if (!base.endsWith(".bin") || base.length() != 20) {
-      if (base.endsWith(".tmp")) SdMan.remove((String(SD_ROOT) + "/f/" + base).c_str());
-      continue;
-    }
-    if (!std::binary_search(keep.begin(), keep.end(), keyValue(base.substring(0, 16).c_str())))
-      SdMan.remove((String(SD_ROOT) + "/f/" + base).c_str());
+  for (const uint64_t v : have) {
+    if (std::binary_search(keep.begin(), keep.end(), v)) continue;
+    keyName(v, key);
+    SdMan.remove(framePath(key).c_str());
   }
 
   st.dash = showDash;
   st.item = showItemNo;
-  if (st.chosenAt && now >= st.chosenAt && dashes[0].present) {
-    // the server has your choice now; it keeps it for the hold time
-  }
   if (failed) snprintf(st.lastResult, sizeof st.lastResult, "%u frames missing", (unsigned)failed);
   else strlcpy(st.lastResult, "OK", sizeof st.lastResult);
   if (!failed) st.lastSync = nowEpoch();
