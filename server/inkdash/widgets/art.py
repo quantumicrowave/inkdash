@@ -41,7 +41,13 @@ class Art(Widget):
         return int(time.time() // 60)
 
     def cache_key(self, ctx):
-        return f"{ctx.page}:{self._bucket(ctx)}"
+        return f"{ctx.page}:{self._bucket(ctx)}:{ctx.absolute}"
+
+    def page_count(self, data):
+        return data.get("count")
+
+    def current_item(self, data):
+        return int(data.get("current") or 0)
 
     async def _items(self, ctx) -> list[dict]:
         src = self.opts["source"]
@@ -60,16 +66,21 @@ class Art(Widget):
         if not items:
             raise ValueError(f"collection '{self.opts['collection']}' is empty or missing: add artworks on the Art tab"
                              if self.opts["source"] == "collection" else "no artworks found")
-        order = list(range(len(items)))
+        n = len(items)
+        order = list(range(n))
         bucket = self._bucket(ctx)
         if self.opts["order"] == "shuffle":
-            random.Random(len(items)).shuffle(order)
+            random.Random(n).shuffle(order)
+        # synced to the X4: item k is the collection's k-th artwork; the rotation picks the current one
+        current = order[bucket % n] if ctx.absolute else 0
         last_err = None
-        for attempt in range(min(6, len(items))):  # skip entries that fail to load
-            item = items[order[(bucket + ctx.page + attempt) % len(items)]]
+        for attempt in range(min(6, n)):  # skip entries that fail to load
+            k = (ctx.page + attempt) % n if ctx.absolute else order[(bucket + ctx.page + attempt) % n]
+            item = items[k]
             try:
                 meta, raw = await artlib.resolve_image(ctx.http, item["ref"])
-                return {"item": item, "meta": meta, "raw": raw}
+                return {"item": item, "meta": meta, "raw": raw, "count": n if ctx.absolute else None,
+                        "current": current}
             except Exception as e:
                 last_err = e
         raise last_err  # type: ignore[misc]

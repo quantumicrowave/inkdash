@@ -66,6 +66,11 @@ class Widget:
         """Return how many pages this widget has (side buttons cycle them), or None."""
         return None
 
+    def current_item(self, data) -> int:
+        """In absolute mode (ctx.absolute, synced to the X4): which item number is the one to
+        show now, e.g. today's artwork. Item numbers run 0..page_count-1 in a stable order."""
+        return 0
+
     def draw(self, c, data, ctx) -> None:
         raise NotImplementedError
 

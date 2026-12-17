@@ -4,8 +4,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
-- X4: downloads run in the background while awake, so every button press is read at once instead of being lost while a frame downloads. A front button shows that dashboard's saved frame immediately; pressing it again refreshes it, with the busy dots at once. Side presses show a counter in the corner ("+2") and are sent together; a newer press cancels the download it makes obsolete, and only the frame you ended on is shown.
-- Server: side presses sent together move that many items (previous / next).
+- **The X4 keeps everything on its SD card and works offline between syncs (firmware 1.7, an SD card is required).** On each timed wake it downloads every dashboard it can show (the four buttons and scheduled ones) with all the items its side buttons step through: every artwork of a collection, the highlight pool, the last three reading sessions, the week's weather. Only frames that changed are downloaded, compressed (text frames shrink about tenfold), and frames nothing refers to any more are deleted. A manual wake doesn't touch WiFi: front buttons switch dashboards and side buttons step through items straight from the card, in quick black and white, then 4 grays. What you pick is told to the server at the next sync and kept for the hold time (Settings). "Press again to refresh" is gone; the menu's **Sync now** (formerly Connection) fetches everything on demand. Settings changed in the menu connect when picked and sync when you leave the menu.
+- Server: `GET /api/device/manifest` and `GET /api/device/item/<key>` for this; frames are rendered once per change and kept compressed under `data/frames/`. Item numbers are stable (a highlight keeps its number when the hourly rotation moves on), so saved frames stay valid. Reading sessions: a `sessions` option (3 by default) for how many the side buttons step through.
 - Web UI: the front buttons on the X4 picture no longer open their dashboard's page (Button 1–4 above the editor still do).
 
 ## [1.6.0] - 2026-12-17

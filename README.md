@@ -2,7 +2,7 @@
 
 # inkdash
 
-Server-rendered dashboards for the **Xteink X4**. A small container on your Unraid box draws every screen in the panel's four grays. The X4 wakes up, downloads one finished 800×480 frame, shows it and goes back to deep sleep. Dashboards, button assignments, data sources, the schedule and device settings are all edited in a web UI, and widgets are Python plugins you drop into a folder. Nothing gets rebuilt or reflashed when you change what's on the screen.
+Server-rendered dashboards for the **Xteink X4**. A small container on your Unraid box draws every screen in the panel's four grays. On each timed wake the X4 syncs every dashboard it can show, with all the items its side buttons step through, onto its SD card, shows the right one and goes back to deep sleep; in between, it works from the card without WiFi. Dashboards, button assignments, data sources, the schedule and device settings are all edited in a web UI, and widgets are Python plugins you drop into a folder. Nothing gets rebuilt or reflashed when you change what's on the screen.
 
 ![example dashboards](docs/dashboards.png)
 
@@ -72,6 +72,9 @@ Copy `deploy/inkdash.subdomain.conf` to `/mnt/user/appdata/swag/nginx/proxy-conf
 
 ## 2. The X4
 
+The X4 needs a **microSD card** (any size; it uses a folder named `inkdash`). Every dashboard it can show, with every artwork, highlight, reading session and forecast day its side buttons step through, is kept there, so manual wakes don't need WiFi. Only changed frames are downloaded on each sync, compressed; the first sync of a large highlight pool or art collection can take a minute or two.
+
+
 Flash once over USB. Take `inkdash-x4-<version>.bin` from the newest [firmware release](https://github.com/quantumicrowave/inkdash/releases), open a web flasher (`https://xteink.dve.al` or `https://crosspointreader.com/#flash-tools`) and choose *Custom .bin*. Or build it yourself: `cd firmware && ./scripts/get_sdk.sh && pio run -t upload`. Back up the stock firmware first if you might want it again: `esptool.py --chip esp32c3 read_flash 0x0 0x1000000 x4-stock.bin`.
 
 On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Device** tab. Best is the LAN device port, `http://<server LAN IP>:8081` (see above). The address you open the web UI at works too (including `https://` behind SWAG), just slower; if you type `http://` and the server redirects to https, the X4 switches over by itself. The menu's *Web UI* QR code always points at where you open the web UI, whichever address the X4 uses.
@@ -96,14 +99,13 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 |---|---|
 | **Power** while asleep | Wake up (hold it to go straight to the menu) |
 | **Power** while awake | Short press: the device menu. Long press: sleep |
-| **Front 1–4** | Show that button's dashboard straight from memory, then fetch it fresh |
-| *(any press)* | Taken at once, even while a frame is downloading in the background; side presses made in a row show a counter in the corner ("+2") and are sent together |
+| **Front 1–4** | Show that button's dashboard, straight from the SD card (no WiFi) |
 | *(while browsing)* | Button presses show a quick black-and-white frame (dithered, a fast refresh), and after a few seconds without a press the same frame turns 4-gray; the delay is on the Settings tab (0 = always gray) |
-| **Side buttons** | Whatever the dashboard's widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
+| **Side buttons** | Step through the dashboard's items, from the card: whatever its widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
 
-Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). Once the **button hold** runs out (30 min by default, Settings tab) the X4 goes back to the schedule and every dashboard to its automatic selection.
+Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). What you pick is told to the server at the next sync and kept for the **button hold** (30 min by default, Settings tab); after that the X4 goes back to the schedule and every dashboard to its current item.
 
-**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Connection* shows whether WiFi and the server each answer, and reconnects. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Restart* and *Power off*.
+**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was); the X4 otherwise syncs on its timed wakes only. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Restart* and *Power off*.
 
 **Low battery:** below 5 % the X4 shows an empty battery and a reminder, stops fetching, and checks every three hours until it is above 10 %.
 

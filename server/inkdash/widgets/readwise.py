@@ -178,6 +178,8 @@ class ReadwiseHighlight(Widget):
         return int(ctx.now.timestamp() // (max(1, int(self.opts["rotate_minutes"])) * 60))
 
     def cache_key(self, ctx):
+        if ctx.absolute:  # the item doesn't depend on the hour, only which one is current does
+            return json.dumps([ctx.page, self._rule(ctx), ctx.now.date().isoformat(), self._bucket(ctx)])
         return json.dumps([ctx.page, self._bucket(ctx), self._rule(ctx), ctx.now.date().isoformat()])
 
     async def _pool(self, ctx, rule) -> tuple[str, list[dict]]:
@@ -217,11 +219,27 @@ class ReadwiseHighlight(Widget):
         src, items = await self._pool(ctx, rule)
         if not items:
             return {"item": None, "source": src}
-        # recent: newest first, stepping back with the buttons; others rotate on their own
-        i = (ctx.page if src == "recent" else self._bucket(ctx) + ctx.page) % len(items)
-        sel = items[i]
+        n = len(items)
+        if ctx.absolute:
+            # items in a stable order (so a saved frame stays valid); the rotation only
+            # moves which one is current
+            stable = sorted(range(n), key=lambda k: str(items[k].get("id") or items[k].get("text", "")))
+            pos = {orig: k for k, orig in enumerate(stable)}
+            current = 0 if src == "recent" else pos[self._bucket(ctx) % n]
+            sel = items[stable[ctx.page % n]]
+        else:
+            # recent: newest first, stepping back with the buttons; others rotate on their own
+            sel = items[(ctx.page if src == "recent" else self._bucket(ctx) + ctx.page) % n]
+            current = 0
         cover = await cover_bytes(ctx, sel.get("cover")) if self.opts["show_cover"] else None
-        return {"item": {k: sel.get(k) for k in ("text", "note", "title", "author")}, "cover": cover, "source": src}
+        return {"item": {k: sel.get(k) for k in ("text", "note", "title", "author")}, "cover": cover, "source": src,
+                "count": n if ctx.absolute else None, "current": current}
+
+    def page_count(self, data):
+        return data.get("count")
+
+    def current_item(self, data):
+        return int(data.get("current") or 0)
 
     def draw(self, c, data, ctx):
         h = data.get("item")
@@ -474,6 +492,7 @@ class ReadingSession(Widget):
         "recap_fallback": {"default": "latest", "help": "With no highlights in the session: latest (newest highlight "
                                                       "from the book) | summary | caption | none"},
         "max_highlights": {"default": 4, "type": "int"},
+        "sessions": {"default": 3, "type": "int", "help": "How many recent sessions the side buttons step through."},
     }
     secrets = ["readwise_token"]
     ttl = 900
@@ -481,10 +500,20 @@ class ReadingSession(Widget):
     def cache_key(self, ctx):
         return str(ctx.page)
 
+    def page_count(self, data):
+        return data.get("count") or None
+
     async def fetch(self, ctx):
+        data = await self._fetch(ctx)
+        data["count"] = getattr(self, "_count", None)
+        return data
+
+    async def _fetch(self, ctx):
         st = await bookwise.sync_sessions(ctx)
         sessions = sorted((s for s in st.get("sessions", {}).values() if s.get("book_id") is not None),
                           key=lambda s: s.get("started_at") or "", reverse=True)
+        sessions = sessions[:max(1, int(self.opts["sessions"] or 3))]
+        self._count = len(sessions) or None
         if not sessions:
             return {"session": None}
         i = ctx.page % len(sessions)

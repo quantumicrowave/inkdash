@@ -36,6 +36,10 @@ class Context:
     dashboard: dict = field(default_factory=dict)
     device: dict = field(default_factory=dict)  # last telemetry from the X4
     preview: bool = False
+    # Synced to the X4 (inkdash 1.7+): `page` is an item number in a stable order
+    # (0..count-1) instead of an offset from the automatic choice, so a saved frame
+    # keeps showing the same item; widgets report which item is current themselves.
+    absolute: bool = False
 
     @property
     def tz(self) -> ZoneInfo:
@@ -89,7 +93,7 @@ class DataCache:
     @staticmethod
     def key(widget: plugins.Widget, ctx: Context) -> str:
         # global settings that change what fetch() returns are part of the key
-        glob = [ctx.units, ctx.location, ctx.cfg.timezone]
+        glob = [ctx.units, ctx.location, ctx.cfg.timezone, ctx.absolute]
         raw = json.dumps([widget.name, widget.opts, widget.cache_key(ctx), glob], sort_keys=True, default=str)
         return hashlib.sha1(raw.encode()).hexdigest()
 
@@ -118,13 +122,13 @@ class DataCache:
 
 
 def make_context(cfg: Config, http: Http, state: State, page: int = 0, dashboard: dict | None = None,
-                 preview: bool = False) -> Context:
+                 preview: bool = False, absolute: bool = False) -> Context:
     try:
         tz = ZoneInfo(cfg.timezone)
     except Exception:
         tz = ZoneInfo("UTC")
     return Context(cfg=cfg, http=http, state=state, now=datetime.now(tz), page=page, dashboard=dashboard or {},
-                   device=dict(state("device")), preview=preview)
+                   device=dict(state("device")), preview=preview, absolute=absolute)
 
 
 def logical_size(dash: dict) -> tuple[int, int]:

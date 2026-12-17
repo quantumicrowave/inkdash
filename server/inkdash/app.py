@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import art as artlib
-from . import firmware, plugins, render, sources
+from . import firmware, plugins, render, sources, sync
 from .config import CONFIG_DIR, PLUGIN_DIR, slugify
 from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
                      dump_yaml,
@@ -65,11 +65,18 @@ DEVICE_PORT = int(os.environ.get("INKDASH_DEVICE_PORT", "0") or 0)  # serve.py: 
 
 async def _background():
     last_fw_check = 0.0
+    last_sig = None
     while True:
         try:
             cfg.reload()
             plugins.sync_plugins_cached(0)
             await render.warm(cfg, http, state)
+            if cfg._sig != last_sig:
+                last_sig = cfg._sig
+                sync.mark_dirty()
+            # an X4 that syncs (1.7+) finds its frames ready
+            if state("sync").get("active") and sync.due():
+                await sync.build(cfg, http, state)
             if cfg.device.get("firmware_auto_update") and time.time() - last_fw_check > 6 * 3600:
                 last_fw_check = time.time()
                 await firmware.auto_update(cfg, http)
@@ -347,6 +354,61 @@ async def device_firmware():
     if not f.exists():
         raise HTTPException(404, "no firmware offered")
     return FileResponse(f, media_type="application/octet-stream")
+
+
+@app.get("/api/device/manifest", response_class=PlainTextResponse)
+async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago: int = 10 ** 9,
+                          wake: str = "timer"):
+    """What the X4 (1.7+) should have, and what to show now. `chosen`/`item`/`ago`: the
+    dashboard and item picked on the X4 itself (offline) and how many seconds ago."""
+    cfg.reload()
+    now = render.make_context(cfg, http, state).now
+    st = state("sync")
+    if not st.get("active"):
+        st["active"] = True
+        st.save()
+    manifest = st.get("manifest")
+    if not manifest or sync.due(120):
+        manifest = await sync.build(cfg, http, state)
+    dashes = manifest.get("dashboards") or []
+    valid = [d for d in dashes if d and d["keys"]]
+    by_id = {d["id"]: d for d in valid}
+
+    dev = state("device")
+    hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
+    show = None
+    if 0 <= chosen < len(dashes) and dashes[chosen] and ago < hold:
+        show = (chosen, min(max(0, item), len(dashes[chosen]["keys"]) - 1))  # your choice, for the hold
+        dev["manual_until"] = time.time() - ago + hold
+    else:
+        sched = scheduled_dashboard(now)
+        if sched in by_id:
+            show = (by_id[sched]["n"], by_id[sched]["current"])
+        elif 0 <= chosen < len(dashes) and dashes[chosen]:
+            show = (chosen, dashes[chosen]["current"])
+        elif valid:
+            show = (valid[0]["n"], valid[0]["current"])
+    show = show or (0, 0)
+    shown = dashes[show[0]] if show[0] < len(dashes) else None
+    _record_telemetry(request, dict(request.query_params), show[0], show[1], shown["id"] if shown else None, now)
+    minutes = int((shown or {}).get("minutes") or cfg.device.get("refresh_minutes", 30))
+    fw = firmware.local_info()
+    extra = {"now": int(time.time()), "sleep": _next_wake(now, minutes, cfg.device.get("quiet_hours")),
+             "orientation": cfg.orientation, "gray": int(cfg.device.get("quick_browse_seconds", 3) or 0),
+             "ui": state("server").get("ui_url", ""), "firmware": (fw or {}).get("version", ""),
+             "colors": cfg.device.get("colors", 4)}
+    return sync.manifest_text(manifest, show, extra)
+
+
+@app.get("/api/device/item/{key}")
+async def device_item(key: str):
+    """One frame of the manifest, zlib-compressed (the X4 inflates it onto its SD card)."""
+    if not re.fullmatch(r"[0-9a-f]{16}", key):
+        raise HTTPException(400, "bad key")
+    p = sync.frame_path(key)
+    if not p.exists():
+        raise HTTPException(404, "not rendered (any more); sync again")
+    return FileResponse(p, media_type="application/octet-stream", headers={"X-Encoding": "zlib"})
 
 
 def _kv(d: dict) -> PlainTextResponse:
