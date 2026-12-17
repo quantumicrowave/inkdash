@@ -74,9 +74,12 @@ async def _background():
             if cfg._sig != last_sig:
                 last_sig = cfg._sig
                 sync.mark_dirty()
-            # an X4 that syncs (1.7+) finds its frames ready
-            if state("sync").get("active") and sync.due():
-                sync.start(cfg, http, state)
+            # an X4 that syncs (1.7+) finds its frames ready: rebuild after changes, a little
+            # before it is due back, and every 10 minutes otherwise
+            if state("sync").get("active"):
+                soon = 0 < (state("device").get("next_wake") or 0) - time.time() < 150
+                if sync.due(600) or (soon and sync.due(120)):
+                    sync.start(cfg, http, state)
             if cfg.device.get("firmware_auto_update") and time.time() - last_fw_check > 6 * 3600:
                 last_fw_check = time.time()
                 await firmware.auto_update(cfg, http)
@@ -281,6 +284,10 @@ def _record_telemetry(request: Request, q: dict, slot: int, page: int, did: str 
     dev.update({"fw": q.get("fw", "?"), "wake": q.get("wake", "?"), "slot": slot, "page": page, "dashboard": did,
                 "ip": request.client.host if request.client else "?", "last_seen": time.time(),
                 "last_seen_local": now.strftime("%a %H:%M")})
+    # SD card: inkdash's frames / the whole card, in MB ("12/30436")
+    sd = q.get("sd", "")
+    if "/" in sd and all(x.isdigit() for x in sd.split("/", 1)):
+        dev["sd_used_mb"], dev["sd_total_mb"] = (int(x) for x in sd.split("/", 1))
     hist = dev.setdefault("battery_history", [])
     if "battery" in dev and (not hist or time.time() - hist[-1][0] > 600):
         hist.append([int(time.time()), dev["battery"]])
@@ -401,6 +408,9 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
              "orientation": cfg.orientation, "gray": int(cfg.device.get("quick_browse_seconds", 3) or 0),
              "ui": state("server").get("ui_url", ""), "firmware": (fw or {}).get("version", ""),
              "colors": cfg.device.get("colors", 4)}
+    dev = state("device")
+    dev["next_wake"] = time.time() + extra["sleep"]
+    dev.save()
     return sync.manifest_text(manifest, show, extra)
 
 
@@ -448,6 +458,30 @@ async def device_settings_get():
     return _kv({"orientation": d.get("orientation"), "colors": d.get("colors", 4),
                 "refresh": d.get("refresh_minutes", 30), "quiet": d.get("quiet_hours") or "off",
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
+
+
+@app.post("/api/device/log")
+async def device_log_upload(request: Request):
+    """The X4's own record of its recent wakes (kept on its SD card, sent with each sync)."""
+    body = (await request.body())[-16000:].decode("utf-8", "replace")
+    st = state("device_log")
+    st["text"], st["at"] = body, time.time()
+    st.save()
+    return PlainTextResponse("ok\n")
+
+
+@app.get("/api/device-log")
+async def device_log():
+    st = state("device_log")
+    tz = render.make_context(cfg, http, state).now.tzinfo
+    lines = []
+    for line in (st.get("text") or "").splitlines():
+        stamp, _, rest = line.partition(" ")
+        if stamp.isdigit():
+            t = int(stamp)
+            stamp = datetime.fromtimestamp(t, tz).strftime("%a %d %b %H:%M") if t > 1_600_000_000 else "(clock not set)"
+        lines.append(f"{stamp}  {rest}")
+    return {"text": "\n".join(lines), "at": st.get("at")}
 
 
 @app.post("/api/device/settings")

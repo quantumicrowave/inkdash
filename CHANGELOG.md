@@ -4,6 +4,9 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
+- The X4 keeps a short log of its syncs on its SD card (when, WiFi time, how long the server took, frames downloaded or failed, battery) and sends it with the next sync; the Device tab shows it, newest first, in your timezone.
+- Device tab: how much of the SD card inkdash uses, and roughly how many days the battery has left at the rate it has drained since its last charge.
+- The server prepares the X4's frames in the background after any change, shortly before the X4 is due back, and every 10 minutes, so a sync rarely waits for drawing.
 - Readwise Reader no longer supplies books or reading data: the streak and reading sessions come only from the Readwise Books API, highlights from the highlights API. A Books API problem shows as an error instead of quietly switching to Reader. Reader is used for one thing: the word count of a book whose Books edition has none.
 - Reading sessions show words read and words per minute: how far the position moved times the book's word count (the Books edition's, else the same book in Reader, else its pages at 275 words, marked ≈), over the session's reading time. The Books API has no such figure itself.
 - Templates: Highlights shows only your favourites (Daily Review keeps its own template). Current book is gone for now.

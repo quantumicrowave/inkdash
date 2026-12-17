@@ -112,6 +112,7 @@
     font: 11px/1.2 var(--mono); color: #2f5d50; padding: 2px 4px; cursor: pointer; }
   .box:hover { background: rgba(47,93,80,.16); }
   #side-legend { font-size: 12.5px; }
+  .devlog { max-height: 260px; overflow: auto; font-size: 12px; background: var(--chip); border-radius: 8px; padding: 10px; margin: 8px 0 0; white-space: pre-wrap; }
   .x4-store { font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; max-width: 560px; text-align: center; }
   .x4-store b { color: var(--ink); font-weight: 600; }
   .screens { display: inline-flex; gap: 6px; align-items: center; background: var(--chip); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
@@ -442,8 +443,13 @@
           <div id="battery-graph" style="margin-top:10px"></div>
         </div>
         <div class="card">
+          <h3>The X4's recent wakes</h3>
+          <p class="help">The X4 notes each sync on its SD card and sends the notes with the next one, so this is always one sync behind.</p>
+          <pre id="device-log" class="devlog"></pre>
+        </div>
+        <div class="card">
           <h3>Connecting the X4</h3>
-          <p class="help">Hold POWER on the X4 → <b>WiFi setup</b>, scan the QR codes it shows, and enter:</p>
+          <p class="help">Press POWER on the X4 to open its menu → <b>WiFi setup</b>, scan the QR codes it shows, and enter:</p>
           <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
             <div class="help">Fastest: <code>http://&lt;your server's LAN IP&gt;:8081</code>. That port answers only the X4 (with its token), never this web UI, so the UI can stay behind SWAG and Authelia. Plain HTTP skips the encryption the X4 is slow at. The address above (this page's) works too, just slower.</div></div>
           <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
@@ -645,7 +651,7 @@ async function loadStatus() {
 }
 
 // ------------------------------------------------------------------ what the X4 keeps
-const mb = b => b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+const mb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
 async function loadSummary() {
   try { S.summary = await json("/api/sync/summary"); } catch (e) { return; }
   const s = S.summary, el = $("#x4-store");
@@ -1373,9 +1379,15 @@ async function loadDevice() {
   $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
     const t = S.status.device || {};
   const rows = [["Last seen", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"], ["Woke by", t.wake], ["Showing", t.dashboard ? dashName(t.dashboard) : "–"],
-    ["Battery", t.battery !== undefined ? `${t.battery}% · ${t.mv} mV` : "–"], ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
+    ["Battery", t.battery !== undefined ? `${t.battery}%` + (t.mv ? ` · ${t.mv} mV` : "") + batteryLeft(t.battery_history || []) : "–"],
+    ["SD card", t.sd_total_mb ? `inkdash uses ${mb(t.sd_used_mb * 1e6)} of ${mb(t.sd_total_mb * 1e6)}` : "–"],
+    ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
   $("#telemetry").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v ?? "–")}</td></tr>`).join("");
   drawBattery(t.battery_history || []);
+  json("/api/device-log").then(l => {
+    const lines = (l.text || "").trim().split("\n").filter(Boolean).reverse();  // newest first
+    $("#device-log").textContent = lines.length ? lines.join("\n") : "Nothing yet (firmware 1.8 or later).";
+  }).catch(() => {});
   const fw = S.status.firmware;
   $("#fw-offered").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, ${fw.uploaded})` : "No firmware offered to the X4.";
 }
@@ -1415,12 +1427,21 @@ $("#save-settings").onclick = async () => {
   catch (e) { flash($("#settings-msg"), e.message, "bad"); }
 };
 $("#s-fw-auto").onchange = () => $("#save-settings").click();
+// Days left at the rate it has been draining since it was last charged (at least half a day of it).
+function batteryLeft(h) {
+  let start = 0;
+  for (let j = 1; j < h.length; j++) if (h[j][1] >= h[j - 1][1] + 3) start = j;  // the last charge
+  const seg = h.slice(start);
+  if (seg.length < 3) return "";
+  const days = (seg[seg.length - 1][0] - seg[0][0]) / 86400, drop = seg[0][1] - seg[seg.length - 1][1];
+  if (days < 0.5 || drop < 2) return "";
+  return ` · about ${Math.round(seg[seg.length - 1][1] / (drop / days))} days left`;
+}
 function drawBattery(h) {
   if (h.length < 2) { $("#battery-graph").innerHTML = '<div class="help">Battery history appears after a few refreshes.</div>'; return; }
   const W = 420, H = 90, t0 = h[0][0], t1 = h[h.length - 1][0] || t0 + 1;
   const pts = h.map(([t, p]) => `${((t - t0) / (t1 - t0 || 1) * W).toFixed(1)},${(H - p / 100 * H).toFixed(1)}`).join(" ");
-  const days = (t1 - t0) / 86400, drop = h[0][1] - h[h.length - 1][1];
-  const est = days > 0.5 && drop > 1 ? ` · about ${Math.round(h[h.length - 1][1] / (drop / days))} days left at this rate` : "";
+  const days = (t1 - t0) / 86400, est = "";
   $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg><div class="help">${days.toFixed(1)} days shown${est}</div>`;
 }
 $("#new-token").onclick = async () => {

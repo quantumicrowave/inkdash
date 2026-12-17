@@ -175,7 +175,8 @@ def start(cfg: Config, http: Http, state: State) -> asyncio.Task:
 async def ready(cfg: Config, http: Http, state: State, wait: float) -> dict | None:
     """The manifest after waiting up to `wait` s for a due build; the previous one if it
     takes longer (it carries on in the background), None if there has never been one."""
-    task = start(cfg, http, state) if due(120) else _task
+    # wait only after a change, or when the last build is old; else the background keeps it fresh
+    task = start(cfg, http, state) if due(900) else _task
     if task is not None and not task.done():
         try:
             await asyncio.wait_for(asyncio.shield(task), wait)

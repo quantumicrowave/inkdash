@@ -654,6 +654,52 @@ static bool downloadFrame(HTTPClient& http, WiFiClient& client, const char* key)
 
 static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
 
+// ---- wake log ----------------------------------------------------------------------
+// One line per sync on the SD card ("<epoch> timer: ok, wifi 1.2 s, ..."), sent with the
+// next sync so the web UI can show what the X4 has been doing. Kept under ~8 KB.
+static constexpr const char* LOG_PATH = "/inkdash/log.txt";
+static uint32_t syncDownloaded = 0, syncFailed = 0, syncManifestMs = 0;
+
+static void appendLog(const String& line) {
+  {
+    FsFile f = SdMan.open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND);
+    if (!f) return;
+    const String l = String(nowEpoch()) + " " + line + "\n";
+    f.write(l.c_str(), l.length());
+    if (f.fileSize() < 8000) return;
+  }
+  // too long: keep the newest half
+  FsFile f = SdMan.open(LOG_PATH, O_RDONLY);
+  if (!f) return;
+  const uint32_t size = f.fileSize();
+  f.seekSet(size - 4000);
+  static char tail[4001];
+  const int n = f.read(tail, 4000);
+  f.close();
+  if (n <= 0) return;
+  tail[n] = 0;
+  const char* start = strchr(tail, '\n');
+  start = start ? start + 1 : tail;
+  FsFile w = SdMan.open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  if (w) w.write(start, strlen(start));
+}
+
+static void uploadLog(HTTPClient& http, WiFiClient& client) {
+  FsFile f = SdMan.open(LOG_PATH, O_RDONLY);
+  if (!f) return;
+  String body;
+  body.reserve(f.fileSize() + 1);
+  static char buf[512];
+  int n;
+  while ((n = f.read(buf, sizeof buf)) > 0) body.concat(buf, n);
+  f.close();
+  if (!body.length() || !http.begin(client, serverUrl + "/api/device/log")) return;
+  http.addHeader("Authorization", "Bearer " + deviceToken);
+  http.addHeader("Content-Type", "text/plain");
+  http.POST(body);
+  http.end();
+}
+
 // One pass over the frame folder: the keys present (sorted), deleting leftovers of
 // interrupted downloads. Looking each key up separately would rescan the FAT directory
 // every time, which with a thousand frames keeps the card busy for many seconds.
@@ -690,8 +736,12 @@ static SyncResult syncNow(bool progress) {
   HTTPClient http;
   http.setReuse(true);  // one connection for the manifest and all frames
   http.setTimeout(30000);
+  syncDownloaded = syncFailed = 0;
+  const std::vector<uint64_t> have = framesOnCard();
   String url = serverUrl + "/api/device/manifest?bat=" + batteryPercent() + "&mv=" + batteryMv() +
-               "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION;
+               "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&sd=" +
+               String((uint32_t)((uint64_t)have.size() * QUICK_FRAME_BYTES >> 20)) + "/" +
+               String((uint32_t)(SdMan.sdTotalBytes() >> 20));
   const uint32_t now = nowEpoch();
   if (st.chosenDash >= 0 && st.chosenAt && now >= st.chosenAt)
     url += String("&chosen=") + st.chosenDash + "&item=" + st.chosenItem + "&ago=" + (now - st.chosenAt);
@@ -700,7 +750,9 @@ static SyncResult syncNow(bool progress) {
     return SyncResult::NoServer;
   }
   http.addHeader("Authorization", "Bearer " + deviceToken);
+  const uint32_t askedAt = millis();
   const int code = http.GET();
+  syncManifestMs = millis() - askedAt;
   st.serverOk = code == 200 || code == 503;
   if (code == 503) {
     // The server is still drawing the frames (a first sync can be hundreds): "building=12/530"
@@ -751,7 +803,6 @@ static SyncResult syncNow(bool progress) {
   // Read it: settings, what to show, the dashboards and their keys (written next to the
   // current files as .new, swapped in at the end), and the keys still missing.
   int16_t showDash = 0, showItemNo = 0;
-  const std::vector<uint64_t> have = framesOnCard();
   std::vector<uint64_t> keep, missing;
   String firmware;
   unsigned dashLines = 0;
@@ -845,6 +896,9 @@ static SyncResult syncNow(bool progress) {
     }
     if (batteryPercent() > 0 && batteryPercent() < LOW_BATTERY_SYNC) break;  // finish next time
   }
+  syncDownloaded = done - failed;
+  syncFailed = failed;
+  uploadLog(http, *client);
   delete client;
 
   // Swap the new dashboard files in.
@@ -875,12 +929,27 @@ static SyncResult syncNow(bool progress) {
 }
 
 // Connects if needed, syncs, and shows what the server says to show now.
+static void logSync(const char* why, SyncResult r, uint32_t t0, uint32_t wifiMs) {
+  static const char* const NAMES[] = {"ok", "no server", "token rejected", "partial", "server still preparing",
+                                      "cancelled"};
+  char l[160];
+  snprintf(l, sizeof l, "%s: %s (%s), wifi %.1f s, manifest %.1f s, %u new frames, %u failed, %.1f s, battery %u%%",
+           why, NAMES[(int)r], st.lastResult, wifiMs / 1000.0, syncManifestMs / 1000.0, (unsigned)syncDownloaded,
+           (unsigned)syncFailed, (millis() - t0) / 1000.0, (unsigned)batteryPercent());
+  appendLog(l);
+}
+
 static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
+  const uint32_t t0 = millis();
+  syncDownloaded = syncFailed = syncManifestMs = 0;
+  const char* why = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER ? "timer" : "manual";
   if (progress && WiFi.status() != WL_CONNECTED) messageScreen("Syncing", "Connecting to WiFi...");
   if (WiFi.status() != WL_CONNECTED && !wifiConnect(true)) {
     strlcpy(st.lastResult, "no WiFi", sizeof st.lastResult);
+    logSync(why, SyncResult::NoServer, t0, millis() - t0);
     return SyncResult::NoServer;
   }
+  const uint32_t wifiMs = millis() - t0;
   rememberWifi();
   if (progress) messageScreen("Syncing", "Asking the server what changed...");
   SyncResult r = syncNow(progress);
@@ -902,10 +971,12 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
       input.update();
       if (!showItem(st.dash, st.item, EInkDisplay::HALF_REFRESH, liveBadge, false))
         messageScreen("Sync cancelled", "Nothing on the SD card yet.", "Menu (POWER) > Sync now", "to try again.");
+      logSync(why, SyncResult::Cancelled, t0, wifiMs);
       return SyncResult::Cancelled;
     }
     r = syncNow(progress);
   }
+  logSync(why, r, t0, wifiMs);
   if (r == SyncResult::Building) return SyncResult::NoServer;  // try again later
   if (r == SyncResult::Rejected) {
     messageScreen("Not authorised", "The server rejected this", "device token.", "Menu > WiFi setup", "to change it.");
@@ -1748,7 +1819,10 @@ void setup() {
   // Nearly empty: show an empty battery once and check again every few hours.
   const uint16_t bat = batteryPercent();
   if (bat > 0 && (st.lowBattery ? bat < BATTERY_OK_AGAIN : bat <= LOW_BATTERY)) {
-    if (!st.lowBattery) drawLowBattery();
+    if (!st.lowBattery) {
+      drawLowBattery();
+      appendLog(String("battery low (") + bat + "%): sleeping, no syncs until it is charged");
+    }
     st.lowBattery = true;
     goToSleep(LOW_BATTERY_CHECK_S);
   }
