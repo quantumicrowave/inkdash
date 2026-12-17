@@ -63,7 +63,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "orientation": "landscape",
         "colors": 4,
         "gray_levels": [0, 85, 170, 255],
-        "refresh_minutes": 30,
+        "refresh_minutes": 30,  # firmware before 1.8: how often it woke and synced
+        "sync_hours": 3,  # 1.8+: how often the X4 connects (it moves through highlights and art on its own)
         "quiet_hours": "00:30-07:00",
         "timezone": "Europe/Madrid",
         "manual_hold_minutes": 30,
@@ -453,6 +454,8 @@ def validate_settings(s: dict) -> None:
         raise ConfigError("device.gray_levels must be four values 0-255")
     if not 5 <= int(dev.get("refresh_minutes", 30)) <= 1440:
         raise ConfigError("device.refresh_minutes must be 5-1440")
+    if not 1 <= int(dev.get("sync_hours", 3) or 3) <= 24:
+        raise ConfigError("device.sync_hours must be 1-24")
     if not 0 <= int(dev.get("quick_browse_seconds", 3) or 0) <= 60:
         raise ConfigError("device.quick_browse_seconds must be 0-60")
     q = dev.get("quiet_hours")

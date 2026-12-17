@@ -118,6 +118,11 @@ class DataCache:
                 e.expires = time.time() + min(300, max(30, widget.ttl // 4))
                 log.warning("%s fetch failed: %s", widget.name, e.error)
             self.entries[k] = e
+            if len(self.entries) > 600:  # rotating items make new keys every hour: drop the stale ones
+                cutoff = time.time() - 3600
+                for old in [x for x, v in self.entries.items() if v.expires < cutoff]:
+                    self.entries.pop(old, None)
+                    self.locks.pop(old, None)
             return e
 
 

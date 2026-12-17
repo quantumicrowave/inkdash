@@ -18,6 +18,7 @@ import json
 import logging
 import time
 import zlib
+from datetime import datetime
 from typing import Any
 
 from . import render
@@ -140,15 +141,19 @@ async def build(cfg: Config, http: Http, state: State, force: bool = False) -> d
                     await _frame(cfg, dash, items, ctx, levels, key)
                 except Exception:
                     log.exception("rendering %s item %d failed", did, k)
-                    continue
+                    if not keys:
+                        continue
+                    key = keys[-1]  # keep item numbers lined up with the widget's
                 keys.append(key)
                 progress["done"] += 1
             from .config import DEFAULT_SIDE
 
             side = DEFAULT_SIDE | (dash.get("side_buttons") or {})
+            timeline = await _timeline(cfg, http, state, dash, items0, len(keys))
             dashboards.append({"n": n, "id": did, "name": dash.get("name", did), "keys": keys,
                                "current": min(current, max(0, len(keys) - 1)), "side": [side["left"], side["right"]],
-                               "refresh": dash.get("refresh") or "", "minutes": dash.get("refresh_minutes")})
+                               "refresh": dash.get("refresh") or "", "minutes": dash.get("refresh_minutes"),
+                               "timeline": timeline})
         manifest = {"built": time.time(), "dashboards": dashboards}
         st = state("sync")
         st["manifest"] = manifest
@@ -162,6 +167,43 @@ async def build(cfg: Config, http: Http, state: State, force: bool = False) -> d
         return manifest
       finally:
         progress["running"] = False
+
+
+STEP = 15 * 60  # how finely the timeline looks ahead
+
+
+def horizon_hours(cfg: Config) -> int:
+    """How far ahead the X4 is told what to show: two sync intervals, so one failed sync
+    doesn't leave it without a plan."""
+    return min(26, 2 * sync_hours(cfg) + 1)
+
+
+def sync_hours(cfg: Config) -> int:
+    return max(1, min(24, int(cfg.device.get("sync_hours", 3) or 3)))
+
+
+async def _timeline(cfg: Config, http: Http, state: State, dash: dict, items0, count: int) -> list[list[int]]:
+    """When the dashboard's current item changes over the next hours ([[epoch, item], ...]),
+    so the X4 can move on (next highlight, today's artwork) without WiFi. Only widgets that
+    pick a current item themselves (highlights, art) have one."""
+    from .plugins import Widget
+
+    w = next((w for _, _, w, e in items0 if w is not None and e is not None and e.data is not None
+              and w.page_count(e.data) and type(w).current_item is not Widget.current_item), None)
+    if w is None or count <= 1:
+        return []
+    ctx = render.make_context(cfg, http, state, 0, dash, absolute=True)
+    start = int(ctx.now.timestamp()) // STEP * STEP + STEP
+    out: list[list[int]] = []
+    for t in range(start, start + horizon_hours(cfg) * 3600, STEP):
+        ctx.now = datetime.fromtimestamp(t, ctx.now.tzinfo)
+        e = await render.CACHE.get(w, ctx)
+        if e.data is None:
+            continue
+        cur = min(max(0, int(w.current_item(e.data))), count - 1)
+        if not out or out[-1][1] != cur:
+            out.append([t, cur])
+    return out
 
 
 def start(cfg: Config, http: Http, state: State) -> asyncio.Task:

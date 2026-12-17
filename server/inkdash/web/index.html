@@ -315,7 +315,6 @@
           <div class="field" id="side-field"><label class="f">Side buttons</label>
             <div class="inline"><select id="m-left" title="Left side button"></select><select id="m-right" title="Right side button"></select></div>
             <div class="help" id="side-help"></div></div>
-          <div class="field"><label class="f">Refresh every</label><div class="inline"><input type="number" id="m-refresh" placeholder="device default" min="5"><span class="muted" style="flex:0">min</span></div></div>
         </div>
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
@@ -391,11 +390,11 @@
             <div class="help">What dithering aims for: 0, 85, 170, 255 unless the grays look uneven.</div></div>
         </div>
         <div class="card">
-          <h3>Refreshing</h3>
-          <div class="field" style="margin-top:10px"><label class="f">Refresh every</label>
-            <div class="inline"><input type="number" id="s-refresh" min="5" max="1440"><span class="muted">minutes</span></div>
-            <div class="help">Lined up with the clock. A dashboard can set its own.</div></div>
-          <div class="field"><label class="f">Quiet hours (no timed refreshes)</label>
+          <h3>Syncing</h3>
+          <div class="field" style="margin-top:10px"><label class="f">Sync every</label>
+            <div class="inline"><input type="number" id="s-sync" min="1" max="24"><span class="muted">hours</span></div>
+            <div class="help">How often the X4 turns on WiFi for new data. In between it moves on by itself, without WiFi: the next highlight, today's artwork, the schedule. It also syncs just after midnight for the new day's dates and forecast. Sync now in its menu fetches at once.</div></div>
+          <div class="field"><label class="f">Quiet hours (no timed wakes)</label>
             <div class="inline"><input type="time" id="s-quiet-from"><span class="muted" style="flex:0">to</span><input type="time" id="s-quiet-to"></div>
             <label class="muted"><input type="checkbox" id="s-quiet-off"> none</label></div>
           <div class="field"><label class="f">While browsing, show black and white first</label>
@@ -444,7 +443,7 @@
         </div>
         <div class="card">
           <h3>The X4's recent wakes</h3>
-          <p class="help">The X4 notes each sync on its SD card and sends the notes with the next one, so this is always one sync behind.</p>
+          <p class="help">The X4 notes each sync and timed wake in its internal flash and sends the notes when it syncs, so the newest wakes show up after the next sync.</p>
           <pre id="device-log" class="devlog"></pre>
         </div>
         <div class="card">
@@ -863,7 +862,6 @@ async function openPane(id) {
   $("#m-left").innerHTML = opt(d?.side_buttons?.left || "previous"); $("#m-right").innerHTML = opt(d?.side_buttons?.right || "next");
   $("#side-field").hidden = !d.side_help.length;
   $("#side-help").textContent = d.side_help.length ? `Here they step through ${[...new Set(d.side_help)].join(" and ")}.` : "";
-  $("#m-refresh").value = d?.refresh_minutes || "";
   S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
   $("#ed-note").hidden = d.kind !== "template";
@@ -932,8 +930,7 @@ async function previewVars() {
 
 $("#m-save").onclick = async () => {
   try {
-    const body = { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value },
-      refresh_minutes: +$("#m-refresh").value || null };
+    const body = { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value } };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
     flash($("#m-msg"), "saved"); await loadStatus(); renderSeg(); setTimeout(loadSummary, 4000);
@@ -1366,7 +1363,7 @@ async function loadDevice() {
   const d = S.settings.device, st = S.settings;
   $("#s-orientation").value = d.orientation; $("#s-colors").value = String(d.colors);
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
-  $("#s-refresh").value = d.refresh_minutes; $("#hold").value = d.manual_hold_minutes ?? 30;
+  $("#s-sync").value = d.sync_hours ?? 3; $("#hold").value = d.manual_hold_minutes ?? 30;
   $("#s-quick").value = d.quick_browse_seconds ?? 3;
   const q = (d.quiet_hours || "").split("-");
   $("#s-quiet-off").checked = !d.quiet_hours; $("#s-quiet-from").value = q[0] || "00:30"; $("#s-quiet-to").value = q[1] || "07:00";
@@ -1415,7 +1412,7 @@ $("#save-settings").onclick = async () => {
   collectRules();
   const st = structuredClone(S.settings), d = st.device;
   d.orientation = $("#s-orientation").value; d.colors = +$("#s-colors").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
-  d.refresh_minutes = +$("#s-refresh").value; d.manual_hold_minutes = +$("#hold").value || 0;
+  d.sync_hours = Math.max(1, Math.min(24, +$("#s-sync").value || 3)); d.manual_hold_minutes = +$("#hold").value || 0;
   d.quick_browse_seconds = Math.max(0, Math.min(60, +$("#s-quick").value || 0));
   d.quiet_hours = $("#s-quiet-off").checked ? "" : `${$("#s-quiet-from").value}-${$("#s-quiet-to").value}`;
   d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();

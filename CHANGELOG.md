@@ -4,7 +4,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
-- The X4 keeps a short log of its syncs on its SD card (when, WiFi time, how long the server took, frames downloaded or failed, battery) and sends it with the next sync; the Device tab shows it, newest first, in your timezone.
+- The X4 turns WiFi on only every few hours ("Sync every", 3 h by default, in Settings and the device menu; it replaces "Refresh every" minutes) and just after midnight for the new day. Each sync brings a plan of when highlights and artworks change and when the schedule switches dashboards; timed wakes in between follow it from the SD card without WiFi, which is where most of the battery went. Quiet hours mean no wakes at all. Dashboards no longer have their own refresh interval.
+- The X4 keeps a short log of its syncs and timed wakes in its internal flash (when, WiFi time, how long the server took, frames downloaded or failed, what it showed, battery) and sends it with each sync; the Device tab shows it, newest first, in your timezone.
 - Device tab: how much of the SD card inkdash uses, and roughly how many days the battery has left at the rate it has drained since its last charge.
 - The server prepares the X4's frames in the background after any change, shortly before the X4 is due back, and every 10 minutes, so a sync rarely waits for drawing.
 - Readwise Reader no longer supplies books or reading data: the streak and reading sessions come only from the Readwise Books API, highlights from the highlights API. A Books API problem shows as an error instead of quietly switching to Reader. Reader is used for one thing: the word count of a book whose Books edition has none.

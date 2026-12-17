@@ -408,10 +408,65 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
              "orientation": cfg.orientation, "gray": int(cfg.device.get("quick_browse_seconds", 3) or 0),
              "ui": state("server").get("ui_url", ""), "firmware": (fw or {}).get("version", ""),
              "colors": cfg.device.get("colors", 4)}
+    # 1.8+: the X4 moves through the plan below on its own, without WiFi, and connects
+    # again at `sync`
+    sync_at, plan = _offline_plan(now, manifest)
+    extra |= {"sync": sync_at, "hold": hold}
     dev = state("device")
-    dev["next_wake"] = time.time() + extra["sleep"]
+    old_fw = str(request.query_params.get("fw", "")).startswith("1.7")
+    dev["next_wake"] = time.time() + extra["sleep"] if old_fw else sync_at
     dev.save()
-    return sync.manifest_text(manifest, show, extra)
+    return sync.manifest_text(manifest, show, extra) + "".join(f"{line}\n" for line in plan)
+
+
+def _offline_plan(now: datetime, manifest: dict) -> tuple[int, list[str]]:
+    """When the X4 should sync next, and what it needs until then: `c n epoch item` (a
+    dashboard's current item from then on), `s epoch n` (the schedule's dashboard from then
+    on, -1 for none) and `q from to` (quiet hours: no wakes)."""
+    hours = sync.sync_hours(cfg)
+    end = now + timedelta(hours=sync.horizon_hours(cfg))
+    quiet = cfg.device.get("quiet_hours")
+    lines: list[str] = []
+    dashes = [d for d in manifest.get("dashboards") or [] if d and d["keys"]]
+    by_id = {d["id"]: d["n"] for d in dashes}
+    built = int(manifest.get("built") or now.timestamp())
+    for d in dashes:
+        lines.append(f"c {d['n']} {built} {d['current']}")
+        lines += [f"c {d['n']} {t} {k}" for t, k in d.get("timeline") or []]
+    # the schedule, sampled every 5 minutes (rules start and end on the minute)
+    t, last = now, None
+    while t < end:
+        n = by_id.get(scheduled_dashboard(t) or "", -1)
+        if n != last:
+            lines.append(f"s {int(t.timestamp())} {n}")
+            last = n
+        t = (t + timedelta(minutes=5)).replace(second=0, microsecond=0)
+        t -= timedelta(minutes=t.minute % 5)
+    # quiet hours
+    t = now
+    while t < end:
+        q = _quiet_until(t, quiet)
+        if q:
+            lines.append(f"q {int(t.timestamp())} {int(q.timestamp())}")
+            t = q
+        t += timedelta(minutes=10)
+    nxt = now + timedelta(hours=hours)
+    # a new day changes dates, "yesterday" and the forecast: sync just after midnight
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=1, second=0, microsecond=0)
+    if midnight < nxt and any(_has_dated(d["id"]) for d in dashes):
+        nxt = midnight
+    q = _quiet_until(nxt, quiet)
+    if q:
+        nxt = q + timedelta(seconds=20)
+    return int(nxt.timestamp()), lines
+
+
+def _has_dated(did: str) -> bool:
+    try:
+        dash = cfg.get_dashboard(did)
+    except Exception:
+        return False
+    return any(w.get("type") in sync.DATED for w in (dash or {}).get("widgets") or [])
 
 
 @app.get("/api/sync/summary")
@@ -456,7 +511,8 @@ async def device_settings_get():
     d = cfg.device
     fw = firmware.local_info()
     return _kv({"orientation": d.get("orientation"), "colors": d.get("colors", 4),
-                "refresh": d.get("refresh_minutes", 30), "quiet": d.get("quiet_hours") or "off",
+                "refresh": d.get("refresh_minutes", 30), "sync": d.get("sync_hours", 3),
+                "quiet": d.get("quiet_hours") or "off",
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
 
 
@@ -500,6 +556,8 @@ async def device_settings_set(request: Request):
         d["colors"] = int(q["colors"])
     if str(q.get("refresh", "")).isdigit():
         d["refresh_minutes"] = max(5, min(1440, int(q["refresh"])))
+    if str(q.get("sync", "")).isdigit():
+        d["sync_hours"] = max(1, min(24, int(q["sync"])))
     cfg.save_settings(st)
     render.CACHE.entries.clear()
     return await device_settings_get()

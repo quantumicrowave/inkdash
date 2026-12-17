@@ -2,7 +2,7 @@
 
 # inkdash
 
-Server-rendered dashboards for the **Xteink X4**. A small container on your Unraid box draws every screen in the panel's four grays. On each timed wake the X4 syncs every dashboard it can show, with all the items its side buttons step through, onto its SD card, shows the right one and goes back to deep sleep; in between, it works from the card without WiFi. Dashboards, button assignments, data sources, the schedule and device settings are all edited in a web UI, and widgets are Python plugins you drop into a folder. Nothing gets rebuilt or reflashed when you change what's on the screen.
+Server-rendered dashboards for the **Xteink X4**. A small container on your Unraid box draws every screen in the panel's four grays. Every few hours (3 by default) the X4 turns on WiFi and syncs every dashboard it can show, with all the items its side buttons step through, onto its SD card, together with a plan of what to show until the next sync. In between it wakes without WiFi to move on by itself (the next highlight, today's artwork, a scheduled dashboard) and works from the card when you press buttons. Dashboards, button assignments, data sources, the schedule and device settings are all edited in a web UI, and widgets are Python plugins you drop into a folder. Nothing gets rebuilt or reflashed when you change what's on the screen.
 
 ![example dashboards](docs/dashboards.png)
 
@@ -97,15 +97,15 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 
 | Button | Does |
 |---|---|
-| **Power** while asleep | Wake up (hold it to go straight to the menu) |
+| **Power** while asleep | Wake up |
 | **Power** while awake | Short press: the device menu. Long press: sleep |
 | **Front 1–4** | Show that button's dashboard, straight from the SD card (no WiFi) |
 | *(while browsing)* | Button presses show a quick black-and-white frame (dithered, a fast refresh), and after a few seconds without a press the same frame turns 4-gray; the delay is on the Settings tab (0 = always gray) |
 | **Side buttons** | Step through the dashboard's items, from the card: whatever its widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
 
-Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). What you pick is told to the server at the next sync and kept for the **button hold** (30 min by default, Settings tab); after that the X4 goes back to the schedule and every dashboard to its current item.
+Highlights and artworks change by themselves (`rotate_minutes`, `rotate`): the server works out when, and the X4 follows that plan between syncs. What you pick stays for the **button hold** (30 min by default, Settings tab); after that the X4 goes back to the schedule and every dashboard to its current item. It syncs every *Sync every* hours (Settings tab, or the device menu), and also just after midnight so dates and the forecast are the new day's; quiet hours mean no wakes at all. Each sync and timed wake is noted in a short log in the X4's internal flash, shown on the Device tab.
 
-**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was); the X4 otherwise syncs on its timed wakes only. *Orientation*, *Colours* and *Refresh every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
+**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was); the X4 otherwise syncs on its timed wakes only. *Orientation*, *Colours* and *Sync every* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
 
 Each dashboard's settings say how many screens it puts on the X4 and how much space they take; templates where that number is a choice (reading sessions, books, highlights, weather days) have a setting for it. Under the preview is the total: frames on the X4, their size on the SD card, and what a sync from scratch downloads.
 
@@ -121,7 +121,6 @@ Rules on the **Settings** tab decide what timed refreshes show, for example *wee
 name: Morning
 description: shown in the library
 orientation: landscape      # your own dashboards keep theirs; template ones follow the X4
-refresh_minutes: 30         # optional override
 refresh: full               # optional, for 1-bit dashboards: full | half | fast
 grid: [12, 8]               # columns, rows
 style: {padding: 16, gap: 12, borders: false}
