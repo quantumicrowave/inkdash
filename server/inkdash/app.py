@@ -298,6 +298,8 @@ async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str
         "X-Slot-Count": str(SLOTS),
         "X-Slot-Names": _slot_names(),
         "X-Orientation": cfg.orientation,
+        # seconds without a press before a quickly-shown black-and-white frame turns 4-gray (0: always gray)
+        "X-Gray-Delay": str(int(cfg.device.get("quick_browse_seconds", 3) or 0)),
         "Cache-Control": "no-store",
     }
     fw = firmware.local_info()
@@ -313,8 +315,10 @@ async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str
         headers["X-Page"] = "0"
         return Response(status_code=304, headers=headers)
 
-    _, panel, _, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt == "gray4")
+    _, panel, _, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt in ("gray4", "gray4q"))
     data = render.pack(panel, levels)
+    if levels and fmt == "gray4q":  # firmware 1.6+: a dithered 1-bit plane for quick browsing
+        data += render.quick_plane(panel, levels)
     etag = hashlib.sha1(data).hexdigest()[:20]
     # X-Page 0: the X4 counts side-button presses from zero again (they are deltas)
     headers |= {"ETag": etag, "X-Page": "0", "X-Format": "gray4" if levels else "bw"}

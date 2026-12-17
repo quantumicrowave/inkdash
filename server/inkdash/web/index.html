@@ -385,6 +385,9 @@
           <div class="field"><label class="f">Quiet hours (no timed refreshes)</label>
             <div class="inline"><input type="time" id="s-quiet-from"><span class="muted" style="flex:0">to</span><input type="time" id="s-quiet-to"></div>
             <label class="muted"><input type="checkbox" id="s-quiet-off"> none</label></div>
+          <div class="field"><label class="f">While browsing, show black and white first</label>
+            <div class="inline"><input type="number" id="s-quick" min="0" max="60"><span class="muted">seconds before the 4 grays</span></div>
+            <div class="help">Button presses show a quick dithered black-and-white frame; after this many seconds without a press it turns 4-gray. 0 shows 4 grays straight away (slower). Needs firmware 1.6.</div></div>
           <div class="field"><label class="f">After a button press, keep that dashboard for</label>
             <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div>
             <div class="help">Then the schedule takes over again and side-button choices reset.</div></div>
@@ -1313,6 +1316,7 @@ async function loadDevice() {
   $("#s-orientation").value = d.orientation; $("#s-colors").value = String(d.colors);
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
   $("#s-refresh").value = d.refresh_minutes; $("#hold").value = d.manual_hold_minutes ?? 30;
+  $("#s-quick").value = d.quick_browse_seconds ?? 3;
   const q = (d.quiet_hours || "").split("-");
   $("#s-quiet-off").checked = !d.quiet_hours; $("#s-quiet-from").value = q[0] || "00:30"; $("#s-quiet-to").value = q[1] || "07:00";
   $("#s-tz").value = d.timezone || "";
@@ -1355,6 +1359,7 @@ $("#save-settings").onclick = async () => {
   const st = structuredClone(S.settings), d = st.device;
   d.orientation = $("#s-orientation").value; d.colors = +$("#s-colors").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
   d.refresh_minutes = +$("#s-refresh").value; d.manual_hold_minutes = +$("#hold").value || 0;
+  d.quick_browse_seconds = Math.max(0, Math.min(60, +$("#s-quick").value || 0));
   d.quiet_hours = $("#s-quiet-off").checked ? "" : `${$("#s-quiet-from").value}-${$("#s-quiet-to").value}`;
   d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
   const list = v => v.split(",").map(x => x.trim()).filter(Boolean);

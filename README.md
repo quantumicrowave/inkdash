@@ -82,7 +82,8 @@ The top-right corner of the screen, as you hold it, always tells you the X4's st
 | moon | **Asleep.** Press POWER first |
 | eye | Awake: the buttons work for 45 s after the last press |
 | three dots | Busy (connecting, loading); the buttons are already read |
-| ✕ "offline" / "no WiFi" | The last fetch failed |
+| ✕ "no WiFi" | The X4 couldn't join your WiFi |
+| ✕ "no server" | WiFi works, but the server didn't answer (down, wrong URL, or a rejected token) |
 
 On a gray frame the corner is drawn into the picture and the whole screen refreshes, because the X4's panel can't update a small window without losing the grays, so waking up doesn't redraw at once: the buttons work immediately and the corner changes with the first new frame. On a black-and-white dashboard only the corner flashes.
 
@@ -91,6 +92,7 @@ On a gray frame the corner is drawn into the picture and the whole screen refres
 | **Power** while asleep | Wake up (hold it to go straight to the menu) |
 | **Power** while awake | Short press: the device menu. Long press: sleep |
 | **Front 1–4** | Show that button's dashboard straight from memory, then fetch it fresh |
+| *(while browsing)* | Button presses show a quick black-and-white frame (dithered, a fast refresh), and after a few seconds without a press the same frame turns 4-gray; the delay is on the Settings tab (0 = always gray) |
 | **Side buttons** | Whatever the dashboard's widgets do with them (the next highlight, artwork, session or book, the coming days of the weather), set per dashboard as *previous*, *next*, *random*, *back to the start* or nothing |
 
 Highlights and artworks also change by themselves on the server (`rotate_minutes`, `rotate`). Once the **button hold** runs out (30 min by default, Settings tab) the X4 goes back to the schedule and every dashboard to its automatic selection.

@@ -67,6 +67,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "quiet_hours": "00:30-07:00",
         "timezone": "Europe/Madrid",
         "manual_hold_minutes": 30,
+        "quick_browse_seconds": 3,  # buttons show black and white first, 4 grays after this many idle seconds
         "firmware_auto_update": False,
         "firmware_repo": "quantumicrowave/inkdash",
     },
@@ -452,6 +453,8 @@ def validate_settings(s: dict) -> None:
         raise ConfigError("device.gray_levels must be four values 0-255")
     if not 5 <= int(dev.get("refresh_minutes", 30)) <= 1440:
         raise ConfigError("device.refresh_minutes must be 5-1440")
+    if not 0 <= int(dev.get("quick_browse_seconds", 3) or 0) <= 60:
+        raise ConfigError("device.quick_browse_seconds must be 0-60")
     q = dev.get("quiet_hours")
     if q and not (isinstance(q, str) and "-" in q and all(_HHMM.match(p.strip()) for p in q.split("-"))):
         raise ConfigError('device.quiet_hours must look like "23:30-07:00" (or be empty)')

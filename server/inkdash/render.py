@@ -282,6 +282,25 @@ def pack(panel: Image.Image, levels=None) -> bytes:
     return bw.tobytes() + lsb.tobytes() + msb.tobytes()
 
 
+def quick_plane(panel: Image.Image, levels=None) -> bytes:
+    """A 1-bit version of a 4-gray frame for the X4's quick black-and-white refresh while
+    you browse. Flat black and white (text, lines) stay exactly as they are; everything
+    else is smoothed back to continuous tone and error-diffused, so photos keep their
+    shading instead of being cut to black or white."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    im = panel.convert("L")
+    a = np.asarray(im)
+    soft = im.filter(ImageFilter.GaussianBlur(0.9)).convert("1")  # Floyd-Steinberg
+    lo = np.asarray(im.filter(ImageFilter.MinFilter(3)))
+    hi = np.asarray(im.filter(ImageFilter.MaxFilter(3)))
+    lv = sorted(levels or GRAY4)
+    flat = ((a == lv[0]) | (a == lv[-1])) & ~((lo > lv[0]) & (hi < lv[-1]))
+    white = np.where(flat, a >= 128, np.asarray(soft) > 0)
+    return Image.fromarray((white * 255).astype("uint8")).convert("1").tobytes()
+
+
 CACHE = DataCache()
 
 

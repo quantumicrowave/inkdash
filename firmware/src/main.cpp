@@ -44,7 +44,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.5.0"
+#define FW_VERSION "1.6.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -53,6 +53,7 @@ static const char INKDASH_FW_MARKER[] = "INKDASH_FW_VERSION=" FW_VERSION ";";
 // ---- tuning ---------------------------------------------------------------
 static constexpr uint32_t FRAME_BYTES = 800 / 8 * 480;  // 48000: one 1-bit plane
 static constexpr uint32_t GRAY_FRAME_BYTES = 3 * FRAME_BYTES;  // B/W base + LSB + MSB planes (4 grays)
+static constexpr uint32_t QUICK_FRAME_BYTES = 4 * FRAME_BYTES;  // + a dithered 1-bit plane for quick browsing
 static constexpr uint8_t SLOTS = 4;        // front buttons
 static constexpr uint8_t CACHE_SLOTS = 5;  // + one for a scheduled dashboard that has no button
 static constexpr uint32_t INTERACTIVE_TIMEOUT_MS = 45000;
@@ -89,6 +90,8 @@ struct RtcState {
   char statusText[28];
   char lastResult[28];    // outcome of the last fetch, for the info screen
   bool serverOk;          // the server answered the last request
+  bool quickOnScreen;     // a frame is showing in quick black and white, 4 grays still to come
+  uint8_t grayDelayS;     // idle seconds before a quick frame turns 4-gray (0: always gray)
   bool lowBattery;        // the low-battery screen is showing
   uint32_t sleepS;
   uint8_t sinceFull;
@@ -97,7 +100,7 @@ struct RtcState {
   uint8_t wifiBssid[6];
   bool onScreenIsDash;  // false when a menu/error screen is showing
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D04;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D05;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -119,6 +122,7 @@ static void resetState() {
   st.magic = RTC_MAGIC;
   st.slotCount = SLOTS;
   st.sleepS = DEFAULT_SLEEP_S;
+  st.grayDelayS = 3;
 }
 
 static String cachePath(uint8_t slot) { return String("/slot") + slot + ".bin"; }
@@ -258,18 +262,41 @@ static void noteStatus(Status s, const String& text) {
 // light 10, white 11), pushed through the framebuffer one plane at a time so no
 // extra RAM is needed. The badge is white pixels with black ink, which is the
 // same bit pattern in every plane.
-static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode, Status badge, const String& text) {
+static uint32_t quickShownAt = 0;  // when the quick frame went up
+
+// Quick mode (button presses while browsing): a 4-gray frame is shown as its dithered
+// 1-bit plane with a fast refresh, and turns 4-gray once the buttons rest.
+static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode, Status badge, const String& text,
+                       bool quick = false) {
   File f = LittleFS.open(cachePath(slot), "r");
   if (!f) return false;
   const size_t size = f.size();
   uint8_t* fb = display.getFrameBuffer();
-  if ((size != FRAME_BYTES && size != GRAY_FRAME_BYTES) || !readPlane(f, 0, fb)) {
+  if (size != FRAME_BYTES && size != GRAY_FRAME_BYTES && size != QUICK_FRAME_BYTES) {
+    f.close();
+    return false;
+  }
+  if (quick && size >= GRAY_FRAME_BYTES && st.grayDelayS > 0) {
+    const bool ok = readPlane(f, size == QUICK_FRAME_BYTES ? 3 : 0, fb);
+    f.close();
+    if (!ok) return false;
+    drawBadgeInto(badge, text);
+    refresh(EInkDisplay::FAST_REFRESH);
+    st.onScreenIsDash = true;
+    st.grayOnScreen = false;
+    st.quickOnScreen = true;
+    quickShownAt = millis();
+    noteStatus(badge, text);
+    return true;
+  }
+  st.quickOnScreen = false;
+  if (!readPlane(f, 0, fb)) {
     f.close();
     return false;
   }
   drawBadgeInto(badge, text);
   bool shown = false;
-  if (size == GRAY_FRAME_BYTES && display.grayscaleCapabilities(freeink::GrayscaleMode::Absolute).supported() &&
+  if (size >= GRAY_FRAME_BYTES && display.grayscaleCapabilities(freeink::GrayscaleMode::Absolute).supported() &&
       display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute)) {
     // SSD1677 shows nothing yet (one combined activation); UC8179 conditions with the B/W base.
     if (readPlane(f, 1, fb)) {
@@ -296,8 +323,8 @@ static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode, Status badge
   return true;
 }
 
-static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode) {
-  return showCached(slot, mode, liveBadge, liveText);
+static bool showCached(uint8_t slot, EInkDisplay::RefreshMode mode, bool quick = false) {
+  return showCached(slot, mode, liveBadge, liveText, quick);
 }
 
 static constexpr int16_t STATUS_W = 300, STATUS_H = 22;
@@ -337,7 +364,8 @@ static void drawStatus(Status s, const String& label = String()) {
   gfx.setRotation(gfxRotation());
   const int16_t lx = gfx.width() - STATUS_W;
   File f = LittleFS.open(cachePath(st.slot), "r");
-  if (!f || !readPlane(f, 0, display.getFrameBuffer())) {
+  const uint8_t plane = st.quickOnScreen && f && f.size() == QUICK_FRAME_BYTES ? 3 : 0;
+  if (!f || !readPlane(f, plane, display.getFrameBuffer())) {
     if (f) f.close();
     return;
   }
@@ -481,7 +509,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   WiFiClient* client = makeClient();
   HTTPClient http;
   String url = serverUrl + "/api/device/frame?slot=" + slot + "&page=" + st.page[slot] + "&bat=" + batteryPercent() +
-               "&mv=" + batteryMv() + "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&fmt=gray4&wake=" +
+               "&mv=" + batteryMv() + "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&fmt=gray4q&wake=" +
                (userInitiated ? "button" : "timer");
   if (!http.begin(*client, url)) {
     delete client;
@@ -492,9 +520,10 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   http.addHeader("Authorization", "Bearer " + deviceToken);
   const bool haveCache = LittleFS.exists(cachePath(slot));
   if (st.etag[slot][0] && haveCache) http.addHeader("If-None-Match", st.etag[slot]);
-  static const char* hdrs[] = {"ETag",      "X-Sleep",       "X-Slot-Count", "X-Page",   "X-Refresh",
-                               "X-Firmware", "X-Orientation", "X-Slot",       "X-Slot-Names", "Location"};
-  http.collectHeaders(hdrs, 10);
+  static const char* hdrs[] = {"ETag",      "X-Sleep",       "X-Slot-Count", "X-Page",       "X-Refresh",
+                               "X-Firmware", "X-Orientation", "X-Slot",       "X-Slot-Names", "Location",
+                               "X-Gray-Delay"};
+  http.collectHeaders(hdrs, 11);
 
   const int code = http.GET();
   FetchResult result = FetchResult::Failed;
@@ -528,13 +557,14 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
     if (slots > 0) st.slotCount = min<long>(slots, SLOTS);
     if (http.hasHeader("X-Page")) st.page[target] = http.header("X-Page").toInt();
     setOrientation(http.header("X-Orientation"));
+    if (http.hasHeader("X-Gray-Delay")) st.grayDelayS = constrain(http.header("X-Gray-Delay").toInt(), 0L, 60L);
     const String hint = http.header("X-Refresh");
     if (hint == "full") mode = EInkDisplay::FULL_REFRESH;
     else if (hint == "half" && mode == EInkDisplay::FAST_REFRESH) mode = EInkDisplay::HALF_REFRESH;
   }
 
   const int size = http.getSize();
-  if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES)) {
+  if (code == 200 && (size == (int)FRAME_BYTES || size == (int)GRAY_FRAME_BYTES || size == (int)QUICK_FRAME_BYTES)) {
     // Download into a temporary file first: a dropped connection never leaves a
     // half-drawn screen or a corrupt cache entry.
     const String tmp = cachePath(target) + ".tmp";
@@ -561,7 +591,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
       const String etag = http.header("ETag");
       strlcpy(st.etag[target], etag.c_str(), sizeof(st.etag[target]));
       st.slot = target;
-      if (showCached(target, mode)) result = FetchResult::Updated;
+      if (showCached(target, mode, userInitiated)) result = FetchResult::Updated;
     } else {
       LittleFS.remove(tmp);
     }
@@ -569,7 +599,7 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
     result = FetchResult::Unchanged;
     if (target != st.slot || !st.onScreenIsDash) {  // e.g. the schedule switched to a cached dashboard
       st.slot = target;
-      if (showCached(target, mode)) result = FetchResult::Updated;
+      if (showCached(target, mode, userInitiated)) result = FetchResult::Updated;
     }
   } else if (code == 401 || code == 403) {
     messageScreen("Not authorised", "The server rejected this", "device token.", "Hold POWER > WiFi setup", "to change it.");
@@ -587,7 +617,8 @@ static FetchResult fetchFrame(uint8_t slot, bool userInitiated, EInkDisplay::Ref
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
-  drawStatus(Status::Asleep);
+  if (st.quickOnScreen) showCached(st.slot, EInkDisplay::HALF_REFRESH, Status::Asleep, String());  // sleep in 4 grays
+  else drawStatus(Status::Asleep);
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
 
@@ -1246,7 +1277,7 @@ static void interactive(bool wokeByPower) {
         st.slot = i;
         st.page[i] = 0;
         if (!showCached(i, EInkDisplay::FAST_REFRESH, online ? Status::Awake : Status::Loading,
-                        online ? "awake" : "connecting")) {
+                        online ? "awake" : "connecting", true)) {
           drawStatus(Status::Loading, "loading");
         }
       } else {
@@ -1292,8 +1323,13 @@ static void interactive(bool wokeByPower) {
       liveText = label;
       const FetchResult r = fetchFrame(st.slot, true, EInkDisplay::FAST_REFRESH);
       st.sinceFull++;
-      if (r == FetchResult::Failed) drawStatus(Status::Offline, "offline");
+      if (r == FetchResult::Failed) drawStatus(Status::Offline, "no server");  // WiFi works, the server doesn't
       else drawStatus(Status::Awake, label);  // no-op when the new frame already carries it
+    }
+    // Browsing done: the frame shown in quick black and white gets its 4 grays.
+    if (st.quickOnScreen && !pendingFetch && millis() - lastActivity > st.grayDelayS * 1000UL &&
+        millis() - quickShownAt > st.grayDelayS * 1000UL) {
+      showCached(st.slot, EInkDisplay::HALF_REFRESH);
     }
     if (pendingFetch && !busyShown && WiFi.status() != WL_CONNECTED && millis() - wokeAt > 1500) {
       busyShown = true;

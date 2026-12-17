@@ -10,6 +10,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 - Search results whose image doesn't load can't be previewed or added; the page says why.
 - The artwork editor clears the previous artwork when it opens, and a late render of it can no longer replace the new one.
 - Tabs: Settings comes before Device.
+- Quick browsing (firmware 1.6): front and side button presses show a dithered black-and-white frame with a fast refresh, and the same frame turns 4-gray after a few seconds without a press (Settings → "While browsing, show black and white first", 3 s by default, 0 to turn it off). Before sleeping the X4 always finishes in 4 grays. The server sends this plane as a fourth part of each frame; older firmware gets the usual three.
+- The status corner says "no server" (WiFi works, the server doesn't answer) instead of "offline", next to "no WiFi" (the X4 couldn't join the network).
 
 ## [1.5.0] - 2026-12-17
 
