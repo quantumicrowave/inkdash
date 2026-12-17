@@ -2,7 +2,7 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-17
 
 - Readwise: chapter and section headings (highlights carrying the `.h1`–`.h6` heading tags, which Readwise Books adds for chapters) no longer show up as highlights, in rotating highlights, the Daily Review or a session's latest highlight.
 - Art fetching is gentler on the museums: images are kept on disk once fetched, search thumbnails are small, requests to one host go one at a time with a pause between them (the Art Institute allows about 60 a minute), and after a refusal inkdash leaves that host alone for 20 minutes instead of asking again.
