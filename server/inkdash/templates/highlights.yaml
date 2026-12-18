@@ -1,4 +1,4 @@
-name: Readwise highlights
+name: Readwise Highlights
 description: "One highlight at a time, large: your favourites or everything, optionally only some kinds and lengths, with images, links and stray words left out. The day timeline moves it on; on the X4 one side button hides a highlight for good."
 grid: [1, 1]
 style: {padding: 36}

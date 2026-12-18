@@ -27,7 +27,7 @@ schedule:
 sources: {readwise: {enabled: true}}
 """)
 for name, body in {"weather": "template: weather\n", "reading": "template: reading\n",
-                   "highlights": "template: highlights\nvariables: {limit: 500}\n", "art": "template: art\n",
+                   "highlights": "template: highlights\nname: Highlights\nvariables: {limit: 500}\n", "art": "template: art\n",
                    "review": "template: review\nname: Morning review\n", "home": "template: home\n",
                    "mine": "name: Mine\ngrid: [1, 1]\nside_buttons: {left: random}\nwidgets: [{type: text}]\n"}.items():
     Path(CFG, "dashboards", f"{name}.yaml").write_text(body)
@@ -61,6 +61,8 @@ with TestClient(A.app) as c:
     check(wv.get("units") == "metric" and wv.get("place", {}).get("latitude") is not None,
           f"weather got the place and units: {wv}")
     check("side_buttons" not in A.cfg.raw["mine"], "side_buttons stripped")
+    check(A.cfg.raw["review"].get("name") == "Morning review", "a name of your own is kept")
+    check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "Reading is Readwise Books")
     check("limit" not in (A.cfg.raw["highlights"].get("variables") or {}), "old highlight variables dropped")
 
     # ---- timeline maths
@@ -104,7 +106,7 @@ with TestClient(A.app) as c:
     check(int(kv["sync"]) > time.time(), "sync time in the future")
     d_lines = [x.split() for x in lines if x.startswith("d ")]
     by_name = {x[7]: x for x in d_lines}
-    check(by_name["Readwise%20highlights"][4:6] == ["hide", "next"], "highlights side")
+    check(by_name["Readwise%20Highlights"][4:6] == ["hide", "next"], "highlights side")
     check(by_name["Morning%20review"][4:6] == ["previous", "review"], "review side")
     check(by_name["Weather"][4:6] == ["previous", "next"] and by_name["Weather"][2] == "2", "weather: 3 days, the canned forecast has 3 (one kept back for after midnight)")
     review_n = by_name["Morning%20review"][1]
@@ -113,7 +115,7 @@ with TestClient(A.app) as c:
     check(sum(1 for x in lines if x.startswith(f"v {weather_n} 0 ")) >= 3, "weather drawn ahead")
     check(any(x.startswith("w ") for x in lines) and any(x.startswith("c ") for x in lines), "plan lines")
     s_lines = {x.split()[1] for x in lines if x.startswith("s ")}
-    check(by_name["Readwise%20highlights"][1] in s_lines and weather_n not in s_lines, "highlights stay where left; weather doesn't")
+    check(by_name["Readwise%20Highlights"][1] in s_lines and weather_n not in s_lines, "highlights stay where left; weather doesn't")
     # the review left at its 2nd highlight on the X4 carries on from there after the sync
     rv_keys = [x.split()[3] for x in lines if x.startswith(f"i {review_n} ")]
     r2 = c.get("/api/device/manifest", params={"fw": "1.9.0", "picks": f"{review_n}:{rv_keys[1]}:600"}, headers=H)
@@ -127,13 +129,13 @@ with TestClient(A.app) as c:
         check(c.get(f"/api/device/item/{k}", headers=H).status_code == 200, "frame downloadable")
 
     # ---- hiding a highlight on the X4
-    hl_n = by_name["Readwise%20highlights"][1]
+    hl_n = by_name["Readwise%20Highlights"][1]
     hl_keys = [x.split()[3] for x in lines if x.startswith(f"i {hl_n} ")]
-    before = int(by_name["Readwise%20highlights"][2])
+    before = int(by_name["Readwise%20Highlights"][2])
     r = c.get("/api/device/manifest", params={"fw": "1.9.0", "hidden": hl_keys[0]}, headers=H)
     time.sleep(2)
     r = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H)
-    after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Readwise%20highlights"][2])
+    after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Readwise%20Highlights"][2])
     check(after == before - 1, f"hidden highlight left the rotation ({before} -> {after})")
     g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
     check(g["hidden_here"] == 1 and len(g["items"]) == before, "grid shows the hidden one, marked")

@@ -75,6 +75,7 @@ MIGRATION_MARK = "migrated-1.4"
 MIGRATION_MARK_15 = "migrated-1.5"
 MIGRATION_MARK_19 = "migrated-1.9"
 MIGRATION_MARK_191 = "migrated-1.9.1"
+MIGRATION_MARK_192 = "migrated-1.9.2"
 CUSTOM_KEYS = ("variables", "name", "description")
 
 
@@ -152,7 +153,7 @@ class Config:
                 if t == "weather":  # somewhere to start from; search your own place in its settings
                     d["variables"] = {"place": dict(DEFAULT_SETTINGS["location"]), "units": "metric"}
                 atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml(d))
-            for m in (MIGRATION_MARK, MIGRATION_MARK_15, MIGRATION_MARK_19, MIGRATION_MARK_191):
+            for m in (MIGRATION_MARK, MIGRATION_MARK_15, MIGRATION_MARK_19, MIGRATION_MARK_191, MIGRATION_MARK_192):
                 (DATA_DIR / m).touch()
         if not (DATA_DIR / MIGRATION_MARK).exists():
             self._migrate_13()
@@ -162,6 +163,8 @@ class Config:
             self._migrate_18()
         if not (DATA_DIR / MIGRATION_MARK_191).exists():
             self._migrate_190()
+        if not (DATA_DIR / MIGRATION_MARK_192).exists():
+            self._migrate_191()
         if not COLLECTIONS_FILE.exists():
             shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
         sec = read_yaml(SECRETS_FILE)
@@ -272,7 +275,7 @@ class Config:
                 continue
             t, new = d.get("template"), dict(d)
             if t == "review":
-                new = {"template": "review", "name": d.get("name") or "Daily review"}
+                new = {"template": "review", "name": d.get("name") or "Readwise Daily Review"}
             elif t == "highlights":
                 new = {"template": "highlights"} | {k: d[k] for k in ("name", "description") if k in d}
             elif t in ("home", "book"):
@@ -339,6 +342,24 @@ class Config:
                 _backup(p)
                 atomic_write(p, dump_yaml(new))
         (DATA_DIR / MIGRATION_MARK_191).touch()
+
+    def _migrate_191(self) -> None:
+        """1.9.2: the Readwise templates' new names. A dashboard still called by an old
+        default name (saving in the web UI stores the name) takes the new one."""
+        old = {"highlights": ("Highlights", "Readwise highlights"),
+               "review": ("Daily review", "Daily Review", "Readwise daily review"),
+               "reading": ("Reading",)}
+        new = {"highlights": "Readwise Highlights", "review": "Readwise Daily Review", "reading": "Readwise Books"}
+        for p in sorted(DASH_DIR.glob("*.yaml")):
+            try:
+                d = read_yaml(p)
+            except Exception:
+                continue
+            t = d.get("template")
+            if t in old and d.get("name") in old[t]:
+                _backup(p)
+                atomic_write(p, dump_yaml(d | {"name": new[t]}))
+        (DATA_DIR / MIGRATION_MARK_192).touch()
 
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the

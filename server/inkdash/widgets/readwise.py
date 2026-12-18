@@ -120,7 +120,7 @@ def open_image(data: bytes | None):
 SOURCES = {"review": "Daily Review", "favorites": "Favourites", "all": "All highlights"}
 CATEGORIES = {"books": "Books", "articles": "Articles", "tweets": "Tweets", "podcasts": "Podcasts",
               "supplementals": "Supplementals"}
-SOURCE_LABELS = {"review": "Daily review", "favorites": "Favourite", "all": ""}
+SOURCE_LABELS = {"review": "Daily Review", "favorites": "Favourite", "all": ""}
 MAX_POOL = 500
 SEED = "inkdash"  # the rotation's order is a fixed shuffle: no runs of one book
 
@@ -236,7 +236,7 @@ async def highlight_pool(ctx, opts: dict, include_hidden: bool = False,
 @register
 class ReadwiseHighlight(Widget):
     name = "readwise_highlight"
-    title = "Readwise highlights"
+    title = "Readwise Highlights"
     description = ("One highlight at a time from your Daily Review, your favourites or everything, optionally only "
                    "some kinds (books, articles…) and only those up to a length. The day timeline moves it on; "
                    "on the X4 one side button hides a highlight for good (the Daily Review: previous / next, and "

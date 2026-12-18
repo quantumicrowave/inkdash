@@ -2,6 +2,10 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- Template names: **Readwise Highlights**, **Readwise Daily Review**, and **Readwise Books** (was Reading). Dashboards still called by an old default name take the new one; names of your own are kept. On the X4 a Daily Review highlight's label reads "Daily Review".
+
 ## [1.9.1] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.
