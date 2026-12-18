@@ -12,6 +12,7 @@ Server only; the X4 stays on firmware 1.9.0.
 - The Settings tab no longer has *Time and language*: the time zone is the container's `TZ` variable (the Unraid template and docker-compose already set it; UTC without one), and custom day and month names are gone (English names, as before by default).
 - **12- or 24-hour times** (☰ → Time), for everything: the web UI, and on the X4 the weather's hours, sunrise and sunset and rain times, reading session times, and the sync times in its menu. The *Sync at* box takes either ("6pm", "18:00").
 - Web UI: the ☰ menu's Theme and Time are submenus (flying out on a computer, opening in place on a phone); *Refetch all data* explains itself in a tooltip instead of a line of text. *Show widget areas* moved into the Layout (YAML) section, and closing that section takes the areas off the preview.
+- Web UI: on phones the top bar is name, config and menu on one row, with smaller X4 chips on a full-width row under it (the firmware version is on the Device tab).
 - Web UI: on phones the four front-button tabs are a tidy 2 x 2 grid instead of wrapping into uneven rows; long names end in "…" (hover for the full one).
 
 ## [1.9.0] - 2026-12-18
