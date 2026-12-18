@@ -154,10 +154,20 @@
   .seg button.active { background: var(--accent); color: var(--accent-ink); }
   .seg button.active .muted { color: inherit; opacity: .8; }
   /* the four front buttons: one row, or a tidy 2 x 2 grid on a phone */
-  #dash-seg.seg { display: inline-grid; grid-template-columns: repeat(4, auto); gap: 1px; background: var(--line); }
+  /* a computer: five equal cells, the name under each button's number; the Library set apart */
+  #dash-seg.seg { display: grid; grid-template-columns: repeat(4, 1fr) 1.05fr; gap: 1px; background: var(--line); width: 100%; }
+  #dash-seg.seg button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 12px; }
+  #dash-seg .sl-n { font-weight: 500; }
+  #dash-seg .sl-d { font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #dash-seg .seg-lib { box-shadow: inset 3px 0 0 var(--line); padding-left: 15px; }
   #dash-seg.seg button { background: var(--panel); border-left: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   #dash-seg.seg button.active { background: var(--accent); }
-  @media (max-width: 700px) { #dash-seg.seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } }
+  @media (max-width: 700px) {
+    #dash-seg.seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+    #dash-seg.seg button { flex-direction: row; align-items: baseline; gap: 0; }
+    #dash-seg .sl-d::before { content: " · "; white-space: pre; }
+    #dash-seg .seg-lib { grid-column: 1 / -1; justify-content: center; box-shadow: none; padding-left: 12px; }
+  }
   .tab { display: none; padding: 16px; flex-direction: column; gap: 16px; }
   .tab.active { display: flex; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
@@ -218,8 +228,6 @@
   .card.off .src-head h3, .card.off .src-head img { opacity: .5; }
   .wchips label { background: var(--chip); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; }
   [data-keyrow].removed input { text-decoration: line-through; opacity: .5; }
-  .libbtn { margin-left: 14px; border-radius: 10px; padding: 7px 16px; }
-  .libbtn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .lib-group { margin-top: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   .vtable td, .vtable th { border: none; padding: 3px 4px 3px 0; }
   .vtable input { min-width: 120px; }
@@ -332,7 +340,7 @@
 
     <!-- ============================================== dashboards -->
     <div class="tab active" id="dashboards">
-      <div class="row"><div class="seg" id="dash-seg"></div><button id="lib-btn" class="libbtn">Library</button></div>
+      <div class="seg" id="dash-seg"></div>
 
       <div id="slot-view" class="card">
         <div class="row"><h2 class="grow" id="slot-title">Button 1</h2>
@@ -752,16 +760,17 @@ function layoutX4() {
 $$("[data-front]").forEach(b => b.onclick = () => {
   const id = S.status?.slots?.[+b.dataset.front];
   $$("[data-front]").forEach(x => x.classList.toggle("cur", x === b));
-  if (id) setPreview({ id }); else setPreview(null);
+  if (id) setPreview({ id }); else setPreview(null, +b.dataset.front);
 });
 function previewScale(w, h) {
   const portrait = h > w, narrow = window.innerWidth <= 1100;
   const maxW = narrow ? window.innerWidth - 120 : window.innerWidth * 0.62 - 140;
   return portrait ? Math.min(1, (window.innerHeight - 250) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 230) / 480);
 }
-function setPreview(p) {
+// p: what to preview (null: an empty screen); slot: the front button that shows it, when empty
+function setPreview(p, slot) {
   S.preview = p; S.page = 0;
-  $$("[data-front]").forEach(x => x.classList.toggle("cur", !!p && S.status?.slots?.[+x.dataset.front] === p.id));
+  $$("[data-front]").forEach(x => x.classList.toggle("cur", p ? S.status?.slots?.[+x.dataset.front] === p.id : +x.dataset.front === slot));
   if (p) { refreshPreview(); return; }
   // an empty screen, at the panel's shape for the current orientation
   const portrait = (S.settings?.device?.orientation || "landscape").startsWith("portrait");
@@ -820,11 +829,12 @@ window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(
 const visibleDash = () => S.status.dashboards;
 function renderSeg() {
   const slots = S.status.slots || [];
-  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}" title="Button ${i + 1}: ${esc(slots[i] ? dashName(slots[i]) : "empty")}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(slots[i] ? dashName(slots[i]) : "empty")}</span></button>`).join("");
-  $$("[data-view]").forEach(b => b.onclick = () => selectView(+b.dataset.view));
-  $("#lib-btn").classList.toggle("active", S.view === "lib");
+  const n = (S.status.dashboards || []).length;
+  // the four front buttons, then the Library (every dashboard) as the last cell of the same control
+  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}" title="Button ${i + 1}: ${esc(slots[i] ? dashName(slots[i]) : "empty")}"><span class="sl-n">Button ${i + 1}</span><span class="sl-d muted">${esc(slots[i] ? dashName(slots[i]) : "empty")}</span></button>`).join("")
+    + `<button data-view="lib" class="seg-lib ${S.view === "lib" ? "active" : ""}" title="Every dashboard, on a button or not"><span class="sl-n">Library</span><span class="sl-d muted">${n} dashboard${n === 1 ? "" : "s"}</span></button>`;
+  $$("[data-view]").forEach(b => b.onclick = () => selectView(b.dataset.view === "lib" ? "lib" : +b.dataset.view));
 }
-$("#lib-btn").onclick = () => selectView("lib");
 async function renderDashboards() { await loadStatus(); if (!S.sources) await loadSourceData(); renderSeg(); await selectView(S.view, true); }
 async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.templates = await json("/api/templates"); }
 function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
@@ -850,6 +860,7 @@ $("#slot-select").onchange = async () => {
 };
 function renderEmptySlot(v) {
   $("#slot-empty").hidden = false;
+  setPreview(null, v);
   $("#empty-title").textContent = `Nothing on button ${v + 1} yet`;
   const own = visibleDash();
   $("#empty-pick").innerHTML = own.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("") || `<option value="">(none yet)</option>`;

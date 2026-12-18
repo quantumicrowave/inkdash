@@ -5,6 +5,8 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 ## [Unreleased]
 
 - Template names: **Readwise Highlights**, **Readwise Daily Review**, and **Readwise Books** (was Reading). Dashboards still called by an old default name take the new one; names of your own are kept. On the X4 a Daily Review highlight's label reads "Daily Review".
+- Web UI: the Library is the last cell of the Button 1-4 control instead of a separate button (with how many dashboards there are). On a computer the five cells share the width, each dashboard's name under its button; on a phone the buttons are a 2 x 2 grid with the Library across the bottom.
+- Web UI: choosing an empty button (a tab, or a front button on the X4 picture) now marks that front button green too.
 
 ## [1.9.1] - 2026-12-18
 
