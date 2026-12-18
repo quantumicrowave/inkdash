@@ -20,7 +20,7 @@ os.environ.setdefault("TZ", "Europe/Madrid")
 Path(CFG, "dashboards").mkdir(parents=True)
 Path(CFG, "settings.yaml").write_text("""slots: [weather, reading, highlights, art]
 timeline:
-  - {from: "07:00", to: "09:00", dashboards: [review], every: 60}
+  - {from: "07:00", to: "09:00", dashboards: [review], minutes: {review: 60}}
 """)
 for name, body in {"weather": "template: weather\nvariables: {place: {name: Madrid, latitude: 40.4, longitude: -3.7}}\n",
                    "reading": "template: reading\n", "highlights": "template: highlights\n", "art": "template: art\n",
@@ -50,8 +50,8 @@ with TestClient(A.app) as c:
 
     # ---- timeline maths
     A.cfg.save_settings(A.cfg.settings | {"timeline": [
-        {"from": "07:00", "to": "09:00", "dashboards": ["review"], "every": 30},
-        {"from": "09:00", "to": "07:00", "dashboards": ["highlights", "art"], "every": 60}],
+        {"from": "07:00", "to": "09:00", "dashboards": ["review"], "minutes": {"review": 30}},
+        {"from": "09:00", "to": "07:00", "dashboards": ["highlights", "art"], "minutes": {"highlights": 60, "art": 60}}],
         "device": A.cfg.device | {"sync_times": ["06:00", "12:00", "18:00"]}})
     tz = A._now().tzinfo
     day = datetime(2026, 12, 18, tzinfo=tz)
@@ -76,6 +76,18 @@ with TestClient(A.app) as c:
     ch = schedule.changes(A.cfg, day.replace(hour=6), day.replace(hour=10))
     check([x.strftime("%H:%M") for x in ch] == ["07:00", "07:30", "08:00", "08:30", "09:00", "10:00"],
           f"changes: {[x.strftime('%H:%M') for x in ch]}")
+
+    # each dashboard its own minutes: art 45, highlights the default 15 (a round is an hour)
+    old_tl = A.cfg.settings["timeline"]
+    A.cfg.save_settings(A.cfg.settings | {"timeline": [{"from": "10:00", "to": "12:00", "dashboards": ["highlights", "art"],
+                                                       "minutes": {"art": 45}}]})
+    seq = [schedule.turn_at(A.cfg, day.replace(hour=10, minute=m)).dashboard for m in (0, 14, 15, 59)]
+    seq.append(schedule.turn_at(A.cfg, day.replace(hour=11, minute=0)).dashboard)
+    check(seq == ["highlights", "highlights", "art", "art", "highlights"], f"per-dashboard minutes: {seq}")
+    ch = [x.strftime("%H:%M") for x in schedule.changes(A.cfg, day.replace(hour=9, minute=59), day.replace(hour=11, minute=20))]
+    check(ch == ["10:00", "10:15", "11:00", "11:15"], f"changes follow them: {ch}")
+    check(schedule.turn_at(A.cfg, day.replace(hour=11, minute=5)).visit == 1, "second round")
+    A.cfg.save_settings(A.cfg.settings | {"timeline": old_tl})
 
     # ---- the manifest
     H = {"Authorization": f"Bearer {A.cfg.secret('device_token')}"}

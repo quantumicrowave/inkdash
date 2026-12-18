@@ -63,7 +63,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "clock": "24",  # or "12": how times are written, in the web UI and on the X4
     "slots": ["weather", "reading", "highlights", "art"],
     # what the X4 shows by itself through the day: blocks of dashboards taking turns
-    "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "every": 60}],
+    "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "minutes": {"art": 60}}],
 }
 # keys from earlier versions that mean nothing now (dropped when settings are saved)
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
@@ -271,6 +271,8 @@ class Config:
         s["slots"] = [x if x != did else None for x in s.get("slots", [])]
         s["timeline"] = [b | {"dashboards": [x for x in b.get("dashboards") or [] if x != did]}
                          | ({"stay": [x for x in b["stay"] if x != did]} if isinstance(b.get("stay"), list) else {})
+                         | ({"minutes": {k: v for k, v in b["minutes"].items() if k != did}}
+                            if isinstance(b.get("minutes"), dict) else {})
                          for b in s.get("timeline") or []]
         s["timeline"] = [b for b in s["timeline"] if b["dashboards"]]
         self.save_settings(s)
@@ -409,8 +411,9 @@ def validate_settings(s: dict) -> None:
             raise ConfigError(f"timeline block {i + 1}: needs at least one dashboard")
         if "stay" in blk and not isinstance(blk["stay"], list):
             raise ConfigError(f"timeline block {i + 1}: `stay` must be a list of dashboards")
-        if not 5 <= int(blk.get("every", 60) or 0) <= 1440:
-            raise ConfigError(f"timeline block {i + 1}: `every` must be 5-1440 minutes")
+        mins = blk.get("minutes") or {}
+        if not isinstance(mins, dict) or any(not 1 <= int(v or 0) <= 1440 for v in mins.values()):
+            raise ConfigError(f"timeline block {i + 1}: each dashboard's minutes must be 1-1440")
 
 
 def validate_dashboard(d: dict, settings: dict | None = None) -> None:

@@ -27,7 +27,7 @@ from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, S
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.9.4"
+VERSION = "1.9.5"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -852,7 +852,7 @@ async def icon_png(name: str, size: int = 48):
 
 # ---------------------------------------------------------------------- previews
 @app.post("/api/preview.png")
-async def preview_draft(request: Request, page: int = 0, mode: str = "logical", scale: float = 1.0):
+async def preview_draft(request: Request, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False):
     """Render a dashboard from YAML that may not be saved (editor and templates)."""
     text = (await request.body()).decode("utf-8")
     try:
@@ -864,21 +864,24 @@ async def preview_draft(request: Request, page: int = 0, mode: str = "logical", 
         validate_dashboard(d, cfg.settings)
     except (ConfigError, yaml.YAMLError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
-    return await _preview(d, page, mode, scale)
+    return await _preview(d, page, mode, scale, bw)
 
 
 @app.get("/api/preview/{did}.png")
-async def preview_saved(did: str, page: int = 0, mode: str = "logical", scale: float = 1.0):
+async def preview_saved(did: str, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False):
     d = cfg.get_dashboard(did)
     if not d:
         raise HTTPException(404, "no such dashboard")
-    return await _preview(d, page, mode, scale)
+    return await _preview(d, page, mode, scale, bw)
 
 
-async def _preview(d: dict, page: int, mode: str, scale: float):
-    logical, panel, norm, n, _ = await render.render(cfg, http, state, d, page, preview=True)
+async def _preview(d: dict, page: int, mode: str, scale: float, bw: bool = False):
+    """bw: as the X4 shows it while you browse (its quick black-and-white frame)."""
+    logical, panel, norm, n, levels = await render.render(cfg, http, state, d, page, preview=True)
     img = panel if mode == "device" else logical
     img = img.convert("L")
+    if bw:
+        img = render.quick_image(img, levels).convert("L")
     if scale < 1:
         img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
     buf = io.BytesIO()

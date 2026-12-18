@@ -2,6 +2,14 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.9.5] - 2026-12-18
+
+Server only; the X4 stays on firmware 1.9.0.
+
+- Day timeline: **each dashboard has its own minutes** on screen (15 by default) instead of one timer per block, and a line under each block says what its timers do: dashboards taking turns, or one dashboard alone moving on to its next screen every so often. Blocks can be **reordered** (▲ ▼; where blocks overlap the upper one wins) and **duplicated**. The old per-block `every` is ignored.
+- The preview has a **4 grays / Quick black & white** switch: the dashboard as the X4 shows it asleep and on timed wakes, or as it shows it while you browse.
+- A Readwise Highlights dashboard's grid of highlights opens in a window ("Show them"), with the count in its settings.
+
 ## [1.9.4] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.

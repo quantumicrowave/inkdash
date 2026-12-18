@@ -13,8 +13,8 @@ location:
 units: metric
 # Dashboards on the four front buttons (ids of files in /config/dashboards)
 slots: [weather, reading, highlights, art]
-# What the X4 shows by itself through the day. Each block's dashboards take turns every
-# `every` minutes; each time one comes round it shows its next highlight or artwork.
-# Outside every block the X4 leaves the screen as it is.
+# What the X4 shows by itself through the day. A block's dashboards take turns, each on
+# screen for its minutes (15 unless `minutes` says otherwise); each time one comes round
+# it shows its next highlight or artwork. Outside every block the X4 leaves the screen as it is.
 timeline:
-  - {from: "06:00", to: "06:00", dashboards: [highlights, art], every: 60}
+  - {from: "06:00", to: "06:00", dashboards: [highlights, art], minutes: {art: 60}}

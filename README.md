@@ -99,21 +99,21 @@ What you pick on the X4 stays for the **button hold** (5 min by default, Setting
 
 **The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was, when the next is, and the sync times). *Orientation* is saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
 
-Each dashboard's settings say how many screens it puts on the X4 (and how many it draws ahead) and how much space they take. Under the preview is the total: frames on the X4, their size on the SD card, and what a sync from scratch downloads.
+Under the preview, *4 grays* / *Quick black & white* switches between the dashboard as the X4 shows it asleep and on timed wakes, and as it shows it while you browse with the buttons. Each dashboard's settings say how many screens it puts on the X4 (and how many it draws ahead) and how much space they take. Under the preview is the total: frames on the X4, their size on the SD card, and what a sync from scratch downloads.
 
 **Low battery:** below 5 % the X4 shows an empty battery and a reminder, stops fetching, and checks every three hours until it is above 10 %.
 
 ## 3. The day timeline and syncs
 
-The **day timeline** (Settings tab) is the one place that decides what the X4 shows by itself. It's a list of blocks, each with a time span, a group of dashboards and how long each stays:
+The **day timeline** (Settings tab) is the one place that decides what the X4 shows by itself. It's a list of blocks, each with a time span and a group of dashboards, each dashboard with its own minutes on screen (15 unless you change it):
 
 ```yaml
 timeline:
-  - {from: "06:30", to: "09:00", dashboards: [review, weather], every: 30}
-  - {from: "09:00", to: "06:30", dashboards: [highlights, art], every: 60, stay: [art]}
+  - {from: "06:30", to: "09:00", dashboards: [review, weather], minutes: {weather: 10}}
+  - {from: "09:00", to: "06:30", dashboards: [highlights, art], minutes: {art: 60}, stay: [art]}
 ```
 
-Inside a block its dashboards take turns. Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays** (`stay:`): then it shows the item you left it at on the X4, and only you move it on. The Daily Review stays unless you change it, and starts from its first highlight each morning. A dashboard that moves on still keeps what you picked until its next turn. Weather and Readwise Books always show their latest. A block whose `to` equals its `from` lasts all day; where blocks overlap the upper one wins; outside every block the screen stays as it is. A dashboard on the timeline doesn't need a front button. The bar under the blocks shows the day, the sync times and now.
+Inside a block its dashboards take turns: each stays on screen for its minutes, then the next one comes on. Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays** (`stay:`): then it shows the item you left it at on the X4, and only you move it on. Alone in a block, a dashboard stays on screen and its minutes are how often it moves on to its next item. The Daily Review stays unless you change it, and starts from its first highlight each morning. A dashboard that moves on still keeps what you picked until its next turn. Weather and Readwise Books always show their latest. A block whose `to` equals its `from` lasts all day; where blocks overlap the upper one wins (▲ ▼ reorder them, *Duplicate* copies one); outside every block the screen stays as it is. Under each block a line says what its timers do. A dashboard on the timeline doesn't need a front button, and its name opens it. The bar under the blocks shows the day, the sync times and now.
 
 The X4 **syncs** at the times on the Settings tab (`06:00, 12:00, 18:00` by default): new data, a new forecast, the morning's Daily Review. Between syncs it follows the plan from its card, the weather drawn ahead every two hours and "today" turning into "yesterday" at midnight. *Sync now* in its menu fetches at once. A failed sync is retried after 15 minutes, then 30, 60…, never later than the next sync time. When the battery runs flat it makes one last short connection so the web UI says *battery empty, charge it*.
 

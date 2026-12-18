@@ -306,7 +306,7 @@ def pack(panel: Image.Image, levels=None) -> bytes:
     return bw.tobytes() + lsb.tobytes() + msb.tobytes()
 
 
-def quick_plane(panel: Image.Image, levels=None) -> bytes:
+def quick_image(panel: Image.Image, levels=None) -> Image.Image:
     """A 1-bit version of a 4-gray frame for the X4's quick black-and-white refresh while
     you browse. Flat black and white (text, lines) stay exactly as they are; everything
     else is smoothed back to continuous tone and error-diffused, so photos keep their
@@ -322,7 +322,12 @@ def quick_plane(panel: Image.Image, levels=None) -> bytes:
     lv = sorted(levels or GRAY4)
     flat = ((a == lv[0]) | (a == lv[-1])) & ~((lo > lv[0]) & (hi < lv[-1]))
     white = np.where(flat, a >= 128, np.asarray(soft) > 0)
-    return Image.fromarray((white * 255).astype("uint8")).convert("1").tobytes()
+    return Image.fromarray((white * 255).astype("uint8")).convert("1")
+
+
+def quick_plane(panel: Image.Image, levels=None) -> bytes:
+    """The quick frame's bytes (see quick_image)."""
+    return quick_image(panel, levels).tobytes()
 
 
 CACHE = DataCache()
