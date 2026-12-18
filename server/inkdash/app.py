@@ -151,11 +151,30 @@ async def upstream_error(_, exc: httpx.HTTPError):
         host = exc.request.url.host
         code = exc.response.status_code
         hint = " (that server blocks this address; try again later or pick another source)" if code in (403, 429) else ""
-        msg = f"{host} answered {code}{hint}"
+        msg = f"{host} answered {code}{_reason(exc.response)}{hint}"
     else:
         msg = f"couldn't reach {getattr(getattr(exc, 'request', None), 'url', 'the server')}: {exc.__class__.__name__}"
     log.warning("upstream: %s", msg)
     return JSONResponse({"ok": False, "error": msg}, status_code=502)
+
+
+def _reason(r) -> str:
+    """What an error page says, briefly: its text, or its HTML title."""
+    try:
+        t = r.text[:2000]
+    except Exception:
+        return ""
+    m = re.search(r"<title>(.*?)</title>", t, re.S | re.I)
+    t = m.group(1) if m else ("" if "<" in t[:200] else t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return f": {t[:120]}" if t else ""
+
+
+@app.exception_handler(ValueError)
+async def value_error(_, exc: ValueError):
+    """An artwork, file or value that can't be used: say why instead of a bare 500."""
+    log.warning("refused: %s", exc)
+    return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
 @app.get("/healthz")

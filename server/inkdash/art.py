@@ -151,7 +151,9 @@ def _wmc_meta(page: dict) -> dict | None:
             "museum": "Wikimedia Commons" + (f" · {lic}" if lic else ""), "image": url}
 
 
-WMC_PROPS = {"prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1600, "format": "json",
+# Wikimedia only serves thumbnails at its standard widths (others get 400/429 since 2026):
+# 1280 for the X4, 500 for search results.
+WMC_PROPS = {"prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280, "format": "json",
              "iiextmetadatafilter": "ObjectName|Artist|DateTimeOriginal|LicenseShortName"}
 
 
@@ -264,7 +266,8 @@ async def search(http, source: str, q: str) -> list[dict]:
                             "museum": MUSEUMS["cma"], "thumb": web})
     elif source == "wmc":
         r = await _json(http, WMC_API, params={"action": "query", "generator": "search", "gsrnamespace": 6,
-                                             "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": 40} | WMC_PROPS,
+                                             "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": 40}
+                                     | WMC_PROPS | {"iiurlwidth": 500},
                             headers=WMC_HEADERS, ttl=3600)
         pages = sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
         for p in pages:
