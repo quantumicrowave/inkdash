@@ -2,6 +2,17 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.10.0] - 2026-12-18
+
+Server only; the X4 stays on firmware 1.9.0.
+
+- **A new web UI layout:** tabs for Dashboards, Art, Highlights, X4 and Connections. The Data sources tab and the Button 1–4 tabs are gone. The Dashboards tab lists every dashboard with its front button; *New dashboard* opens a template gallery with each template previewed full size on the X4. A dashboard's settings have a *Front button* select.
+- **Art is one pool of artworks** with collections pointing into it (`/config/art/library.yaml`; the old `collections.yaml` is converted once). The artwork editor has title, artist, year and place fields, ‹ › that save and move on, a crop box with corner handles that is always there, *Fit the X4*, *Clear crop*, and a tone *Reset*.
+- **Highlight lists** (`/config/highlight-lists.yaml`): rules for source, kinds, length, books to keep or leave out, authors and Readwise tags, on their own tab with the highlights they let through. A Readwise Highlights dashboard just picks a list.
+- New dashboards: **Day at a glance**, **Sky** (sun, daylight, golden hour, moon, solstices), **Air and pollen** (Open-Meteo) and **Immich album**.
+- Colour in the web UI: one per kind of dashboard, green/amber/red status chips, warmer grays. The dark theme picked by hand now applies whatever the system's setting.
+- Fewer tooltips and shorter help. The sync times reformat when switching 12/24-hour time.
+
 ## [1.9.5] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.

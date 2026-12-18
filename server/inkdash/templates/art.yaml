@@ -1,5 +1,5 @@
 name: Art
-description: "One artwork from a collection, with its label (title, artist, where it is). The day timeline moves it on to the next one."
+description: "One artwork at a time from a collection, with its label."
 refresh: full
 grid: [1, 1]
 style: {padding: 14}

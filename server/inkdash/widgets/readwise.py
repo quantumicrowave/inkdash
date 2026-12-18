@@ -177,6 +177,22 @@ def hidden_version(state) -> str:
     return hashlib.sha1(",".join(sorted(hidden(state))).encode()).hexdigest()[:10]
 
 
+def list_rules(ctx, opts: dict) -> dict:
+    """What a Highlights widget plays: its highlight list's rules (`list:`), else its own
+    options (source, categories, min_words, max_words, books, exclude_books, authors, tags)."""
+    lid = opts.get("list")
+    if lid:
+        rules = (ctx.cfg.highlight_lists or {}).get(lid)
+        if rules is None:
+            raise ValueError(f"there is no highlight list '{lid}' any more: choose one in this dashboard's settings")
+        return dict(rules)
+    return dict(opts)
+
+
+def _lower(xs) -> set[str]:
+    return {str(x).strip().lower() for x in xs or [] if str(x).strip()}
+
+
 async def highlight_pool(ctx, opts: dict, include_hidden: bool = False,
                          include_left_out: bool = False) -> tuple[str, list[dict]]:
     """The highlights a Highlights dashboard goes through, in its order: (source, items).
@@ -184,6 +200,7 @@ async def highlight_pool(ctx, opts: dict, include_hidden: bool = False,
     of everything that passes the filters, so the rotation carries on through all of them.
     Their quality filter leaves out images, links, stray words and duplicates
     (`left_out` says why, with include_left_out)."""
+    opts = list_rules(ctx, opts) if opts.get("source") != "review" else opts
     src = opts.get("source") or "favorites"
     cats = [c for c in opts.get("categories") or [] if c in CATEGORIES]
     max_w = int(opts.get("max_words") or 0)
@@ -207,8 +224,18 @@ async def highlight_pool(ctx, opts: dict, include_hidden: bool = False,
             items = [h for h in items if h["fav"]]
         items.sort(key=lambda h: h["id"])
         random.Random(SEED).shuffle(items)
-    if cats and src != "review":
-        items = [h for h in items if h.get("category") in cats]
+    if src != "review":
+        if cats:
+            items = [h for h in items if h.get("category") in cats]
+        books, skip, authors, tags = (_lower(opts.get(k)) for k in ("books", "exclude_books", "authors", "tags"))
+        if books:
+            items = [h for h in items if (h.get("title") or "").lower() in books]
+        if skip:
+            items = [h for h in items if (h.get("title") or "").lower() not in skip]
+        if authors:
+            items = [h for h in items if (h.get("author") or "").lower() in authors]
+        if tags:
+            items = [h for h in items if _lower(h.get("tags")) & tags]
     seen: set[str] = set()
     for h in items:
         raw, h["text"] = h["text"], clean_text(h["text"])
@@ -242,6 +269,7 @@ class ReadwiseHighlight(Widget):
                    "on the X4 one side button hides a highlight for good (the Daily Review: previous / next, and "
                    "past the last one the review is marked done in Readwise).")
     options = {
+        "list": {"default": "", "help": "A highlight list from the Highlights tab (its rules replace the ones below)."},
         "source": {"default": "favorites", "help": "review | favorites | all"},
         "categories": {"default": [], "type": "list", "help": "Only these kinds: books, articles, tweets, podcasts, "
                                                               "supplementals (empty: all)."},
@@ -265,8 +293,9 @@ class ReadwiseHighlight(Widget):
         self.rotates = "daily" if review else "continuous"
 
     def cache_key(self, ctx):
+        rules = (ctx.cfg.highlight_lists or {}).get(self.opts.get("list")) if self.opts.get("list") else None
         return json.dumps([ctx.page, ctx.now.date().isoformat() if self.opts["source"] == "review" else "",
-                           hidden_version(ctx.state)])
+                           hidden_version(ctx.state), rules], sort_keys=True)
 
     async def fetch(self, ctx):
         src, items = await highlight_pool(ctx, self.opts)

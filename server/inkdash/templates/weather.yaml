@@ -1,5 +1,5 @@
 name: Weather
-description: "The full forecast across the whole screen."
+description: "The full forecast, with what to wear and whether to take an umbrella."
 grid: [1, 1]
 style: {padding: 20}
 variables:

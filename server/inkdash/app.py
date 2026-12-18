@@ -5,6 +5,7 @@ import asyncio
 import base64
 import copy
 import io
+import json
 import logging
 import os
 import re
@@ -13,7 +14,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import httpx
 import yaml
@@ -22,12 +23,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from . import art as artlib
 from . import firmware, plugins, render, schedule, sources, sync
-from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
-                     dump_yaml, slugify, validate_dashboard)
+from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigError,
+                     dump_yaml, new_art_id, slugify, validate_dashboard)
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.9.5"
+VERSION = "1.10.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -569,6 +570,8 @@ def _dash_view(did: str, d: dict) -> dict:
             "template_name": (tpl or {}).get("name"),
             "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},
             "sources": sources.dashboard_sources(d),
+            "color": sources.SOURCES[tpl["source"]]["color"] if tpl else
+            next((sources.SOURCES[x]["color"] for x in sources.dashboard_sources(d)), "slate"),
             "mtime": raw.get("_mtime", 0),
             "orientation": d.get("orientation", cfg.orientation),
             "widgets": [w.get("type") for w in d.get("widgets") or []]}
@@ -712,8 +715,13 @@ async def list_templates():
     for did, d in cfg.dashboards.items():
         if d.get("_template"):
             used.setdefault(d["_template"], []).append(did)
-    return [{k: t[k] for k in ("id", "source", "name", "description", "variables")} | {"dashboards": used.get(t["id"], [])}
-            for t in sources.templates().values()]
+    out = []
+    for t in sources.templates().values():
+        src = sources.SOURCES[t["source"]]
+        out.append({k: t[k] for k in ("id", "source", "name", "description", "variables")}
+                   | {"dashboards": used.get(t["id"], []), "color": src["color"],
+                      "needs": [x for x in src["secrets"] if not cfg.secret(x)]})
+    return out
 
 
 @app.get("/api/templates/{tid}", response_class=PlainTextResponse)
@@ -730,83 +738,37 @@ async def template(tid: str, resolved: bool = False):
     return text
 
 
-# ---------------------------------------------------------------------- data sources
-def _source_view(s: dict) -> dict:
-    secrets_ = []
-    for x in s["secrets"]:
-        is_secret = x.get("secret", True)
-        val = cfg.secret(x["name"])
-        env = os.environ.get(ENV_SECRETS.get(x["name"]) or f"INKDASH_{x['name'].upper()}")
-        secrets_.append({"name": x["name"], "label": x.get("label", x["name"]), "help": x.get("help", ""),
-                         "secret": is_secret, "set": bool(val), "value": "" if is_secret else val,
-                         "from_env": bool(env)})
-    used: dict[str, list] = {}
-    for did, d in cfg.dashboards.items():
-        if d.get("_template"):
-            used.setdefault(d["_template"], []).append(did)
-    tpls = [t for t in sources.templates().values() if t["source"] == s["id"]]
-    return {
-        "id": s["id"], "name": s["name"], "icon": s["icon"], "description": s["description"], "panel": s.get("panel"),
-        "fields": [f | {"value": sources.get_path(cfg.settings, f["key"])} for f in s["fields"]],
-        "secrets": secrets_,
-        "widgets": [w for w in plugins.describe() if w["name"] in s["widgets"]],
-        "templates": [{"id": t["id"], "name": t["name"], "description": t["description"],
-                       "variables": t["variables"], "dashboards": used.get(t["id"], [])} for t in tpls],
-    }
+# ---------------------------------------------------------------------- connections
+@app.get("/api/immich/albums")
+async def immich_albums():
+    """Your Immich albums (for an Immich dashboard's settings)."""
+    from .widgets import immich
 
-
-@app.get("/api/sources")
-async def list_sources():
-    core = [w for w in plugins.describe() if w["name"] in sources.CORE_WIDGETS]
-    return {"sources": [_source_view(s) for s in sources.all_sources()], "core_widgets": core}
-
-
-@app.put("/api/sources/{sid}")
-async def put_source(sid: str, request: Request):
-    s = sources.SOURCES.get(sid)
-    if not s:
-        raise HTTPException(404, "no such data source")
-    body = await request.json()
-    settings = copy.deepcopy(cfg.settings)
-    allowed = {f["key"]: f for f in s["fields"]}
-    for k, v in (body.get("fields") or {}).items():
-        if k in allowed:
-            if allowed[k].get("type") == "number" and v not in (None, ""):
-                v = float(v)
-            sources.set_path(settings, k, v)
-    cfg.save_settings(settings)
-    allowed_secrets = {x["name"] for x in s["secrets"]}
-    upd = {k: (str(v) if v is not None else None) for k, v in (body.get("secrets") or {}).items()
-           if k in allowed_secrets}
-    if upd:
-        cfg.save_secrets(upd)
-    render.CACHE.entries.clear()
-    return {"ok": True}
+    ctx = render.make_context(cfg, http, state, 0, {})
+    try:
+        url, headers = immich.connection(ctx)
+        return {"albums": await immich.albums(http, url, headers)}
+    except ValueError as e:
+        return {"albums": [], "error": str(e)}
 
 
 # ---------------------------------------------------------------------- highlights
 @app.get("/api/highlights")
-async def highlights(dashboard: str = "", source: str = "", categories: str = "", max_words: int = -1,
-                     min_words: int = -1):
-    """The highlights a Readwise highlights dashboard goes through, in its order, with the
-    hidden ones marked, and those its quality filter leaves out (with why): for the grid.
-    Query values override the dashboard's settings (so the grid follows the form before it
-    is saved)."""
-    opts: dict = {"source": "favorites", "categories": [], "max_words": 0, "min_words": 0}
-    d = cfg.get_dashboard(dashboard) if dashboard else None
-    for w in (d or {}).get("widgets") or []:
-        if w.get("type") == "readwise_highlight":
-            opts |= w.get("options") or {}
-            break
-    if source:
-        opts["source"] = source
-    if categories or source:
-        opts["categories"] = [c for c in categories.split(",") if c]
-    if max_words >= 0:
-        opts["max_words"] = max_words
-    if min_words >= 0:
-        opts["min_words"] = min_words
-    ctx = render.make_context(cfg, http, state, 0, d or {})
+async def highlights(list: str = "", rules: str = ""):
+    """The highlights a list plays, in its order, with the hidden ones marked and those the
+    quality filter leaves out (with why): for the Highlights tab. `rules` (JSON) are a list's
+    unsaved rules; else the saved list `list`."""
+    if rules:
+        try:
+            opts = json.loads(rules)
+        except ValueError:
+            raise HTTPException(400, "rules: not JSON")
+    else:
+        opts = dict((cfg.highlight_lists or {}).get(list) or {})
+        if not opts:
+            raise HTTPException(404, "no such highlight list")
+    opts.pop("list", None)
+    ctx = render.make_context(cfg, http, state, 0, {})
     src, items = await rw.highlight_pool(ctx, opts, include_hidden=True, include_left_out=True)
     hid = rw.hidden(state)
     kept = [h for h in items if not h["left_out"]]
@@ -816,6 +778,37 @@ async def highlights(dashboard: str = "", source: str = "", categories: str = ""
             "items": [{"id": h.get("id"), "text": h["text"], "title": h.get("title"), "author": h.get("author"),
                        "category": h.get("category"), "words": rw.words(h["text"]), "hidden": h["hidden"],
                        "left_out": h["left_out"]} for h in items]}
+
+
+@app.get("/api/highlight-lists")
+async def highlight_lists():
+    """The lists, and what their rules can pick from: your books (with authors) and tags."""
+    ctx = render.make_context(cfg, http, state, 0, {})
+    books: dict = {}
+    tags: dict = {}
+    try:
+        st = await rw.sync_mirror(ctx)
+        for h in rw.all_highlights(st):
+            b = books.setdefault(h.get("title") or "", {"title": h.get("title") or "", "author": h.get("author") or "",
+                                                         "category": h.get("category") or "", "count": 0})
+            b["count"] += 1
+            for t in h.get("tags") or []:
+                if t and not str(t).startswith("."):
+                    tags[t] = tags.get(t, 0) + 1
+    except Exception as e:
+        log.info("highlight lists: no Readwise library yet (%s)", e)
+    return {"lists": cfg.highlight_lists,
+            "books": sorted((b for b in books.values() if b["title"]), key=lambda b: -b["count"]),
+            "tags": sorted(tags, key=lambda t: -tags[t])}
+
+
+@app.put("/api/highlight-lists")
+async def put_highlight_lists(request: Request):
+    body = await request.json()
+    cfg.save_highlight_lists(body.get("lists", body))
+    render.CACHE.entries.clear()
+    sync.mark_dirty()
+    return {"ok": True, "lists": cfg.highlight_lists}
 
 
 @app.put("/api/highlights/{hid}")
@@ -965,69 +958,95 @@ async def firmware_fetch():
 
 
 # ---------------------------------------------------------------------- art
-@app.get("/api/art/collections")
-async def art_collections():
-    labels = {}
-    for c in (cfg.collections or {}).values():
-        for it in c.get("items") or []:
-            ref = it.get("ref", "")
-            if ref not in labels:
-                try:
-                    m = artlib.resolve(ref)
-                    labels[ref] = {k: m.get(k, "") for k in ("title", "artist", "date", "museum")}
-                except ValueError as e:
-                    labels[ref] = {"error": str(e)}
-    return {"collections": cfg.collections, "labels": labels, "files": artlib.folder_files()}
+@app.get("/api/art")
+async def art_library():
+    """The art library: every artwork (picture, label, tuning) and the collections."""
+    return {"artworks": cfg.art.get("artworks") or {}, "collections": cfg.collections}
 
 
 @app.put("/api/art/collections")
 async def put_art_collections(request: Request):
+    """{collections}: their names and the order of their artworks."""
     body = await request.json()
-    cfg.save_collections(body.get("collections", body))
-    artlib.prune_uploads(cfg.collections)
-    return {"ok": True}
+    cfg.save_art({"artworks": dict(cfg.art.get("artworks") or {}), "collections": body.get("collections", body)})
+    return {"ok": True, "collections": cfg.collections}
+
+
+def _add_artwork(file: str, collection: str = "") -> str:
+    art = copy.deepcopy(cfg.art)
+    aid = new_art_id(art["artworks"], Path(file).stem)
+    art["artworks"][aid] = {"file": file}
+    if collection and collection in art["collections"]:
+        art["collections"][collection].setdefault("items", []).append(aid)
+    cfg.save_art(art)
+    return aid
+
+
+@app.post("/api/art/upload")
+async def art_upload(file: UploadFile = File(...), collection: str = ""):
+    """A picture from your computer becomes an artwork (in `collection` too, if given)."""
+    data = await file.read()
+    if len(data) > artlib.MAX_DOWNLOAD:
+        raise HTTPException(413, "that picture is over 40 MB")
+    return {"ok": True, "id": _add_artwork(artlib.store_upload(file.filename or "picture.jpg", data), collection)}
 
 
 @app.post("/api/art/fetch")
 async def art_fetch(request: Request):
-    """{url}: the server downloads the picture at a direct link and keeps it, like an upload."""
+    """{url, collection}: the server downloads the picture at a direct link once."""
     body = await request.json()
-    return {"ok": True, "ref": await artlib.download(http.client, str(body.get("url") or ""))}
+    f = await artlib.download(http.client, str(body.get("url") or ""))
+    return {"ok": True, "id": _add_artwork(f, str(body.get("collection") or ""))}
 
 
-@app.get("/api/art/label")
-async def art_label(ref: str):
-    """A picture's own label: its sidecar's, else its file name as the title."""
-    m = artlib.resolve(ref)
-    return {k: m.get(k, "") for k in ("title", "artist", "date", "museum")}
+@app.put("/api/art/artworks/{aid}")
+async def put_artwork(aid: str, request: Request):
+    """An artwork's label and tuning (its picture stays)."""
+    body = await request.json()
+    art = copy.deepcopy(cfg.art)
+    if aid not in art["artworks"]:
+        raise HTTPException(404, "no such artwork")
+    keep = {"file": art["artworks"][aid]["file"]}
+    art["artworks"][aid] = keep | {k: v for k, v in body.items()
+                                   if k in ("title", "artist", "year", "place", "crop", "rotate", "fit", "dither",
+                                            "adjust", "caption") and v not in (None, "")}
+    cfg.save_art(art)
+    return {"ok": True, "artwork": art["artworks"][aid]}
+
+
+@app.delete("/api/art/artworks/{aid}")
+async def delete_artwork(aid: str):
+    """Out of the library and every collection; an uploaded picture is deleted too."""
+    art = copy.deepcopy(cfg.art)
+    art["artworks"].pop(aid, None)
+    cfg.save_art(art)
+    artlib.prune_uploads(cfg.art["artworks"])
+    return {"ok": True}
 
 
 @app.get("/api/art/source.jpg")
-async def art_source(ref: str):
-    """The original picture for an item (for the crop editor), as JPEG."""
-    meta, raw = await artlib.resolve_image(http, ref)
-    return Response(artlib.as_jpeg(raw, 1200), media_type="image/jpeg",
-                    headers={"Cache-Control": "max-age=3600", "X-Art-Meta": quote(str(meta.get("title") or ""))})
+async def art_source(id: str):
+    """An artwork's picture, as it is (for the crop editor), as JPEG."""
+    a = (cfg.art.get("artworks") or {}).get(id)
+    if not a:
+        raise HTTPException(404, "no such artwork")
+    _, raw = artlib.load(a)
+    return Response(artlib.as_jpeg(raw, 1200), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/art/render.png")
 async def art_render(request: Request, w: int = 776, h: int = 436, scale: float = 1.0):
-    """How one collection item will look on the X4, at the art widget's size."""
+    """How an artwork will look on the X4: {id} or {artwork: {...unsaved changes, id}}."""
     body = await request.json()
-    item = body.get("item", body)
-    levels = render.tone_levels(cfg, {})
-    meta, raw = await artlib.resolve_image(http, item["ref"])
-    img = artlib.render_item(raw, meta, item, int(w), int(h), levels, caption=body.get("caption", True))
+    arts = cfg.art.get("artworks") or {}
+    a = dict(arts.get(body.get("id") or (body.get("artwork") or {}).get("id")) or {}) | (body.get("artwork") or {})
+    if not a.get("file"):
+        raise HTTPException(404, "no such artwork")
+    meta, raw = artlib.load(a)
+    img = artlib.render_item(raw, meta, a, int(w), int(h), render.tone_levels(cfg, {}),
+                             caption=body.get("caption", True))
     if scale < 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
-
-
-@app.post("/api/art/upload")
-async def art_upload(file: UploadFile = File(...)):
-    data = await file.read()
-    if len(data) > artlib.MAX_DOWNLOAD:
-        raise HTTPException(413, "that picture is over 40 MB")
-    return {"ok": True, "ref": artlib.store_upload(file.filename or "picture.jpg", data)}

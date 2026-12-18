@@ -1,35 +1,10 @@
 name: Readwise Highlights
-description: "One highlight at a time, large: your favourites or everything, optionally only some kinds and lengths, with images, links and stray words left out. The day timeline moves it on; on the X4 one side button hides a highlight for good."
+description: "One highlight at a time from a highlight list."
 grid: [1, 1]
 style: {padding: 36}
 variables:
-  source:
-    label: From
-    type: select
-    options: [[favorites, Favourites], [all, All highlights]]
-    default: favorites
-  categories:
-    label: Kinds
-    type: multi
-    options: [[books, Books], [articles, Articles], [tweets, Tweets], [podcasts, Podcasts], [supplementals, Supplementals]]
-    default: []
-    help: "None ticked: every kind."
-  min_words:
-    label: Shortest
-    type: number
-    default: 6
-    unit: words
-    help: "Leave out highlights shorter than this. Highlights that are only an image or a link, hardly any words, or a duplicate are always left out; the grid below can show them, with why."
-  max_words:
-    label: Longest
-    type: number
-    default: 0
-    unit: words
-    help: "Leave out highlights longer than this (0: any length)."
+  list: {label: Highlight list, type: highlight_list, default: favourites}
 widgets:
   - type: readwise_highlight
     options:
-      source: "${source}"
-      categories: "${categories}"
-      min_words: "${min_words}"
-      max_words: "${max_words}"
+      list: "${list}"

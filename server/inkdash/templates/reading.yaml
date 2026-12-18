@@ -1,5 +1,5 @@
 name: Readwise Books
-description: "Your last Readwise Books session (words, pace, what you highlighted) above a reading heatmap with your streak."
+description: "Your last Readwise Books session over a heatmap of your reading and your streak."
 grid: [12, 8]
 style: {padding: 16, gap: 16}
 variables:

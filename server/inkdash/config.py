@@ -2,8 +2,8 @@
 
   /config/settings.yaml        device, sources, buttons (slots), timeline   (Settings / Data sources tabs)
   /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
-  /config/art/collections.yaml art collections and per-artwork settings     (Data sources → Art)
-  /config/secrets.yaml         keys and tokens                              (Data sources tab)
+  /config/art/library.yaml     artworks (picture, label, tuning) and collections   (Art tab)
+  /config/secrets.yaml         keys and tokens                              (Connections tab)
 
 A v1 /config/config.yaml (everything in one file) is split into these on first start.
 """
@@ -26,7 +26,9 @@ SECRETS_FILE = CONFIG_DIR / "secrets.yaml"
 DASH_DIR = CONFIG_DIR / "dashboards"
 DATA_DIR = CONFIG_DIR / "data"
 ART_DIR = CONFIG_DIR / "art"
-COLLECTIONS_FILE = ART_DIR / "collections.yaml"
+LIBRARY_FILE = ART_DIR / "library.yaml"
+OLD_COLLECTIONS = ART_DIR / "collections.yaml"
+HIGHLIGHT_LISTS_FILE = CONFIG_DIR / "highlight-lists.yaml"
 FIRMWARE_DIR = CONFIG_DIR / "firmware"
 BACKUP_DIR = DATA_DIR / "backups"
 
@@ -42,6 +44,8 @@ ENV_SECRETS = {
 # name -> (help, is_secret). Non-secret values are shown in plain text fields.
 KNOWN_SECRETS = {
     "readwise_token": ("Readwise access token: https://readwise.io/access_token", True),
+    "immich_url": ("Immich server address, e.g. http://immich:2283", False),
+    "immich_key": ("Immich API key (Account settings → API keys)", True),
 }
 
 DEVICE_W, DEVICE_H = 800, 480
@@ -124,7 +128,8 @@ class Config:
         self.dashboards: dict[str, dict] = {}  # resolved (template layouts filled in)
         self.raw: dict[str, dict] = {}         # as written in the files
         self.dash_errors: dict[str, str] = {}
-        self.collections: dict[str, Any] = {}
+        self.art: dict[str, Any] = {"artworks": {}, "collections": {}}
+        self.highlight_lists: dict[str, Any] = {}
         self.secrets: dict[str, Any] = {}
         self.error: str | None = None
         self.bootstrap()
@@ -153,27 +158,46 @@ class Config:
             os.chmod(SECRETS_FILE, 0o600)
 
     def _art_examples(self) -> None:
-        """The public-domain works inkdash ships with go to /config/art/examples, and a
-        "Public domain classics" collection plays them when there is nothing else (artworks
-        are pictures on your server only: references to museum APIs are dropped)."""
+        """The public-domain works inkdash ships with go to /config/art/examples. A new
+        library starts with them as artworks, in a "Public domain classics" collection."""
         src, dst = EXAMPLE_DIR / "art", ART_DIR / "examples"
         dst.mkdir(parents=True, exist_ok=True)
         for p in src.glob("*"):
             if p.suffix in (".jpg", ".txt") and not (dst / p.name).exists():
                 shutil.copy(p, dst / p.name)
-        classics = {"name": "Public domain classics",
-                    "items": [{"ref": f"file:examples/{p.name}"} for p in sorted(src.glob("*.jpg"))]}
-        cols = (read_yaml(COLLECTIONS_FILE).get("collections") or {}) if COLLECTIONS_FILE.exists() else None
-        if cols is None:
-            new = {"classics": classics}
-        else:
-            new = {cid: c | {"items": [it for it in c.get("items") or [] if str(it.get("ref", "")).startswith("file:")]}
-                   for cid, c in cols.items() if isinstance(c, dict)}
-            if not any(c["items"] for c in new.values()):
-                new["classics"] = classics
-            if new == cols:
-                return
-        atomic_write(COLLECTIONS_FILE, dump_yaml({"collections": new}))
+        if LIBRARY_FILE.exists():
+            return
+        artworks: dict = {}
+        classics = []
+        for p in sorted(src.glob("*.jpg")):
+            lines = (p.with_suffix(".txt").read_text(encoding="utf-8").splitlines() + [""] * 4) \
+                if p.with_suffix(".txt").exists() else [""] * 4
+            artworks[p.stem] = {"file": f"examples/{p.name}", "title": lines[0], "artist": lines[1],
+                                "year": lines[2], "place": lines[3]}
+            classics.append(p.stem)
+        cols = {"classics": {"name": "Public domain classics", "items": classics}}
+        # pictures in the collections of 1.9 (uploads) become artworks too
+        old = (read_yaml(OLD_COLLECTIONS).get("collections") or {}) if OLD_COLLECTIONS.exists() else {}
+        for cid, c in old.items():
+            ids = []
+            for it in (c or {}).get("items") or []:
+                ref = str(it.get("ref", ""))
+                if not ref.startswith("file:"):
+                    continue
+                f = ref[5:]
+                aid = next((k for k, a in artworks.items() if a["file"] == f), None)
+                if aid is None:
+                    aid = new_art_id(artworks, Path(f).stem)
+                    artworks[aid] = {"file": f}
+                for k_old, k_new in (("title", "title"), ("artist", "artist"), ("date", "year"), ("museum", "place"),
+                                     ("crop", "crop"), ("rotate", "rotate"), ("fit", "fit"), ("dither", "dither"),
+                                     ("adjust", "adjust"), ("caption", "caption")):
+                    if it.get(k_old) not in (None, ""):
+                        artworks[aid][k_new] = it[k_old]
+                ids.append(aid)
+            if ids and cid != "classics":
+                cols[cid] = {"name": c.get("name") or cid, "items": ids}
+        atomic_write(LIBRARY_FILE, dump_yaml({"artworks": artworks, "collections": cols}))
 
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the
@@ -189,7 +213,7 @@ class Config:
 
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
-        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
+        files = [SETTINGS_FILE, SECRETS_FILE, LIBRARY_FILE, HIGHLIGHT_LISTS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
         return tuple((str(p), p.stat().st_mtime) for p in files if p.exists())
 
     def reload(self, force: bool = False) -> None:
@@ -222,9 +246,15 @@ class Config:
                         dashes[p.stem], raws[p.stem] = self.dashboards[p.stem], self.raw.get(p.stem, {})
             self.dashboards, self.raw, self.dash_errors = dashes, raws, derr
             try:
-                self.collections = read_yaml(COLLECTIONS_FILE).get("collections") or {}
+                lib = read_yaml(LIBRARY_FILE)
+                self.art = {"artworks": lib.get("artworks") or {}, "collections": lib.get("collections") or {}}
             except Exception as e:
-                errors.append(f"collections.yaml: {e}")
+                errors.append(f"library.yaml: {e}")
+            try:
+                self.highlight_lists = read_yaml(HIGHLIGHT_LISTS_FILE).get("lists") or {} \
+                    if HIGHLIGHT_LISTS_FILE.exists() else dict(DEFAULT_HIGHLIGHT_LISTS)
+            except Exception as e:
+                errors.append(f"highlight-lists.yaml: {e}")
             try:
                 self.secrets = read_yaml(SECRETS_FILE)
             except Exception as e:
@@ -277,10 +307,21 @@ class Config:
         s["timeline"] = [b for b in s["timeline"] if b["dashboards"]]
         self.save_settings(s)
 
-    def save_collections(self, collections: dict) -> None:
-        validate_collections(collections)
-        _backup(COLLECTIONS_FILE)
-        atomic_write(COLLECTIONS_FILE, dump_yaml({"collections": collections}))
+    @property
+    def collections(self) -> dict:
+        return self.art.get("collections") or {}
+
+    def save_art(self, art: dict) -> None:
+        validate_art(art)
+        _backup(LIBRARY_FILE)
+        atomic_write(LIBRARY_FILE, dump_yaml({"artworks": art["artworks"], "collections": art["collections"]}))
+        self.reload(force=True)
+
+    def save_highlight_lists(self, lists: dict) -> None:
+        validate_highlight_lists(lists)
+        if HIGHLIGHT_LISTS_FILE.exists():
+            _backup(HIGHLIGHT_LISTS_FILE)
+        atomic_write(HIGHLIGHT_LISTS_FILE, dump_yaml({"lists": lists}))
         self.reload(force=True)
 
     def save_secrets(self, updates: dict[str, str | None]) -> None:
@@ -442,14 +483,43 @@ def validate_dashboard(d: dict, settings: dict | None = None) -> None:
             raise ConfigError(f"widget {j + 1} ({w['type']}): options must be a mapping")
 
 
-def validate_collections(c: dict) -> None:
-    if not isinstance(c, dict):
-        raise ConfigError("collections must be a mapping of id -> collection")
-    for cid, col in c.items():
+def new_art_id(artworks: dict, base: str) -> str:
+    base = slugify(base)[:40] or "artwork"
+    aid, n = base, 2
+    while aid in artworks:
+        aid, n = f"{base}-{n}", n + 1
+    return aid
+
+
+def validate_art(art: dict) -> None:
+    arts, cols = art.get("artworks"), art.get("collections")
+    if not isinstance(arts, dict) or not isinstance(cols, dict):
+        raise ConfigError("the art library needs artworks and collections")
+    for aid, a in arts.items():
+        if not isinstance(a, dict) or not a.get("file"):
+            raise ConfigError(f"artwork '{aid}': needs a file")
+    for cid, col in cols.items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", str(cid)):
             raise ConfigError(f"collection id '{cid}': lowercase letters, digits and dashes")
         if not isinstance(col, dict) or not isinstance(col.get("items", []), list):
             raise ConfigError(f"collection '{cid}': needs an items list")
-        for it in col.get("items", []):
-            if not isinstance(it, dict) or not it.get("ref"):
-                raise ConfigError(f"collection '{cid}': every item needs a ref")
+        col["items"] = [i for i in col.get("items") or [] if i in arts]  # artworks deleted since go
+
+
+# Highlight lists: named rules a Readwise Highlights dashboard plays. New highlights that
+# match join at the next sync.
+DEFAULT_HIGHLIGHT_LISTS = {"favourites": {"name": "Favourites", "source": "favorites", "min_words": 6}}
+LIST_KEYS = {"name", "source", "categories", "min_words", "max_words", "books", "exclude_books", "authors", "tags"}
+
+
+def validate_highlight_lists(lists: dict) -> None:
+    if not isinstance(lists, dict):
+        raise ConfigError("highlight lists: a mapping of id -> list")
+    for lid, l in lists.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", str(lid)):
+            raise ConfigError(f"highlight list id '{lid}': lowercase letters, digits and dashes")
+        if not isinstance(l, dict) or l.get("source", "favorites") not in ("favorites", "all"):
+            raise ConfigError(f"highlight list '{lid}': source must be favorites or all")
+        unknown = set(l) - LIST_KEYS
+        if unknown:
+            raise ConfigError(f"highlight list '{lid}': unknown {', '.join(sorted(unknown))}")

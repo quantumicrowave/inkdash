@@ -149,6 +149,17 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
     if "collectionapi.metmuseum.org" in url and "/objects/" in url:
         return {"title": "Cypresses", "artistDisplayName": "Vincent van Gogh", "objectDate": "1889",
                 "primaryImage": "art://1", "primaryImageSmall": "art://1", "isPublicDomain": True}
+    if "immich:2283/api/albums" in url:
+        return {"id": "album-1", "albumName": "Lisbon", "assets": [
+            {"id": f"asset-{i}", "type": "IMAGE", "exifInfo": {"city": "Lisbon", "country": "Portugal",
+                                                              "dateTimeOriginal": f"2024-05-0{i + 1}T10:00:00Z"}}
+            for i in range(3)]}
+    if "air-quality-api.open-meteo" in url:
+        hours = 24
+        return {"current": {"european_aqi": 34, "pm2_5": 9.4, "pm10": 17.2, "ozone": 61},
+                "hourly": {"grass_pollen": [0.2 * i for i in range(hours)], "olive_pollen": [0] * hours,
+                           "birch_pollen": [0.1] * hours, "alder_pollen": [60] * hours,
+                           "mugwort_pollen": [None] * hours, "ragweed_pollen": [0] * hours}}
     if "open-meteo" in url:
         return meteo()
     if "/v2/review/" in url:
@@ -165,6 +176,8 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
 async def fake_bytes(self, url, headers=None, ttl=86400):
     if url.startswith("cover://"):
         return fake_cover(int(url[-1]))
+    if "immich:2283" in url:
+        return fake_art()
     if url.startswith("art://"):
         return fake_art()
     return await ORIG_BYTES(self, url, headers=headers, ttl=ttl)
@@ -181,13 +194,13 @@ async def main(out: Path):
 
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config()
-    cfg.secrets |= {"readwise_token": "x"}
+    cfg.secrets |= {"readwise_token": "x", "immich_url": "http://immich:2283", "immich_key": "k"}
     http, state = Http(), State()
     plugins.load_builtins()
     from inkdash.sources import resolve_dashboard
 
-    cases = [(p.stem, p.stem, None) for p in sorted(TEMPLATE_DIR.glob("*.yaml"))]
-    cases += [("highlights-short", "highlights", {"source": "all", "max_words": 8})]
+    cases = [(p.stem, p.stem, {"album": "album-1"} if p.stem == "immich" else None)
+             for p in sorted(TEMPLATE_DIR.glob("*.yaml"))]
     for name, tid, variables in cases:
         dash = resolve_dashboard({"template": tid, "variables": variables}, cfg.settings)
         dash.setdefault("orientation", cfg.orientation)

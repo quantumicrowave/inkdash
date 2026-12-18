@@ -1,18 +1,26 @@
 """Artworks: your own pictures, prepared and dithered for the e-paper panel.
 
-Every artwork is a picture file in /config/art, referenced as `file:<path>`: one you
-uploaded, one the server downloaded from a link you gave it (both in uploads/), or one of
-the public-domain examples inkdash ships with (examples/). Its label (title, artist, date,
-where it is) comes from the collection item, else from a sidecar `<name>.txt` next to the
-picture (four lines: title, artist, date, where it is).
+The art library (/config/art/library.yaml) is one pool of artworks and the collections
+that play them:
 
-A collection item adds how to show it:
-  crop: [left, top, right, bottom]   fractions of the picture (0..1)
-  rotate: 0 | 90 | 180 | 270
-  fit: contain | cover
-  dither: floyd | atkinson | ordered | none
-  adjust: {brightness, contrast, gamma, sharpness, filter, autocontrast}
-  caption: auto | side | below | none
+  artworks:
+    the-great-wave:
+      file: examples/the-great-wave.jpg     # a picture in /config/art
+      title: The Great Wave off Kanagawa
+      artist: Katsushika Hokusai
+      year: ca. 1830–32
+      place: The Metropolitan Museum of Art, New York
+      crop: [left, top, right, bottom]      # fractions of the picture (0..1)
+      rotate: 0 | 90 | 180 | 270
+      fit: contain | cover
+      dither: floyd | atkinson | ordered | none
+      adjust: {brightness, contrast, gamma, sharpness, filter, autocontrast}
+      caption: auto | side | below | none
+  collections:
+    classics: {name: Public domain classics, items: [the-great-wave, ...]}
+
+Pictures come from uploads, from a direct link the server downloads once (both kept in
+/config/art/uploads), or from the public-domain examples inkdash ships with.
 """
 from __future__ import annotations
 
@@ -20,7 +28,6 @@ import hashlib
 import io
 import json
 import re
-import shutil
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -33,8 +40,6 @@ from .config import ART_DIR
 
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 UPLOADS = ART_DIR / "uploads"
-EXAMPLES_SRC = Path(__file__).parent / "example" / "art"  # shipped with inkdash
-EXAMPLES = ART_DIR / "examples"
 MAX_DOWNLOAD = 40 * 1024 * 1024
 UA = "inkdash (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
 
@@ -46,40 +51,23 @@ DEFAULT_ADJUST = {"brightness": 1.05, "contrast": 1.1, "gamma": 1.0, "sharpness"
                   "autocontrast": True}
 
 
-def install_examples() -> None:
-    """Puts the bundled public-domain works in /config/art/examples (missing ones only)."""
-    EXAMPLES.mkdir(parents=True, exist_ok=True)
-    for p in EXAMPLES_SRC.glob("*"):
-        if p.suffix.lower() in IMG_EXT | {".txt"} and not (EXAMPLES / p.name).exists():
-            shutil.copy(p, EXAMPLES / p.name)
-
-
-def example_collection() -> dict:
-    return {"name": "Public domain classics",
-            "items": [{"ref": f"file:examples/{p.name}"} for p in sorted(EXAMPLES_SRC.glob("*.jpg"))]}
-
-
-def resolve(ref: str) -> dict:
-    """The label from the sidecar (if any) and the picture's path, for `file:` references."""
-    kind, _, key = ref.partition(":")
-    if kind != "file":
-        raise ValueError(f"not a picture in /config/art: {ref} (pictures come from uploads or links now)")
-    p = (ART_DIR / key).resolve()
+def picture_path(file: str) -> Path:
+    p = (ART_DIR / file).resolve()
     if ART_DIR.resolve() not in p.parents or not p.exists():
-        raise ValueError(f"no such picture in /config/art: {key}")
-    meta = {"title": p.stem.replace("_", " ").replace("-", " ").capitalize(), "artist": "", "date": "", "museum": ""}
-    side = p.with_suffix(".txt")
-    if side.exists():
-        lines = [x.strip() for x in side.read_text(encoding="utf-8").splitlines()] + [""] * 4
-        meta = {"title": lines[0] or meta["title"], "artist": lines[1], "date": lines[2], "museum": lines[3]}
-    return meta | {"file": str(p)}
+        raise ValueError(f"the picture {file} is missing from /config/art")
+    return p
 
 
-async def resolve_image(http, ref: str) -> tuple[dict, bytes]:
-    meta = resolve(ref)
-    raw = Path(meta["file"]).read_bytes()
+def meta_of(a: dict) -> dict:
+    """An artwork's label: title (else its file name), artist, year, where it is."""
+    title = a.get("title") or Path(a.get("file", "")).stem.replace("_", " ").replace("-", " ").capitalize()
+    return {"title": title, "artist": a.get("artist", ""), "date": a.get("year", ""), "museum": a.get("place", "")}
+
+
+def load(a: dict) -> tuple[dict, bytes]:
+    raw = picture_path(a["file"]).read_bytes()
     check_image(raw)
-    return meta, raw
+    return meta_of(a), raw
 
 
 def check_image(raw: bytes) -> None:
@@ -102,11 +90,11 @@ def _free_name(name: str) -> Path:
 
 
 def store_upload(name: str, data: bytes) -> str:
-    """A picture from your computer: kept in /config/art/uploads. Returns its reference."""
+    """A picture from your computer: kept in /config/art/uploads. Returns its file."""
     check_image(data)
     p = _free_name(name)
     p.write_bytes(data)
-    return f"file:uploads/{p.name}"
+    return f"uploads/{p.name}"
 
 
 async def download(client, url: str) -> str:
@@ -133,20 +121,15 @@ async def download(client, url: str) -> str:
     return store_upload(name, bytes(data))
 
 
-def prune_uploads(collections: dict) -> int:
-    """Uploaded or downloaded pictures that no collection uses any more are deleted."""
-    used = {it.get("ref", "") for c in (collections or {}).values() for it in c.get("items") or []}
+def prune_uploads(artworks: dict) -> int:
+    """Uploaded or downloaded pictures that no artwork uses any more are deleted."""
+    used = {a.get("file") for a in (artworks or {}).values()}
     n = 0
     for p in UPLOADS.glob("*") if UPLOADS.exists() else []:
-        if p.suffix.lower() in IMG_EXT and f"file:uploads/{p.name}" not in used:
+        if p.suffix.lower() in IMG_EXT and f"uploads/{p.name}" not in used:
             p.unlink(missing_ok=True)
-            p.with_suffix(".txt").unlink(missing_ok=True)
             n += 1
     return n
-
-
-def folder_files() -> list[str]:
-    return sorted(str(p.relative_to(ART_DIR)) for p in ART_DIR.rglob("*") if p.suffix.lower() in IMG_EXT)
 
 
 def thumbnail(raw: bytes, size: int = 360) -> bytes:

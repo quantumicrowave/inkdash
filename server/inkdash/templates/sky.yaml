@@ -1,0 +1,9 @@
+name: Sky
+description: "Sunrise and sunset, day length, golden hour and the moon."
+grid: [1, 1]
+style: {padding: 28}
+variables:
+  place: {label: Place, type: place, default: {}}
+widgets:
+  - type: sky
+    options: {place: "${place}"}

@@ -1,0 +1,9 @@
+name: Air and pollen
+description: "Air quality now and today's pollen (Europe), from Open-Meteo."
+grid: [1, 1]
+style: {padding: 28}
+variables:
+  place: {label: Place, type: place, default: {}}
+widgets:
+  - type: air
+    options: {place: "${place}"}

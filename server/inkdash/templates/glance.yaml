@@ -1,0 +1,19 @@
+name: Day at a glance
+description: "The date, today's weather, your reading streak and a short favourite."
+grid: [12, 8]
+style: {padding: 18, gap: 14}
+variables:
+  place: {label: Place, type: place, default: {}}
+  units: {label: Units, type: select, options: [[metric, "Metric (°C, km/h)"], [imperial, "Imperial (°F, mph)"]], default: metric}
+widgets:
+  - type: header
+    area: [0, 0, 12, 1]
+  - type: weather
+    area: [0, 1, 7, 4]
+    options: {variant: medium, days: 1, place: "${place}", units: "${units}"}
+  - type: reading_streak
+    area: [7, 1, 5, 4]
+    options: {layout: heatmap, weeks: 10, metric: minutes, show_goal: false}
+  - type: readwise_highlight
+    area: [0, 5, 12, 3]
+    options: {source: favorites, min_words: 6, max_words: 35, show_cover: false, show_source: false}

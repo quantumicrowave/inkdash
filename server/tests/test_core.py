@@ -3,6 +3,7 @@
     python tests/test_core.py
 """
 import json
+from zoneinfo import ZoneInfo
 import os
 import sys
 import tempfile
@@ -132,21 +133,36 @@ with TestClient(A.app) as c:
     r = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H)
     after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Readwise%20Highlights"][2])
     check(after == before - 1, f"hidden highlight left the rotation ({before} -> {after})")
-    g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
+    fav = lambda **kw: {"rules": json.dumps({"source": "favorites", "min_words": 6} | kw)}
+    g = c.get("/api/highlights", params={"list": "favourites"}).json()
     check(g["hidden_here"] == 1 and len(g["items"]) == before, "grid shows the hidden one, marked")
     hid = next(x["id"] for x in g["items"] if x["hidden"])
     c.put(f"/api/highlights/{hid}", json={"hidden": False})
-    g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
+    g = c.get("/api/highlights", params={"list": "favourites"}).json()
     check(g["hidden_here"] == 0, "restored from the web UI")
-    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all", "max_words": 8}).json()
+    g = c.get("/api/highlights", params=fav(source="all", max_words=8)).json()
     check(g["count"] > 0 and all(x["words"] <= 8 for x in g["items"] if not x["left_out"]), "length filter")
-    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all"}).json()
+    g = c.get("/api/highlights", params=fav(source="all")).json()
     why = sorted(x["left_out"] for x in g["items"] if x["left_out"])
     check(g["left_out"] == 4 and why == ["a duplicate", "only an image or a link", "only an image or a link",
                                          "too short (1 word)"], f"quality filter: {why}")
     check(not any("**" in x["text"] for x in g["items"]), "markdown cleaned")
-    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all", "min_words": 0}).json()
+    g = c.get("/api/highlights", params=fav(source="all", min_words=0)).json()
     check(g["left_out"] == 3, "Shortest 0 lets the short one through, never the image, link or duplicate")
+    g = c.get("/api/highlights", params=fav(source="all", books=["middlemarch"])).json()
+    check(g["count"] == 1 and g["items"][0]["title"] == "Middlemarch", "a list of one book (any case)")
+    g = c.get("/api/highlights", params=fav(source="all", exclude_books=["Four Thousand Weeks"])).json()
+    check(not any(x["title"] == "Four Thousand Weeks" for x in g["items"]), "leaving a book out")
+    # a saved list, played by a dashboard
+    lists = c.get("/api/highlight-lists").json()
+    check(lists["books"] and lists["books"][0]["title"] == "Four Thousand Weeks", "books to pick from")
+    r = c.put("/api/highlight-lists", json={"lists": lists["lists"] | {"middlemarch": {"name": "Middlemarch", "source": "all",
+                                                                                      "books": ["Middlemarch"]}}})
+    check(r.status_code == 200, r.text)
+    c.patch("/api/dashboards/highlights", json={"name": "Readwise Highlights", "variables": {"list": "middlemarch"}})
+    r = c.get("/api/preview/highlights.png")
+    check(r.status_code == 200 and r.headers["X-Page-Count"] == "1", f"dashboard plays the list: {r.headers.get('X-Page-Count')}")
+    check(c.put("/api/highlight-lists", json={"lists": {"x": {"source": "nope"}}}).status_code == 400, "bad list refused")
 
     # ---- a weather place chosen in the web UI
     r = c.patch("/api/dashboards/weather", json={"name": "Weather", "variables": {
@@ -167,38 +183,62 @@ with TestClient(A.app) as c:
           "clock()")
     A.cfg.save_settings(A.cfg.settings | {"clock": "24"})
 
-    # ---- art: the bundled classics, uploads and links
+    # ---- art: one pool of artworks, collections pointing into it
     from inkdash import art as artlib
     import httpx, asyncio, io as _io
     from PIL import Image as _Image
-    cols = c.get("/api/art/collections").json()["collections"]
-    check(len(cols["classics"]["items"]) == 10, "the public-domain classics come with inkdash")
-    first = cols["classics"]["items"][0]
-    check(c.get("/api/art/label", params={"ref": first["ref"]}).json()["museum"].startswith("The Metropolitan"),
-          "their labels say where they are")
-    check(c.post("/api/art/render.png?w=400&h=240", json={"item": first}).status_code == 200, "art renders")
+    lib = c.get("/api/art").json()
+    check(len(lib["artworks"]) == 10 and len(lib["collections"]["classics"]["items"]) == 10, "the classics come with inkdash")
+    wave = lib["artworks"]["the-great-wave"]
+    check(wave["place"].startswith("The Metropolitan") and wave["year"], "with their labels")
+    check(c.post("/api/art/render.png?w=400&h=240", json={"id": "the-great-wave"}).status_code == 200, "art renders")
+    check(c.post("/api/art/render.png?w=400&h=240", json={"artwork": {"id": "the-great-wave", "dither": "none"}}).status_code == 200,
+          "and with unsaved changes")
     buf = _io.BytesIO(); _Image.new("RGB", (64, 48), "gray").save(buf, "PNG")
-    r = c.post("/api/art/upload", files={"file": ("My Photo!.png", buf.getvalue(), "image/png")})
-    up = r.json()["ref"]
-    check(up == "file:uploads/My Photo_.png", f"upload kept: {up}")
+    r = c.post("/api/art/upload?collection=classics", files={"file": ("My Photo!.png", buf.getvalue(), "image/png")})
+    aid = r.json()["id"]
+    lib = c.get("/api/art").json()
+    check(lib["artworks"][aid]["file"] == "uploads/My Photo_.png" and aid in lib["collections"]["classics"]["items"],
+          f"upload kept and in the collection: {aid}")
     check(c.post("/api/art/upload", files={"file": ("x.png", b"not a picture", "image/png")}).status_code == 400,
           "a file that isn't a picture is refused")
+    r = c.put(f"/api/art/artworks/{aid}", json={"title": "Mine", "place": "My living room", "crop": [0, 0, .5, .5], "file": "x"})
+    check(r.json()["artwork"] == {"file": "uploads/My Photo_.png", "title": "Mine", "place": "My living room",
+                                  "crop": [0, 0, .5, .5]}, "label and crop saved, the file kept")
     def handler(req):
         if req.url.path.endswith(".jpg"):
             return httpx.Response(200, content=buf.getvalue(), headers={"content-type": "image/png"})
         return httpx.Response(200, text="<html>a page</html>", headers={"content-type": "text/html"})
     mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     got = asyncio.run(artlib.download(mock, "https://example.org/art/Some%20Painting.jpg"))
-    check(got == "file:uploads/Some Painting.jpg", f"a link is downloaded: {got}")
+    check(got == "uploads/Some Painting.jpg", f"a link is downloaded: {got}")
     try:
         asyncio.run(artlib.download(mock, "https://example.org/page"))
         check(False, "a web page link should be refused")
     except ValueError as e:
         check("web page" in str(e), str(e))
-    cols["classics"]["items"].append({"ref": up, "title": "Mine", "museum": "My living room"})
+    # two collections share an artwork; deleting it takes it out of both, and its picture
+    cols = lib["collections"] | {"mine": {"name": "Mine", "items": [aid, "the-great-wave"]}}
     c.put("/api/art/collections", json={"collections": cols})
-    check(not (artlib.UPLOADS / "Some Painting.jpg").exists() and (artlib.UPLOADS / "My Photo_.png").exists(),
-          "pictures no collection uses are deleted")
+    c.patch("/api/dashboards/art", json={"name": "Art", "variables": {"collection": "mine"}})
+    check(c.get("/api/preview/art.png").headers["X-Page-Count"] == "2", "a dashboard plays a collection")
+    c.delete(f"/api/art/artworks/{aid}")
+    lib = c.get("/api/art").json()
+    check(aid not in lib["artworks"] and lib["collections"]["mine"]["items"] == ["the-great-wave"]
+          and not (artlib.UPLOADS / "My Photo_.png").exists(), "deleted from the pool, both collections and disk")
+
+    # ---- the new dashboards
+    for tid in ("sky", "air", "glance"):
+        r = c.post("/api/dashboards", json={"template": tid})
+        check(c.get(f"/api/preview/{r.json()['id']}.png").status_code == 200, f"{tid} renders")
+    tp = {t["id"]: t for t in c.get("/api/templates").json()}
+    check(tp["immich"]["needs"] == ["immich_url", "immich_key"] and tp["sky"]["color"] == "indigo", "gallery data")
+    from inkdash.widgets import sky as _sky
+    from datetime import date as _date, timezone as _tz
+    sun = _sky.sun_day(_date(2026, 6, 21), 40.4168, -3.7038, ZoneInfo("Europe/Madrid"))
+    check(sun["rise"].strftime("%H:%M") in ("06:44", "06:45") and sun["set"].strftime("%H:%M") in ("21:48", "21:49"),
+          f"Madrid's longest day: {sun['rise']:%H:%M}-{sun['set']:%H:%M}")
+    check(_sky.moon(datetime(2026, 12, 24, 1, 0, tzinfo=_tz.utc))["name"] == "Full moon", "full moon on 24 Dec 2026")
 
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),

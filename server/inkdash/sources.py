@@ -22,30 +22,23 @@ from .config import TEMPLATE_DIR, ConfigError
 
 CORE_WIDGETS = ("header", "text", "divider")
 
+# What dashboards are made from, for the template gallery: each kind with its colour in
+# the web UI, the connection it needs (keys on the Connections tab) and its templates.
 SOURCES: dict[str, dict[str, Any]] = {
-    "weather": {
-        "id": "weather", "name": "Weather", "icon": "weather-partly-cloudy",
-        "description": "Forecasts from Open-Meteo: free, no account or key. Includes what-to-wear and umbrella "
-                       "advice. Each Weather dashboard has its own place and units.",
-        "fields": [],  # the place and units are set on each Weather dashboard
-        "secrets": [], "widgets": ["weather"], "templates": ["weather"],
-    },
-    "readwise": {
-        "id": "readwise", "name": "Readwise", "icon": "book-open-page-variant-outline",
-        "description": "Your highlights (Daily Review, favourites, everything, by kind) and, from Readwise Books, "
-                       "your reading sessions and streak. One token covers both.",
-        "fields": [],
-        "secrets": [{"name": "readwise_token", "label": "Access token",
-                     "help": "From https://readwise.io/access_token"}],
-        "widgets": ["readwise_highlight", "reading_session", "reading_streak"],
-        "templates": ["highlights", "review", "reading"],
-    },
-    "art": {
-        "id": "art", "name": "Art", "icon": "palette-outline",
-        "description": "Your own pictures, in collections you tune per artwork: upload them, or paste a direct "
-                       "link and the server downloads them. A collection of public-domain classics comes with inkdash.",
-        "fields": [], "secrets": [], "widgets": ["art"], "templates": ["art"], "panel": "art",
-    },
+    "glance": {"id": "glance", "name": "Day at a glance", "color": "teal", "secrets": [], "widgets": [],
+               "templates": ["glance"]},
+    "weather": {"id": "weather", "name": "Weather", "color": "sky", "secrets": [], "widgets": ["weather"],
+                "templates": ["weather"]},
+    "sky": {"id": "sky", "name": "Sky", "color": "indigo", "secrets": [], "widgets": ["sky"], "templates": ["sky"]},
+    "air": {"id": "air", "name": "Air and pollen", "color": "sage", "secrets": [], "widgets": ["air"],
+            "templates": ["air"]},
+    "readwise": {"id": "readwise", "name": "Readwise", "color": "amber", "secrets": ["readwise_token"],
+                 "widgets": ["readwise_highlight", "reading_session", "reading_streak"],
+                 "templates": ["highlights", "review", "reading"]},
+    "art": {"id": "art", "name": "Art", "color": "terracotta", "secrets": [], "widgets": ["art"],
+            "templates": ["art"]},
+    "immich": {"id": "immich", "name": "Immich", "color": "rose", "secrets": ["immich_url", "immich_key"],
+               "widgets": ["immich"], "templates": ["immich"]},
 }
 
 

@@ -7,20 +7,26 @@
 <link rel="icon" href="/icon.png">
 <style>
   :root {
-    --bg: #f4f2ee; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #dedbd4;
-    --accent: #2f5d50; --accent-ink: #fff; --bad: #b3261e; --good: #2f6d3a; --chip: #ecebe6;
+    --bg: #f5f0e6; --panel: #fffdf8; --ink: #1f1d1a; --muted: #6f6a62; --line: #e3dacb;
+    --accent: #2f5d50; --accent-ink: #fff; --bad: #b3261e; --good: #2f7a45; --warn: #b7791f; --chip: #efe8da;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --x4-body: #e9e6df; --x4-edge: #cfcabf; --x4-btn: #bdb8ad; --x4-btn-ink: #2a2a28;
+    --x4-body: #e9e4da; --x4-edge: #cfc8ba; --x4-btn: #bdb6a8; --x4-btn-ink: #2a2a28;
+    /* one colour per kind of dashboard */
+    --k-sky: #3f86c4; --k-indigo: #5b5fb5; --k-sage: #5f9a5c; --k-amber: #d0962a; --k-terracotta: #c4683f;
+    --k-rose: #c45a7a; --k-teal: #2b8c86; --k-slate: #8a8f98;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1b1916; --panel: #24211d; --ink: #ece8e0; --muted: #a39d93; --line: #3a352f;
+    --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2f2b26; --good: #6fbf87; --warn: #e0a84a; --bad: #e06a60;
+    --x4-body: #2c2a26; --x4-edge: #3d3a35; --x4-btn: #4b4843; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1);
   }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
-      --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2a2a27;
-      --x4-body: #2b2b29; --x4-edge: #3c3b38; --x4-btn: #4a4945; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1); }
-  
-  :root[data-theme="dark"] { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9b9a95; --line: #34332f;
-      --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2a2a27;
-      --x4-body: #2b2b29; --x4-edge: #3c3b38; --x4-btn: #4a4945; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1); }
-}
+    :root:not([data-theme="light"]) {
+      --bg: #1b1916; --panel: #24211d; --ink: #ece8e0; --muted: #a39d93; --line: #3a352f;
+      --accent: #7fb8a6; --accent-ink: #10201b; --chip: #2f2b26; --good: #6fbf87; --warn: #e0a84a; --bad: #e06a60;
+      --x4-body: #2c2a26; --x4-edge: #3d3a35; --x4-btn: #4b4843; --x4-btn-ink: #e8e6e0; --icon-filter: invert(1);
+    }
+  }
   * { box-sizing: border-box; }
   .menu-wrap { position: relative; }
   .iconbtn { font-size: 18px; line-height: 1; padding: 7px 11px; }
@@ -78,6 +84,8 @@
   header h1 img { width: 26px; height: 26px; }
   .chip { background: var(--chip); border-radius: 99px; padding: 3px 10px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
   .chip.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .chip.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .hchips .chip.good, #chip-device.good { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); }
   .chip.good { color: var(--good); }
   main { flex: 1; display: grid; grid-template-columns: minmax(400px, max-content) minmax(0, 1fr); min-height: 0; }
   #left { padding: 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column;
@@ -148,26 +156,43 @@
     overflow-x: auto; position: sticky; top: 52px; z-index: 5; }
   nav.tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; white-space: nowrap; }
   nav.tabs button.active { border-bottom-color: var(--accent); font-weight: 600; }
-  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; flex-wrap: wrap; }
-  .seg button { border: none; border-radius: 0; padding: 7px 14px; }
-  .seg button + button { border-left: 1px solid var(--line); }
-  .seg button.active { background: var(--accent); color: var(--accent-ink); }
-  .seg button.active .muted { color: inherit; opacity: .8; }
-  /* the four front buttons: one row, or a tidy 2 x 2 grid on a phone */
-  /* a computer: five equal cells, the name under each button's number; the Library set apart */
-  #dash-seg.seg { display: grid; grid-template-columns: repeat(4, 1fr) 1.05fr; gap: 1px; background: var(--line); width: 100%; }
-  #dash-seg.seg button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 12px; }
-  #dash-seg .sl-n { font-weight: 500; }
-  #dash-seg .sl-d { font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #dash-seg .seg-lib { box-shadow: inset 3px 0 0 var(--line); padding-left: 15px; }
-  #dash-seg.seg button { background: var(--panel); border-left: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-  #dash-seg.seg button.active { background: var(--accent); }
-  @media (max-width: 700px) {
-    #dash-seg.seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
-    #dash-seg.seg button { flex-direction: row; align-items: baseline; gap: 0; }
-    #dash-seg .sl-d::before { content: " · "; white-space: pre; }
-    #dash-seg .seg-lib { grid-column: 1 / -1; justify-content: center; box-shadow: none; padding-left: 12px; }
-  }
+  /* kinds of dashboard: a dot, a stripe */
+  .kdot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; background: var(--kc, var(--k-slate)); }
+  .k-sky { --kc: var(--k-sky); } .k-indigo { --kc: var(--k-indigo); } .k-sage { --kc: var(--k-sage); } .k-amber { --kc: var(--k-amber); }
+  .k-terracotta { --kc: var(--k-terracotta); } .k-rose { --kc: var(--k-rose); } .k-teal { --kc: var(--k-teal); } .k-slate { --kc: var(--k-slate); }
+  .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .tag.good { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+  .tag.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+  .tag.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+  .tag button { border: none; background: none; padding: 0; color: inherit; font-size: 11px; }
+  .dash-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+  .dash-row { display: flex; align-items: center; gap: 10px; border: none; text-align: left; padding: 9px 10px; border-radius: 10px; background: none; flex-wrap: wrap; }
+  .dash-row:hover { background: var(--chip); }
+  .dash-row.cur { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+  .chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip-btn { border: 1px solid var(--line); border-radius: 99px; padding: 4px 12px; background: var(--panel); font-size: 13px; }
+  .chip-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .chip-btn.on .muted { color: inherit; opacity: .75; }
+  .chip-btn.add { border-style: dashed; color: var(--muted); }
+  .gallery { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .card.gal-card { cursor: pointer; border-top: 4px solid var(--kc); padding: 10px; }
+  /* on a computer the gallery leaves the X4 picture in view, to preview a template at full size */
+  @media (min-width: 1101px) { #gallery { left: 45%; background: transparent; padding: 16px; } #gallery .dialog { box-shadow: 0 10px 40px rgba(0,0,0,.3); } }
+  .gal-card.on { outline: 2px solid var(--accent); }
+  .gal-card .thumb.blank { display: flex; align-items: center; justify-content: center; font-size: 40px; color: var(--muted); aspect-ratio: 800 / 480; background: var(--chip); border-radius: 6px; }
+  .help.warn { color: var(--warn); }
+  .art-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-top: 6px; }
+  .artitem { padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+  .artitem img { width: 100%; border-radius: 6px; background: #fff; }
+  .artitem.picked { outline: 3px solid var(--accent); }
+  .art-cap { font-size: 12.5px; line-height: 1.3; }
+  .art-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ae-labels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .ae-labels label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  @media (max-width: 760px) { .ae-labels { grid-template-columns: 1fr 1fr; } }
+  .list-form { margin-top: 12px; }
+  .tags-in { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 5px 6px; background: var(--panel); }
+  .tags-in input { border: none; flex: 1; min-width: 140px; padding: 3px 4px; background: transparent; }
   .tab { display: none; padding: 16px; flex-direction: column; gap: 16px; }
   .tab.active { display: flex; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
@@ -264,7 +289,14 @@
   @media (max-width: 1000px) { .ed-grid { grid-template-columns: 1fr; } }
   #crop-wrap { position: relative; display: inline-block; line-height: 0; user-select: none; touch-action: none; cursor: crosshair; }
   #crop-wrap img { max-width: 100%; max-height: 58vh; }
-  #crop-box { position: absolute; border: 2px solid #f5c542; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); pointer-events: none; }
+  #crop-wrap { touch-action: auto; cursor: default; }
+  #crop-shade { position: absolute; left: 0; top: 0; background: rgba(0,0,0,.45); pointer-events: none; }
+  #crop-box { position: absolute; border: 2px solid #f5c542; touch-action: none; cursor: move; }
+  #crop-box i { position: absolute; width: 26px; height: 26px; border: 4px solid #f5c542; background: rgba(0,0,0,.15); }
+  #crop-box i[data-h="nw"] { left: -6px; top: -6px; border-right: none; border-bottom: none; cursor: nwse-resize; }
+  #crop-box i[data-h="ne"] { right: -6px; top: -6px; border-left: none; border-bottom: none; cursor: nesw-resize; }
+  #crop-box i[data-h="sw"] { left: -6px; bottom: -6px; border-right: none; border-top: none; cursor: nesw-resize; }
+  #crop-box i[data-h="se"] { right: -6px; bottom: -6px; border-left: none; border-top: none; cursor: nwse-resize; }
   .slider { display: grid; grid-template-columns: 100px 1fr 46px; gap: 8px; align-items: center; margin: 6px 0; }
   /* highlights grid */
   .hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
@@ -334,9 +366,9 @@
     </div>
     <div class="muted" id="side-legend"></div>
     <div class="pv-mode" role="group" aria-label="Preview as">
-      <button data-pv="gray" title="As the X4 shows it asleep and on timed wakes">4 grays</button><button data-pv="bw" title="As the X4 shows it while you browse with the buttons: a quick black-and-white frame">Quick black &amp; white</button>
+      <button data-pv="gray">4 grays</button><button data-pv="bw">Quick black &amp; white</button>
     </div>
-    <div class="x4-store" id="x4-store" title="What the X4 keeps on its SD card: every dashboard it can show, with every screen its side buttons reach"></div>
+    <div class="x4-store" id="x4-store"></div>
     <div id="preview-msg" style="max-width:560px"></div>
 
   </section>
@@ -344,98 +376,101 @@
   <section id="right">
     <nav class="tabs" id="tabs">
       <button data-tab="dashboards" class="active">Dashboards</button>
-      <button data-tab="sources">Data sources</button>
-      <button data-tab="settings">Settings</button>
-      <button data-tab="devtab">Device</button>
+      <button data-tab="art">Art</button>
+      <button data-tab="hl">Highlights</button>
+      <button data-tab="x4tab">X4</button>
+      <button data-tab="conn">Connections</button>
     </nav>
 
     <!-- ============================================== dashboards -->
     <div class="tab active" id="dashboards">
-      <div class="seg" id="dash-seg"></div>
-
-      <div id="slot-view" class="card">
-        <div class="row"><h2 class="grow" id="slot-title">Button 1</h2>
-          <span class="muted">shows</span><select id="slot-select" style="width:auto;min-width:220px"></select></div>
-      </div>
-
-      <div id="slot-empty" class="card" hidden>
-        <h2 id="empty-title">Nothing on button 1 yet</h2>
-        <div class="grid2" style="margin-top:12px">
-          <div><label class="f">One of your dashboards</label><div class="inline"><select id="empty-pick"></select><button id="empty-pick-go" style="flex:0">Put here</button></div></div>
-          <div><label class="f">Start from scratch</label><button id="empty-blank" class="primary">New blank dashboard</button>
-            <div class="help">Draw your own layout from any widgets.</div></div>
-        </div>
-        <label class="f" style="margin-top:14px">Or from a template</label>
-        <div class="cards" id="empty-templates"></div>
-      </div>
-
-      <div id="lib-view" class="card" hidden>
-        <div class="row"><h2 class="grow">All dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
-        <p class="help">Every dashboard, whether it's on a button, on the day timeline, or neither: open one to change its settings. One made from a template keeps its settings form (source, filters, place…); changing its layout makes it your own.</p>
-        <div id="lib-own"></div>
+      <div class="card" id="dash-list-card">
+        <div class="row"><h2 class="grow">Dashboards</h2><button class="primary" id="new-dash">New dashboard</button></div>
+        <div id="dash-list" class="dash-list"></div>
       </div>
 
       <div id="dash-pane" class="card" hidden>
-        <div class="row"><h2 class="grow" id="pane-title"></h2>
+        <div class="row"><span class="kdot" id="pane-dot"></span><h2 class="grow" id="pane-title"></h2>
           <button class="small" id="pane-dup">Duplicate</button>
           <button class="small danger" id="pane-del">Delete</button></div>
         <div id="pane-origin" class="help"></div>
         <div id="pane-screens" style="margin-top:8px"></div>
         <div id="vars" style="margin-top:12px"></div>
-        <div class="grid2" style="margin-top:12px">
+        <div class="grid2" style="margin-top:4px">
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
-          <div class="field" id="side-field"><label class="f">Side buttons</label><div class="help" id="side-help" style="margin-top:6px"></div></div>
+          <div class="field"><label class="f">Front button</label><select id="m-button"></select></div>
         </div>
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
-        <div id="hl-panel" class="row" style="margin-top:16px" hidden>
-          <div class="grow"><b>Highlights in the rotation</b><div class="help" id="hl-sum"></div></div>
-          <button id="hl-open">Show them</button>
-        </div>
-        <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
+        <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">YAML</span></summary>
           <div id="ed-note" class="msg" style="margin-top:10px" hidden></div>
-          <div class="row" style="margin:10px 0"><label class="muted"><input type="checkbox" id="show-boxes"> show widget areas in the preview</label><span class="muted" id="ed-dirty"></span><span class="grow"></span>
+          <div class="row" style="margin:10px 0"><label class="muted"><input type="checkbox" id="show-boxes"> show widget areas</label><span class="muted" id="ed-dirty"></span><span class="grow"></span>
             <button id="ed-revert">Revert</button><button class="primary" id="ed-save">Save layout</button></div>
           <div id="ed-msg"></div>
           <div class="ed-wrap">
             <div class="editor"><div class="gutter" id="ed-gutter">1</div><textarea id="ed-yaml" spellcheck="false"></textarea></div>
-            <div class="card" id="wref"><b>Widgets</b><p class="help">Insert adds one at the cursor; click a dashed area in the preview to jump to its YAML.</p><div id="wref-list"></div></div>
+            <div class="card" id="wref"><b>Widgets</b><div id="wref-list"></div></div>
           </div>
-          <p class="help"><code>grid: [columns, rows]</code>; each widget has <code>area: [column, row, width, height]</code> counted from 0. Ctrl/⌘+S saves.</p>
+          <p class="help"><code>grid: [columns, rows]</code>, <code>area: [column, row, width, height]</code> from 0. Ctrl/⌘+S saves.</p>
         </details>
       </div>
     </div>
 
-    <!-- ============================================== data sources -->
-    <div class="tab" id="sources">
-      <div id="src-main">
-        <p class="muted" style="margin:0 0 12px">Each source bundles its settings, keys, widgets and templates.</p>
-        <div id="src-list" class="src"></div>
-      </div>
-      <div id="art-panel" hidden>
-        <div class="row"><button class="small" id="art-back">← Data sources</button><h2 class="grow">Art</h2></div>
-        <div class="art-layout" style="margin-top:12px">
-          <aside class="art-side">
-            <div class="side-h">Collections</div>
-            <div class="vlist" id="col-list"></div>
-            <div class="inline"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
-          </aside>
-          <div id="art-main">
-            <div id="col-view">
-              <div class="row"><h2 class="grow" id="col-title"></h2><button id="col-rename" class="small">Rename</button><button id="col-delete" class="small danger">Delete</button></div>
-              <div class="add-art">
-                <label class="upload-btn"><input type="file" id="art-upload" accept="image/*" multiple hidden><span class="primary-like">Upload pictures</span></label>
-                <div class="inline grow"><input type="url" id="art-link" placeholder="…or paste a direct link to a picture (https://…/painting.jpg)"><button id="art-link-go" style="flex:0">Add</button></div>
-              </div>
-              <p class="help">Pictures stay on your server (in /config/art/uploads); a link is downloaded once. One picture opens so you can set its label (title, artist, date, where it is) and tune it; several are added at once, to label afterwards. Each artwork below is shown as the X4 will show it: click one to change it. An <code>art</code> widget (or the Art template) plays one collection.</p>
-              <div class="cards" id="col-items"></div>
-            </div>
-          </div>
+    <!-- ============================================== art -->
+    <div class="tab" id="art">
+      <div class="card">
+        <div class="chips-row" id="col-chips"></div>
+        <div class="add-art">
+          <label class="upload-btn"><input type="file" id="art-upload" accept="image/*" multiple hidden><span class="primary-like">Upload pictures</span></label>
+          <div class="inline grow"><input type="url" id="art-link" placeholder="…or paste a link to a picture"><button id="art-link-go" style="flex:0">Add</button></div>
         </div>
+        <div class="row" style="margin-top:10px">
+          <input type="search" id="art-q" placeholder="Search title or artist" style="max-width:260px">
+          <span class="grow"></span>
+          <span class="muted" id="art-selcount"></span>
+          <button class="small" id="art-select">Select</button>
+          <select id="art-bulk" hidden style="width:auto"></select>
+          <span id="col-actions"><button class="small" id="col-rename">Rename</button><button class="small danger" id="col-delete">Delete collection</button></span>
+        </div>
+        <p class="help" id="art-hint"></p>
+        <div class="cards art-grid" id="art-grid"></div>
       </div>
     </div>
-    <!-- ============================================== device -->
-    <div class="tab" id="settings">
+
+    <!-- ============================================== highlights -->
+    <div class="tab" id="hl">
+      <div class="card">
+        <div class="chips-row" id="list-chips"></div>
+        <div id="list-form" class="list-form"></div>
+        <div class="row" style="margin-top:6px"><button class="primary" id="list-save">Save list</button><span id="list-msg"></span><span class="grow"></span>
+          <button class="small danger" id="list-delete">Delete list</button></div>
+      </div>
+      <div class="card">
+        <div class="row"><h3 class="grow" id="hl-count"></h3>
+          <label class="muted"><input type="checkbox" id="hl-show-hidden"> hidden</label>
+          <label class="muted"><input type="checkbox" id="hl-show-out"> left out</label></div>
+        <p class="help">Click a highlight to hide it everywhere, or a hidden one to bring it back.</p>
+        <div id="hl-grid" class="hl-grid"></div>
+      </div>
+    </div>
+
+    <!-- ============================================== X4 -->
+    <div class="tab" id="x4tab">
+      <div class="card">
+        <h3>Day timeline</h3>
+        <p class="help">What the X4 shows by itself. Dashboards in a block take turns; outside every block the screen stays as it is.</p>
+        <div id="tl-blocks"></div>
+        <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
+        <div class="tl-bar" id="tl-bar"></div>
+        <div class="tl-hours" id="tl-hours"></div>
+      </div>
       <div class="grid2">
+        <div class="card">
+          <h3>Syncing</h3>
+          <div class="field" style="margin-top:10px"><label class="f">Sync at</label>
+            <input type="text" id="s-syncs" placeholder="06:00, 12:00, 18:00"></div>
+          <div class="field"><label class="f">After a front button press, keep that dashboard for</label>
+            <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div></div>
+        </div>
         <div class="card">
           <h3>Display</h3>
           <div class="field" style="margin-top:10px"><label class="f">Orientation</label>
@@ -443,63 +478,58 @@
               <option value="landscape_flipped">Landscape, buttons on the left</option>
               <option value="portrait">Portrait, buttons at the bottom</option>
               <option value="portrait_flipped">Portrait, buttons at the top</option></select></div>
-          <div class="field"><label class="f">Gray tones the panel shows</label><div class="inline" id="s-gray"></div>
-            <div class="help">What dithering aims for: 0, 85, 170, 255 unless the grays look uneven.</div></div>
-        </div>
-        <div class="card">
-          <h3>Syncing</h3>
-          <div class="field" style="margin-top:10px"><label class="f">Sync at</label>
-            <input type="text" id="s-syncs" placeholder="06:00, 12:00, 18:00">
-            <div class="help">When the X4 turns WiFi on for new data and the weather forecast. In between it follows the day timeline from its SD card, with the forecast drawn ahead every two hours. <b>Sync now</b> in its menu fetches at once.</div></div>
-          <div class="field"><label class="f">After a front button press, keep that dashboard for</label>
-            <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div>
-            <div class="help">Then the day timeline takes over again.</div></div>
+          <div class="field"><label class="f">Gray tones</label><div class="inline" id="s-gray"></div>
+            <div class="help">Leave at 0, 85, 170, 255 unless pictures look uneven.</div></div>
         </div>
       </div>
-      <div class="card">
-        <h3>Day timeline</h3>
-        <p class="help">What the X4 shows by itself. In each block its dashboards take turns, each on screen for its own minutes (15 unless you change it); every time a dashboard comes round it shows its next highlight or artwork, unless you set it to <em>stays</em>: then it shows the one you left it at on the X4 (the Daily Review stays unless you change it, and starts from its first highlight each morning). Weather and reading always show their latest. Outside every block the screen stays as it is; where blocks overlap, the upper one wins. A dashboard on the timeline doesn't need a front button.</p>
-        <div id="tl-blocks"></div>
-        <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
-        <div class="tl-bar" id="tl-bar"></div>
-        <div class="tl-hours" id="tl-hours"></div>
-        <p class="help">Ticks along the bottom: sync times. Red: now.</p>
-      </div>
-      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save settings</button></div>
-    </div>
-
-    <div class="tab" id="devtab">
-      <div class="grid2">
+      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save</button></div>
+      <div class="grid2" style="margin-top:12px">
         <div class="card">
           <h3>Firmware</h3>
           <div id="fw-offered" class="muted" style="margin-top:8px"></div>
           <div id="fw-latest" style="margin:8px 0"></div>
-          <div class="row"><button id="fw-check">Check GitHub</button><button class="primary" id="fw-fetch" disabled>Download and offer to the X4</button></div>
-          <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto"> Download new releases automatically</label>
-          <div class="help">The X4 installs offered firmware at its next sync with ≥30% battery.</div>
+          <div class="row"><button id="fw-check">Check GitHub</button><button class="primary" id="fw-fetch" disabled>Offer to the X4</button></div>
+          <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto"> Offer new releases automatically</label>
           <details style="margin-top:8px"><summary class="muted">More</summary>
             <div class="field" style="margin-top:8px"><label class="f">Release repository</label><input type="text" id="s-fw-repo"></div>
             <div class="row"><input type="file" id="fw-file" accept=".bin"><button id="fw-upload">Upload .bin</button><button id="fw-delete" class="danger">Stop offering</button></div></details>
           <div id="fw-msg"></div>
         </div>
         <div class="card">
-          <h3>Last report from the X4</h3>
+          <h3>Last report</h3>
           <table id="telemetry" style="margin-top:8px"></table>
           <div id="battery-graph" style="margin-top:10px"></div>
         </div>
-        <div class="card">
-          <div class="row"><h3 class="grow">The X4's recent wakes</h3><a class="btn small" href="/api/device-log?download=1" download>Download</a></div>
-          <p class="help">The X4 notes each sync and timed wake in its internal flash and sends the notes when it syncs, so the newest wakes show up after the next sync.</p>
-          <pre id="device-log" class="devlog"></pre>
+      </div>
+      <div class="card">
+        <div class="row"><h3 class="grow">Recent wakes</h3><a class="btn small" href="/api/device-log?download=1" download>Download</a></div>
+        <pre id="device-log" class="devlog"></pre>
+      </div>
+    </div>
+
+    <!-- ============================================== connections -->
+    <div class="tab" id="conn">
+      <div class="card">
+        <h3>Readwise</h3>
+        <div class="field" style="margin-top:10px"><label class="f">Access token <a href="https://readwise.io/access_token" target="_blank" rel="noopener">get it</a></label>
+          <input type="password" data-secret="readwise_token" autocomplete="off"></div>
+      </div>
+      <div class="card">
+        <h3>Immich</h3>
+        <div class="grid2" style="margin-top:10px">
+          <div class="field"><label class="f">Address</label><input type="text" data-secret="immich_url" placeholder="http://immich:2283"></div>
+          <div class="field"><label class="f">API key</label><input type="password" data-secret="immich_key" autocomplete="off"></div>
         </div>
-        <div class="card">
-          <h3>Connecting the X4</h3>
-          <p class="help">Press POWER on the X4 to open its menu → <b>WiFi setup</b>, scan the QR codes it shows, and enter:</p>
-          <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
-            <div class="help">Fastest: <code>http://&lt;your server's LAN IP&gt;:8081</code>. That port answers only the X4 (with its token), never this web UI, so the UI can stay behind SWAG and Authelia. Plain HTTP skips the encryption the X4 is slow at. The address above (this page's) works too, just slower.</div></div>
-          <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
-          <button id="new-token">Generate a new token</button>
-        </div>
+        <div class="help" id="immich-check"></div>
+      </div>
+      <div class="row"><span class="grow"></span><span id="conn-msg"></span><button class="primary" id="conn-save">Save</button></div>
+      <div class="card" style="margin-top:12px">
+        <h3>The X4</h3>
+        <p class="help">On the X4: POWER → menu → WiFi setup, then enter these.</p>
+        <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
+          <div class="help">Faster on your LAN: <code>http://&lt;server IP&gt;:8081</code>.</div></div>
+        <div class="field"><label class="f">Device token</label><input type="text" id="device-token" readonly></div>
+        <button id="new-token">New token</button>
       </div>
     </div>
   </section>
@@ -523,46 +553,53 @@
     Fonts: Inter and Literata (SIL OFL). Icons: Material Design Icons (Pictogrammers Free License).</p>
 </div></div>
 
-<!-- ============================================== artwork editor -->
-<div id="hl-modal" class="modal"><div class="dialog">
-<div class="row"><h2 class="grow">Highlights in the rotation</h2><span class="muted" id="hl-count"></span>
-            <label class="muted"><input type="checkbox" id="hl-show-hidden"> show hidden</label>
-            <label class="muted"><input type="checkbox" id="hl-show-out"> show left out</label><button id="hl-close" class="primary">Done</button></div>
-          <p class="help">What passes the dashboard's settings, in the order the X4 goes through them. Click one to hide it from inkdash for good, or a hidden one to bring it back. The side button on the X4 hides one too; it shows up here after the next sync. <em>Show left out</em> adds what the quality filter skips (only an image or a link, hardly any words, too short, a duplicate), each with why; raise or lower <em>Shortest</em> to change it.</p>
-          <div id="hl-grid" class="hl-grid"></div>
+<!-- ============================================== template gallery -->
+<div id="gallery" class="modal"><div class="dialog">
+  <div class="row"><h2 class="grow">New dashboard</h2><button id="gal-close">Cancel</button><button class="primary" id="gal-add" disabled>Add</button></div>
+  <p class="help wide-help">Pick one to see it on the X4 at full size.</p>
+  <div class="cards gallery" id="gal-cards"></div>
 </div></div>
+
+<!-- ============================================== artwork editor -->
 <div id="modal" class="modal"><div class="dialog">
-  <div class="row"><h2 class="grow" id="ae-title">Artwork</h2><button id="ae-cancel">Cancel</button><button class="primary" id="ae-save">Save</button></div>
+  <div class="row"><button class="small" id="ae-prev" title="Save, then the previous one (←)">‹</button>
+    <h2 class="grow" id="ae-title">Artwork</h2><span class="muted" id="ae-pos"></span>
+    <button class="small" id="ae-next" title="Save, then the next one (→)">›</button>
+    <button id="ae-cancel">Close</button><button class="primary" id="ae-save">Save</button></div>
+  <div class="ae-labels">
+    <label>Title<input type="text" id="ae-t"></label><label>Artist<input type="text" id="ae-a"></label>
+    <label>Year<input type="text" id="ae-d"></label><label>Where it is<input type="text" id="ae-m" placeholder="Museum, city"></label>
+  </div>
   <div class="ed-grid" style="margin-top:12px">
     <div>
-      <div class="row" style="margin-bottom:8px"><b>Crop</b><span class="muted">drag on the picture</span><span class="grow"></span>
-        <button class="small" id="ae-rot-l">↺ 90°</button><button class="small" id="ae-rot-r">↻ 90°</button><button class="small" id="ae-crop-reset">Reset crop</button></div>
-      <div id="crop-wrap"><img id="ae-src" alt="" draggable="false"><div id="crop-box" hidden></div></div>
-      <div class="grid2" style="margin-top:12px">
-        <div>
-          <div class="field"><label class="f">Dithering</label><select id="ae-dither">
-            <option value="floyd">Floyd–Steinberg (smooth)</option><option value="atkinson">Atkinson (crisp, brighter)</option>
-            <option value="ordered">Ordered (regular, print-like)</option><option value="none">None (flat tones)</option></select></div>
-          <div class="field"><label class="f">Fit</label><select id="ae-fit"><option value="contain">Whole picture</option><option value="cover">Fill the screen (crops)</option></select></div>
-          <div class="field"><label class="f">Label</label><select id="ae-caption"><option value="auto">Beside if there's room, else below</option>
-            <option value="side">Beside</option><option value="below">Below</option><option value="none">None</option></select></div>
-          <div class="field"><label class="f">Colour filter</label><select id="ae-filter">
-            <option value="none">None</option><option value="red">Red (darker skies, lighter skin)</option><option value="orange">Orange</option>
-            <option value="yellow">Yellow</option><option value="green">Green (lighter foliage)</option><option value="blue">Blue (lighter skies)</option></select>
-            <div class="help">The panel is gray, so saturation can't show; a filter decides which colours turn light or dark.</div></div>
-        </div>
-        <div>
-          <div id="ae-sliders"></div>
-          <label class="muted"><input type="checkbox" id="ae-auto"> stretch contrast automatically</label>
-          <div class="field" style="margin-top:10px"><label class="f">Label text (optional overrides)</label>
-            <input type="text" id="ae-t" placeholder="Title"><input type="text" id="ae-a" placeholder="Artist" style="margin-top:4px">
-            <div class="inline" style="margin-top:4px"><input type="text" id="ae-d" placeholder="Date"><input type="text" id="ae-m" placeholder="Where it is (museum, city)"></div></div>
-        </div>
-      </div>
+      <div class="row" style="margin-bottom:8px"><b>Picture</b><span class="muted">drag the corners to crop</span><span class="grow"></span>
+        <button class="small" id="ae-fitx4">Fit the X4</button><button class="small" id="ae-crop-reset">Clear crop</button>
+        <button class="small" id="ae-rot-l" title="Rotate left">↺</button><button class="small" id="ae-rot-r" title="Rotate right">↻</button></div>
+      <div id="crop-wrap"><img id="ae-src" alt="" draggable="false"><div id="crop-shade"></div><div id="crop-box"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
+      <div class="field" style="margin-top:12px"><label class="f">Collections</label><div class="wchips" id="ae-cols"></div></div>
     </div>
     <div>
       <div class="row" style="margin-bottom:8px"><b>On the X4</b><span class="muted" id="ae-status"></span></div>
       <img id="ae-preview" alt="" style="width:100%;background:#fff;border:1px solid var(--line);border-radius:6px">
+      <div class="grid2" style="margin-top:12px">
+        <div>
+          <div class="field"><label class="f">Dithering</label><select id="ae-dither">
+            <option value="floyd">Smooth (Floyd–Steinberg)</option><option value="atkinson">Crisp (Atkinson)</option>
+            <option value="ordered">Print-like (ordered)</option><option value="none">Flat tones</option></select></div>
+          <div class="field"><label class="f">Fit</label><select id="ae-fit"><option value="contain">Whole picture</option><option value="cover">Fill the screen</option></select></div>
+          <div class="field"><label class="f">Label</label><select id="ae-caption"><option value="auto">Beside, or below</option>
+            <option value="side">Beside</option><option value="below">Below</option><option value="none">None</option></select></div>
+          <div class="field"><label class="f">Colour filter</label><select id="ae-filter">
+            <option value="none">None</option><option value="red">Red: darker skies</option><option value="orange">Orange</option>
+            <option value="yellow">Yellow</option><option value="green">Green: lighter foliage</option><option value="blue">Blue: lighter skies</option></select></div>
+        </div>
+        <div>
+          <div class="row"><b class="grow">Tones</b><button class="small" id="ae-tone-reset">Reset</button></div>
+          <div id="ae-sliders"></div>
+          <label class="muted"><input type="checkbox" id="ae-auto"> stretch contrast</label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px"><span class="grow"></span><button class="small danger" id="ae-delete">Delete artwork</button></div>
     </div>
   </div>
 </div></div>
@@ -570,8 +607,8 @@
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
-const S = { status: null, settings: null, view: 0, cur: null, saved: "", page: 0, timer: null, preview: null,
-            sources: null, collections: {}, col: null, edit: null, artSrc: "wmc", side: [] };
+const S = { status: null, settings: null, cur: null, saved: "", page: 0, timer: null, preview: null,
+            art: { artworks: {}, collections: {} }, artCol: "", artSel: null, edit: null, side: [] };
 const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "hide it for good"], ["review", "▶ next (after the last: review done)"]];
 
 async function api(path, opts = {}) {
@@ -666,6 +703,8 @@ $$("[data-clock-set]").forEach(b => b.onclick = async e => {
   e.stopPropagation();
   try { S.settings = (await send("PUT", "/api/settings", { ...S.settings, clock: b.dataset.clockSet })).settings; } catch (err) { tell("Couldn't save", err.message); return; }
   showClock(); $("#menu").hidden = true;
+  if ($("#s-syncs").value) $("#s-syncs").value = syncList($("#s-syncs").value).map(hmStr).join(", ");
+  $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", ");
   await loadStatus(); if (typeof renderTimeline === "function" && S.settings.timeline) renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000);
 });
 let theme = "auto"; try { theme = localStorage.getItem("inkdash-theme") || "auto"; } catch (e) {}
@@ -703,7 +742,7 @@ $$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 function openTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
-  ({ dashboards: renderDashboards, sources: loadSources, devtab: loadDevice, settings: loadDevice })[t]?.();
+  ({ dashboards: renderDashboards, art: openArt, hl: openHighlights, x4tab: loadDevice, conn: openConnections })[t]?.();
 }
 function showTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
@@ -723,7 +762,9 @@ async function loadStatus() {
   // 1.8+ syncs every few hours: say when it comes back, so "seen 2 h ago" doesn't look like a fault
   const next = d.next_wake && d.next_wake * 1000 > Date.now()
     ? ` · next<span class="wide-only"> sync</span> ${fmtTime(new Date(d.next_wake * 1000))}` : "";
-  $("#chip-device").classList.toggle("bad", !!d.battery_empty);
+  // green: synced and on schedule; amber: a sync is overdue; red: the battery ran out
+  const overdue = d.last_seen && d.next_wake && Date.now() / 1000 > d.next_wake + 1800;
+  $("#chip-device").className = "chip " + (d.battery_empty ? "bad" : overdue ? "warn" : d.last_seen ? "good" : "");
   $("#chip-device").innerHTML = d.battery_empty ? `X4: battery empty since ${ago(d.battery_empty)}, charge it`
     : "X4: " + (d.last_seen ? `synced ${ago(d.last_seen)}${next}<span class="wide-only"> · fw ${esc(d.fw || "")}</span>` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
   $("#chip-device").title = "Changes you make here reach the X4 at its next sync, or at once with Sync now in its menu.";
@@ -751,9 +792,9 @@ function renderScreens(d) {
   const n = per ? per.screens : (S.preview?.id === d.id ? S.pages : 0) || 1;
   const ahead = per?.ahead ? ` · ${per.ahead} drawn ahead` : "";
   const why = !per?.ahead ? "" : (d.widgets || []).includes("weather")
-    ? `<div class="help">Drawn ahead: at each sync the server also draws this dashboard for every two hours until after the next sync, from the hourly forecast (the hours strip starts at that hour, "now" is that hour's forecast, and after midnight the days move along). The X4 swaps them in by itself, without WiFi, so the weather on it keeps up between syncs; it only learns of a changed forecast at the next sync. The preview here always shows it as of now.</div>`
-    : `<div class="help">Drawn ahead: versions of these screens for after midnight (today becomes yesterday), which the X4 swaps in by itself until the next sync. The preview here shows them as of now.</div>`;
-  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or the timeline)"}</span>${why}`;
+    ? `<div class="help">Drawn ahead: the forecast every two hours until after the next sync, swapped in by the X4 without WiFi.</div>`
+    : `<div class="help">Drawn ahead: these screens for after midnight, swapped in by the X4 without WiFi.</div>`;
+  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 yet"}</span>${why}`;
 }
 
 // ------------------------------------------------------------------ X4 + preview
@@ -842,183 +883,134 @@ window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(
 
 // ------------------------------------------------------------------ dashboards
 const visibleDash = () => S.status.dashboards;
-function renderSeg() {
-  const slots = S.status.slots || [];
-  const n = (S.status.dashboards || []).length;
-  // the four front buttons, then the Library (every dashboard) as the last cell of the same control
-  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}" title="Button ${i + 1}: ${esc(slots[i] ? dashName(slots[i]) : "empty")}"><span class="sl-n">Button ${i + 1}</span><span class="sl-d muted">${esc(slots[i] ? dashName(slots[i]) : "empty")}</span></button>`).join("")
-    + `<button data-view="lib" class="seg-lib ${S.view === "lib" ? "active" : ""}" title="Every dashboard, on a button or not"><span class="sl-n">Library</span><span class="sl-d muted">${n} dashboard${n === 1 ? "" : "s"}</span></button>`;
-  $$("[data-view]").forEach(b => b.onclick = () => selectView(b.dataset.view === "lib" ? "lib" : +b.dataset.view));
+const onTimeline = id => (S.settings.timeline || []).filter(b => (b.dashboards || []).includes(id));
+const buttonOf = id => (S.status.slots || []).indexOf(id);
+async function renderDashboards() {
+  await loadStatus();
+  if (!S.templates) S.templates = await json("/api/templates");
+  if (!S.widgetList) S.widgetList = (await json("/api/widgets")).widgets;
+  renderDashList();
+  if (S.cur && dash(S.cur)) await openPane(S.cur);
+  else { const first = visibleDash()[0]; if (first) await openPane(first.id); }
 }
-async function renderDashboards() { await loadStatus(); if (!S.sources) await loadSourceData(); renderSeg(); await selectView(S.view, true); }
-async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.templates = await json("/api/templates"); }
+function renderDashList() {
+  // on a front button first (in button order), then on the timeline, then the rest
+  const rank = d => buttonOf(d.id) >= 0 ? buttonOf(d.id) : onTimeline(d.id).length ? 10 : 20;
+  const all = [...visibleDash()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  $("#dash-list").innerHTML = all.map(d => {
+    const b = buttonOf(d.id), tl = onTimeline(d.id);
+    const tags = (b >= 0 ? `<span class="tag">button ${b + 1}</span>` : "")
+      + tl.map(x => `<span class="tag">${x.from === x.to ? "all day" : `${esc(hmStr(x.from))}–${esc(hmStr(x.to))}`}</span>`).join("");
+    const err = S.status.dashboard_errors?.[d.id];
+    return `<button class="dash-row ${d.id === S.cur ? "cur" : ""}" data-open="${esc(d.id)}"><span class="kdot k-${esc(d.color)}"></span>
+      <span class="grow">${esc(d.name)}${err ? ' <span class="tag bad">error</span>' : ""}</span>${tags}</button>`;
+  }).join("") || `<p class="muted">None yet.</p>`;
+  $$("[data-open]").forEach(b => b.onclick = async () => { if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return; await openPane(b.dataset.open); });
+}
 function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
-async function selectView(v, keepCur) {
-  if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return;
-  S.view = v; renderSeg(); layoutX4();
-  $("#slot-view").hidden = $("#slot-empty").hidden = true; $("#lib-view").hidden = v !== "lib";
-  if (v === "lib") {
-    if (keepCur && S.cur && dash(S.cur)) await openPane(S.cur); else closePane();
-    renderLibrary(); return;
-  }
-  const id = S.status.slots[v];
-  if (!id) { closePane(); renderEmptySlot(v); return; }
-  $("#slot-view").hidden = false;
-  $("#slot-title").textContent = `Button ${v + 1}`;
-  $("#slot-select").innerHTML = visibleDash().map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("") + `<option value="">(nothing)</option>`;
-  await openPane(id);
-}
 function closePane() { $("#dash-pane").hidden = true; S.cur = null; S.saved = ""; setPreview(null); }
-$("#slot-select").onchange = async () => {
-  await setSlots(s => s[S.view] = $("#slot-select").value || null);
-  await selectView(S.view);
-};
-function renderEmptySlot(v) {
-  $("#slot-empty").hidden = false;
-  setPreview(null, v);
-  $("#empty-title").textContent = `Nothing on button ${v + 1} yet`;
-  const own = visibleDash();
-  $("#empty-pick").innerHTML = own.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("") || `<option value="">(none yet)</option>`;
-  $("#empty-pick-go").disabled = !own.length;
-  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
-  const tpls = S.templates;
-  $("#empty-templates").innerHTML = tpls.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tthumb="${esc(t.id)}" alt="">
-    <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3><span class="chip">${esc(names[t.source] || t.source)}</span></div>
-    <div class="help">${esc(short(t.description, 110))}</div><button class="small primary" data-use="${esc(t.id)}" style="margin-top:8px">Use on button ${v + 1}</button></div>`).join("");
-  tpls.forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
-  $$("[data-use]").forEach(b => b.onclick = () => newDashboard({ template: b.dataset.use, slot: v }));
-}
-$("#empty-pick-go").onclick = async () => { const id = $("#empty-pick").value; if (!id) return; await setSlots(s => s[S.view] = id); await selectView(S.view); };
-$("#empty-blank").onclick = () => newDashboard({ blank: true, slot: S.view });
-$("#lib-new").onclick = () => newDashboard({ blank: true });
 async function newDashboard(body) {
   const r = await send("POST", "/api/dashboards", body);
   S.settings = await json("/api/settings"); await loadStatus(); S.templates = await json("/api/templates");
-  if (!$("#dashboards").classList.contains("active")) showTab("dashboards");
-  S.cur = null; S.saved = "";
-  if (body.slot !== undefined && body.slot !== "") await selectView(+body.slot);
-  else { await selectView("lib"); await openPane(r.id); renderLibrary(); }
+  showTab("dashboards"); S.cur = null; S.saved = "";
+  renderDashList(); await openPane(r.id);
   if (body.blank) $("#yaml-details").open = true;
 }
+// ---- the template gallery: every kind of dashboard, previewed with your own data
+$("#new-dash").onclick = openGallery;
+async function openGallery() {
+  S.templates = await json("/api/templates"); S.galPick = null; $("#gal-add").disabled = true;
+  const cards = [...S.templates.map(t => ({ id: t.id, name: t.name, description: t.description, color: t.color, needs: t.needs })),
+    { id: "", name: "Blank layout", description: "Draw your own from any widgets, in YAML.", color: "slate", needs: [] }];
+  $("#gal-cards").innerHTML = cards.map(t => `<div class="card gal-card k-${esc(t.color)}" data-gal="${esc(t.id)}">
+      ${t.id ? `<img class="thumb" data-tthumb="${esc(t.id)}" alt="">` : `<div class="thumb blank">+</div>`}
+      <h3 style="margin-top:8px">${esc(t.name)}</h3><div class="help">${esc(t.description)}</div>
+      ${t.needs.length ? `<div class="help warn">Needs ${t.needs.some(x => x.startsWith("immich")) ? "Immich" : "Readwise"} on the Connections tab</div>` : ""}</div>`).join("");
+  S.templates.forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
+  $$("[data-gal]").forEach(el => el.onclick = () => {
+    $$("[data-gal]").forEach(x => x.classList.toggle("on", x === el));
+    S.galPick = el.dataset.gal; $("#gal-add").disabled = false;
+    const t = S.templates.find(x => x.id === S.galPick);
+    if (t && S.galText?.[t.id]) setPreview({ id: t.id, text: S.galText[t.id], name: t.name });
+  });
+  $("#gallery").classList.add("open");
+}
+$("#gal-close").onclick = () => { $("#gallery").classList.remove("open"); if (S.cur) setPreview({ id: S.cur }); };
+$("#gal-add").onclick = () => {
+  $("#gallery").classList.remove("open");
+  const t = S.templates.find(x => x.id === S.galPick);
+  newDashboard(t ? { template: t.id, name: t.name } : { blank: true });
+};
 async function thumbTemplate(t, im) {
   if (!im) return;
   try {
     const text = await (await api(`/api/templates/${t.id}?resolved=1`)).text();
-    im.onclick = () => setPreview({ id: t.id, text, name: t.name });
+    (S.galText = S.galText || {})[t.id] = text;
     const r = await api(`/api/preview.png?scale=0.4`, { method: "POST", body: text });
     im.src = URL.createObjectURL(await r.blob());
   } catch (e) { im.alt = e.message; }
 }
-function libRow(d, sub) {
-  const slots = S.status.slots || [];
-  const onTl = new Set((S.settings.timeline || []).flatMap(b => b.dashboards || []));
-  return `<div class="lib-row ${d.id === S.cur ? "cur" : ""}"><div><b>${esc(d.name)}</b>
-      ${slots.map((x, i) => x === d.id ? ` <span class="badge">button ${i + 1}</span>` : "").join("")}${onTl.has(d.id) ? ` <span class="chip">on the timeline</span>` : ""}
-      <div class="help">${esc(sub)}</div>
-      ${S.status.dashboard_errors?.[d.id] ? `<div class="msg bad">${esc(S.status.dashboard_errors[d.id])}</div>` : ""}</div>
-      <div class="row"><button class="small" data-open="${esc(d.id)}">Open</button>
-        <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`;
-}
-function renderLibrary() {
-  // on a button first, then on the timeline, then the rest; newest first within each
-  const slots = S.status.slots || [], onTl = new Set((S.settings.timeline || []).flatMap(b => b.dashboards || []));
-  const rank = d => slots.includes(d.id) ? 0 : onTl.has(d.id) ? 1 : 2;
-  const all = [...visibleDash()].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime);
-  $("#lib-own").innerHTML = all.map(d => libRow(d, d.kind === "template" ? `${d.template_name} template` + (d.customized ? ", with your settings" : "") : d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("")
-    || `<p class="muted">None yet. Start a blank one, or pick a template.</p>`;
-  $("#lib-fromtpl").innerHTML = `<option value="">New from a template…</option>` + S.templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
-  $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
-  $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
-}
-// a new dashboard that follows the template (its own settings form), kept in the library
-$("#lib-fromtpl").onchange = () => { const t = $("#lib-fromtpl").value; if (t) newDashboard({ template: t, name: (S.templates.find(x => x.id === t) || {}).name }); };
 
 async function openPane(id) {
   if (!id) return;
   S.cur = id; const d = dash(id);
+  renderDashList();
   $("#dash-pane").hidden = false;
   $("#pane-title").textContent = d?.name || id;
-  $("#pane-origin").innerHTML = d.kind === "template" ? `Made from the <b>${esc(d.template_name)}</b> template. It follows the template; its own settings are below.`
-    : `Your own dashboard.`;
+  $("#pane-dot").className = `kdot k-${d.color}`;
+  $("#pane-origin").textContent = d.kind === "template" ? `${d.template_name} template` : "Your own layout";
   $("#m-name").value = d?.name || "";
-  $("#side-field").hidden = !d.side.length;
-  $("#side-help").textContent = d.side.length ? `Left: ${actionLabel(d.side[0])}. Right: ${actionLabel(d.side[1])}.` : "";
+  const b = buttonOf(id);
+  $("#m-button").innerHTML = `<option value="">None</option>` + [0, 1, 2, 3].map(i => {
+    const other = S.status.slots?.[i];
+    return `<option value="${i}" ${i === b ? "selected" : ""}>Button ${i + 1}${other && other !== id ? ` (replaces ${esc(short(dashName(other), 18))})` : ""}</option>`;
+  }).join("");
   S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
   $("#ed-note").hidden = d.kind !== "template";
-  $("#ed-note").textContent = "This layout comes from the template. Saving a changed layout makes the dashboard your own: it stops following the template and moves to Your dashboards.";
+  $("#ed-note").textContent = "Saving a changed layout makes this dashboard your own: it stops following its template.";
   await renderVars(d);
   renderScreens(d);
   setPreview({ id });
   renderWref();
-  // the grid is for Readwise highlights (the Daily Review is whatever Readwise picked today)
-  $("#hl-panel").hidden = !d.widgets.includes("readwise_highlight") || d.side[0] !== "hide";
-  if (!$("#hl-panel").hidden) loadHighlights();
 }
 
-// ---- the highlights a Highlights dashboard goes through (with the form's unsaved values)
-async function loadHighlights() {
-  const d = dash(S.cur); if (!d) return;
-  const v = S.vars || d.variables || {};
-  const q = new URLSearchParams({ dashboard: d.id });
-  if (v.source) q.set("source", v.source);
-  q.set("categories", (v.categories || []).join(","));
-  if (v.max_words !== undefined && v.max_words !== "") q.set("max_words", +v.max_words || 0);
-  if (v.min_words !== undefined && v.min_words !== "") q.set("min_words", +v.min_words || 0);
-  const grid = $("#hl-grid");
-  grid.innerHTML = `<p class="muted">Loading…</p>`;
-  let r;
-  try { r = await json(`/api/highlights?${q}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
-  if (S.cur !== d.id) return;
-  const showHidden = $("#hl-show-hidden").checked, showOut = $("#hl-show-out").checked;
-  const items = r.items.filter(h => h.left_out ? showOut : (showHidden || !h.hidden));
-  $("#hl-count").textContent = `${r.count} in the rotation` + (r.hidden_here ? ` · ${r.hidden_here} hidden` : "") + (r.left_out ? ` · ${r.left_out} left out` : "");
-  $("#hl-sum").textContent = $("#hl-count").textContent + ". Click one in the list to hide it from inkdash for good, or to bring it back.";
-  grid.innerHTML = items.slice(0, 300).map(h => h.left_out
-    ? `<div class="hl out" title="Left out by the quality filter"><q>${esc(h.text) || "<i>(nothing to read)</i>"}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
-      <div class="help">left out: <b>${esc(h.left_out)}</b></div></div>`
-    : `<div class="hl ${h.hidden ? "hidden" : ""}" data-hl="${esc(h.id)}" title="${h.hidden ? "Hidden: click to bring it back" : "Click to hide it from inkdash"}">
-      <q>${esc(h.text)}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
-      <div class="help">${h.words} words${h.category ? " · " + esc(h.category) : ""}${h.hidden ? ' · <b>hidden</b>' : ""}</div></div>`).join("")
-    + (items.length > 300 ? `<p class="muted">…and ${items.length - 300} more.</p>` : "")
-    || `<p class="muted">${r.source === "review" ? "No Daily Review today (or nothing in it passes the settings)." : "Nothing passes these settings."}</p>`;
-  $$("[data-hl]").forEach(el => el.onclick = async () => {
-    const hidden = !el.classList.contains("hidden");
-    el.classList.toggle("hidden", hidden);
-    await send("PUT", `/api/highlights/${encodeURIComponent(el.dataset.hl)}`, { hidden });
-    clearTimeout(S.hlt); S.hlt = setTimeout(() => { loadHighlights(); refreshPreview(); setTimeout(loadSummary, 4000); }, 900);
-  });
-}
-$("#hl-show-hidden").onchange = loadHighlights;
-$("#hl-open").onclick = () => { $("#hl-modal").classList.add("open"); loadHighlights(); };
-$("#hl-close").onclick = () => $("#hl-modal").classList.remove("open");
-$("#hl-modal").addEventListener("click", e => { if (e.target.id === "hl-modal") $("#hl-modal").classList.remove("open"); });
-$("#hl-show-out").onchange = loadHighlights;
-
-// ---- template variables (a collection, a source, numbers) as a form
+// ---- template variables as a form
 async function renderVars(d) {
   const specs = d.variable_specs || {};
   const box = $("#vars");
   if (!Object.keys(specs).length) { box.innerHTML = ""; return; }
   S.vars = JSON.parse(JSON.stringify(d.variables || {}));
   const types = Object.values(specs).map(s => s.type);
-  if (types.includes("collection") && !S.collectionsLoaded) { S.collections = (await json("/api/art/collections")).collections || {}; S.collectionsLoaded = true; }
+  if (types.includes("collection")) await loadArtLib();
+  if (types.includes("highlight_list")) S.lists = (await json("/api/highlight-lists")).lists;
+  if (types.includes("immich_album")) S.albums = await json("/api/immich/albums");
   box.innerHTML = Object.entries(specs).map(([k, s]) => `<div class="field var" data-var="${esc(k)}"><label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("");
   bindVars(specs);
+}
+// a choice that no longer exists says so, so picking any one counts as a change and saves
+function pickSelect(k, v, options, what) {
+  const gone = !options.some(([id]) => id === v);
+  return `<select data-v="${esc(k)}">${gone ? `<option value="" selected disabled>${v ? `“${esc(v)}” is gone: choose one` : `Choose ${what}`}</option>` : ""}${options.map(([id, l]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
 function varInput(k, s) {
   const v = S.vars[k];
   if (s.type === "select") return `<select data-v="${esc(k)}">${(s.options || []).map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-  if (s.type === "collection") {
-    // a collection that no longer exists: say so, so picking any one is a change that saves
-    const gone = !S.collections[v];
-    return `<select data-v="${esc(k)}">${gone ? `<option value="" selected disabled>${v ? `“${esc(v)}” no longer exists: choose one` : "Choose a collection"}</option>` : ""}${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)} (${(c.items || []).length})</option>`).join("")}</select>`;
+  if (s.type === "collection")
+    return pickSelect(k, v, [["all", `All artworks (${Object.keys(S.art.artworks).length})`], ...Object.entries(S.art.collections).map(([id, c]) => [id, `${c.name || id} (${(c.items || []).length})`])], "a collection")
+      + `<div class="help"><a href="#" data-goto="art">Edit collections</a></div>`;
+  if (s.type === "highlight_list")
+    return pickSelect(k, v, Object.entries(S.lists || {}).map(([id, l]) => [id, l.name || id]), "a list")
+      + `<div class="help"><a href="#" data-goto="hl">Edit lists</a></div>`;
+  if (s.type === "immich_album") {
+    if (S.albums?.error) return `<div class="msg bad">${esc(S.albums.error)}</div>`;
+    return pickSelect(k, v, (S.albums?.albums || []).map(a => [a.id, `${a.name} (${a.count})`]), "an album");
   }
   if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
   if (s.type === "place") {
     const p = v && typeof v === "object" ? v : {};
-    return `<div class="muted" data-place-now="${esc(k)}" style="margin-bottom:6px">${p.name ? `<b>${esc(p.name)}</b> (${(+p.latitude).toFixed(2)}, ${(+p.longitude).toFixed(2)})` : "Not set yet: search below."}</div>
-      <div class="inline"><input type="search" data-place-q="${esc(k)}" placeholder="Search a town or city…"><button class="small" data-place-go="${esc(k)}" style="flex:0">Find</button></div>
+    return `<div class="muted" data-place-now="${esc(k)}" style="margin-bottom:6px">${p.name ? `<b>${esc(p.name)}</b>` : "Not set yet"}</div>
+      <div class="inline"><input type="search" data-place-q="${esc(k)}" placeholder="Search a town or city"><button class="small" data-place-go="${esc(k)}" style="flex:0">Find</button></div>
       <div class="vlist" data-place-res="${esc(k)}" style="margin-top:6px"></div>`;
   }
   if (s.type === "multi") {
@@ -1041,7 +1033,7 @@ function bindVars(specs) {
         box.querySelectorAll("[data-g]").forEach(b => b.onclick = () => {
           const r = res[+b.dataset.g];
           S.vars[k] = { name: r.name, latitude: r.latitude, longitude: r.longitude };
-          el.querySelector("[data-place-now]").innerHTML = `<b>${esc(r.name)}</b> (${(+r.latitude).toFixed(2)}, ${(+r.longitude).toFixed(2)})`;
+          el.querySelector("[data-place-now]").innerHTML = `<b>${esc(r.name)}</b>`;
           box.innerHTML = ""; qi.value = ""; varsChanged();
         });
       };
@@ -1052,31 +1044,31 @@ function bindVars(specs) {
       S.vars[k] = Array.from(el.querySelectorAll("[data-m]")).filter(c => c.checked).map(c => c.value); varsChanged();
     });
   });
+  $$("#vars [data-goto]").forEach(a => a.onclick = e => { e.preventDefault(); openTab(a.dataset.goto); });
 }
 function varsChanged() {
   $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.vt);
-  S.vt = setTimeout(() => { previewVars(); if (!$("#hl-panel").hidden) loadHighlights(); }, 600);
+  S.vt = setTimeout(previewVars, 600);
 }
 async function previewVars() {
-  // preview with the new values before saving: the template layout with them filled in
   const d = dash(S.cur); if (!d || d.kind !== "template") return;
-  // the server fills the template in (JSON is YAML too)
   setPreview({ id: S.cur, text: JSON.stringify({ template: d.template, name: d.name, variables: S.vars }), name: d.name, draft: true });
 }
-
+$("#m-button").onchange = () => { $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; };
 $("#m-save").onclick = async () => {
   try {
     const body = { name: $("#m-name").value.trim() };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
-    flash($("#m-msg"), "saved"); await loadStatus(); renderSeg(); setTimeout(loadSummary, 4000);
+    const want = $("#m-button").value === "" ? -1 : +$("#m-button").value, had = buttonOf(S.cur);
+    if (want !== had) await setSlots(sl => { if (had >= 0) sl[had] = null; if (want >= 0) sl[want] = S.cur; });
+    flash($("#m-msg"), "saved"); await loadStatus(); setTimeout(loadSummary, 4000);
     await openPane(S.cur);
-    if (S.view === "lib") renderLibrary();
   } catch (e) { flash($("#m-msg"), e.message, "bad"); }
 };
 $("#pane-dup").onclick = async () => {
   const r = await send("POST", "/api/dashboards", { copy: S.cur });
-  await loadStatus(); S.cur = null; S.saved = ""; await selectView("lib"); await openPane(r.id); renderLibrary();
+  await loadStatus(); S.cur = null; S.saved = ""; await openPane(r.id);
 };
 $("#pane-del").onclick = async () => {
   if (!(await ask(`Delete “${dashName(S.cur)}”?`, { body: "A backup stays in /config/data/backups.", ok: "Delete", danger: true }))) return;
@@ -1086,7 +1078,7 @@ $("#pane-del").onclick = async () => {
 function updateGutter() {
   const n = $("#ed-yaml").value.split("\n").length;
   $("#ed-gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
-  $("#ed-dirty").textContent = $("#ed-yaml").value !== S.saved ? "● unsaved changes" : "";
+  $("#ed-dirty").textContent = $("#ed-yaml").value !== S.saved ? "● unsaved" : "";
 }
 $("#ed-yaml").addEventListener("scroll", () => { $("#ed-gutter").scrollTop = $("#ed-yaml").scrollTop; });
 $("#ed-yaml").addEventListener("input", () => { updateGutter(); clearTimeout(S.timer); S.timer = setTimeout(refreshPreview, 700); });
@@ -1100,10 +1092,8 @@ async function saveYaml() {
   try {
     await api(`/api/dashboards/${S.cur}`, { method: "PUT", body: $("#ed-yaml").value });
     S.saved = $("#ed-yaml").value; updateGutter();
-    $("#ed-msg").innerHTML = `<div class="msg good">Saved. The X4 gets it at its next sync (or Sync now in its menu).</div>`;
-    setTimeout(() => $("#ed-msg").innerHTML = "", 4000);
-    await loadStatus(); renderSeg(); await openPane(S.cur); $("#yaml-details").open = true;
-    if (S.view === "lib") renderLibrary();
+    flash($("#ed-msg"), "saved");
+    await loadStatus(); await openPane(S.cur); $("#yaml-details").open = true;
   } catch (e) { $("#ed-msg").innerHTML = `<div class="msg bad">Not saved: ${esc(e.message)}</div>`; }
 }
 $("#ed-save").onclick = saveYaml;
@@ -1124,14 +1114,13 @@ function undoableInsert(ta, start, text, end = start) {
   if (!document.execCommand || !document.execCommand("insertText", false, text)) ta.setRangeText(text, start, end, "end");
 }
 function renderWref() {
-  const groups = [["General", S.coreWidgets], ...S.sources.map(s => [s.name, s.widgets])].filter(([, w]) => w.length);
-  $("#wref-list").innerHTML = groups.map(([name, ws]) => `<div style="margin-top:8px"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(name)}</div>`
-    + ws.map(w => `<details><summary>${esc(w.title)} <code>${esc(w.name)}</code></summary>
+  const ws = S.widgetList || [];
+  $("#wref-list").innerHTML = ws.map(w => `<details><summary>${esc(w.title)} <code>${esc(w.name)}</code></summary>
       <p class="help">${esc(w.description)}</p>
       ${Object.keys(w.options || {}).length ? `<table>${Object.entries(w.options).map(([k, o]) => `<tr><td><code>${esc(k)}</code></td><td class="help">${esc(o.help || "")} <span class="muted">default ${esc(short(JSON.stringify(o.default), 40))}</span></td></tr>`).join("")}</table>` : ""}
-      <button class="small" data-insert="${esc(w.name)}" style="margin-top:6px">Insert</button></details>`).join("") + `</div>`).join("");
+      <button class="small" data-insert="${esc(w.name)}" style="margin-top:6px">Insert</button></details>`).join("");
   $$("[data-insert]").forEach(b => b.onclick = () => {
-    const w = groups.flatMap(g => g[1]).find(x => x.name === b.dataset.insert);
+    const w = ws.find(x => x.name === b.dataset.insert);
     const opts = Object.entries(w.options || {}).slice(0, 3);
     const snip = `  - type: ${w.name}\n    area: [0, 0, 6, 4]` + (opts.length ? `\n    options:\n` + opts.map(([k, o]) => `      ${k}: ${JSON.stringify(o.default ?? "")}`).join("\n") : "") + "\n";
     const ta = $("#ed-yaml"); $("#yaml-details").open = true;
@@ -1144,160 +1133,133 @@ function renderWref() {
   });
 }
 
-// ------------------------------------------------------------------ data sources
-S.open = new Set();
-try { JSON.parse(localStorage.getItem("inkdash-open") || "[]").forEach(x => S.open.add(x)); } catch (e) {}
-function rememberOpen() { try { localStorage.setItem("inkdash-open", JSON.stringify([...S.open])); } catch (e) {} }
-async function loadSources() {
-  $("#src-main").hidden = false; $("#art-panel").hidden = true;
-  await loadSourceData(); await loadStatus();
-  const slots = S.status.slots || [];
-  $("#src-list").innerHTML = S.sources.map(src => {
-    const open = S.open.has(src.id);
-    return `<div class="card src-card ${open ? "open" : ""}" data-src="${src.id}">
-      <div class="src-head" data-toggle><img src="/api/icon/${esc(src.icon)}.png?size=64" alt=""><div class="grow"><h3>${esc(src.name)}</h3>
-        <div class="help">${esc(src.description)}</div></div><span class="chev">▸</span></div>
-      <div class="src-body">
-        ${src.panel === "art" ? `<div class="row" style="margin-top:12px"><button class="primary" data-art>Collections and artworks</button><span class="muted">Build collections, search the museums, tune each artwork.</span></div>` : ""}
-        ${src.fields.length || src.secrets.length ? `<div class="grid2" style="margin-top:12px">
-          ${src.fields.map(fieldHtml).join("")}
-          ${src.secrets.map(x => `<div class="field"><label class="f">${esc(x.label)} ${x.secret ? (x.set ? `<span class="chip good">set</span>` : `<span class="chip">not set</span>`) : ""}</label>
-            <input type="${x.secret ? "password" : "text"}" data-secret="${esc(x.name)}" ${x.secret ? "" : `data-plain="1" value="${esc(x.value)}"`}
-              ${x.from_env ? `disabled placeholder="set by an environment variable"` : x.secret && x.set ? `placeholder="unchanged"` : ""}>
-            <div class="help">${esc(x.help)}</div></div>`).join("")}
-        </div>
-        <div class="row"><button class="primary" data-save>Save</button><span data-msg></span></div>` : ""}
-        ${src.widgets.length ? `<div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>` : ""}
-        <div style="margin-top:14px"><span class="muted" style="font-size:12px">TEMPLATES</span>
-          <div class="cards" style="margin-top:6px">${src.templates.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tpl="${esc(t.id)}" alt="" title="Show on the preview">
-            <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3></div>
-            <div class="help">${esc(t.description)}${Object.keys(t.variables).length ? ` <i>Set ${esc(Object.values(t.variables).map(v => (v.label || "").toLowerCase()).join(", "))} in the dashboard.</i>` : ""}</div>
-            ${t.dashboards.length ? `<div class="help">In use: ${esc(t.dashboards.map(dashName).join(", "))}</div>` : ""}
-            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px">${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="lib">In the library (not on a button)</option></select>
-            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}">Use it</button></div></div>`).join("")}</div></div>
-      </div>
-    </div>`;
-  }).join("");
-  for (const src of S.sources) if (S.open.has(src.id)) src.templates.forEach(t => thumbTemplate(t, $(`[data-tpl="${t.id}"]`)));
-  $$("[data-src]").forEach(card => bindSourceCard(card, S.sources.find(s => s.id === card.dataset.src)));
+// ------------------------------------------------------------------ art: one pool, collections point into it
+const ART_W = 772, ART_H = 434;
+async function loadArtLib() { S.art = await json("/api/art"); }
+async function openArt() { await loadArtLib(); if (S.artCol === undefined) S.artCol = ""; renderArt(); }
+function artInView() {
+  const q = ($("#art-q").value || "").trim().toLowerCase(), arts = S.art.artworks;
+  const ids = S.artCol ? (S.art.collections[S.artCol]?.items || []) : Object.keys(arts);
+  return ids.filter(id => arts[id] && (!q || `${arts[id].title || ""} ${arts[id].artist || ""} ${arts[id].file}`.toLowerCase().includes(q)));
 }
-function bindSourceCard(card, src) {
-  const sid = src.id;
-  card.querySelector("[data-toggle]").onclick = () => {
-    card.classList.toggle("open"); card.classList.contains("open") ? S.open.add(sid) : S.open.delete(sid); rememberOpen();
-    if (card.classList.contains("open")) src.templates.forEach(t => { const im = card.querySelector(`[data-tpl="${t.id}"]`); if (im && !im.src) thumbTemplate(t, im); });
+const artTitle = a => a.title || a.file.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
+function renderArt() {
+  const cols = S.art.collections, arts = S.art.artworks;
+  $("#col-chips").innerHTML = `<button class="chip-btn ${S.artCol === "" ? "on" : ""}" data-col="">All <span class="muted">${Object.keys(arts).length}</span></button>`
+    + Object.entries(cols).map(([id, c]) => `<button class="chip-btn ${S.artCol === id ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">${(c.items || []).length}</span></button>`).join("")
+    + `<button class="chip-btn add" id="col-new">+ New collection</button>`;
+  $$("[data-col]").forEach(b => b.onclick = () => { S.artCol = b.dataset.col; S.artSel = null; renderArt(); });
+  $("#col-new").onclick = async () => {
+    const name = await askText("New collection", ""); if (!name) return;
+    let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
+    while (cols[id]) id += "-2";
+    cols[id] = { name, items: [] }; await saveCols(); S.artCol = id; renderArt();
   };
-  const art = card.querySelector("[data-art]"); if (art) art.onclick = openArtPanel;
-  const save = card.querySelector("[data-save]");
-  if (save) save.onclick = async () => {
-    const body = { fields: {}, secrets: {} };
-    card.querySelectorAll("[data-field]").forEach(i => body.fields[i.dataset.field] = i.value);
-    card.querySelectorAll("[data-secret]").forEach(i => { if (!i.disabled && (i.dataset.plain || i.value)) body.secrets[i.dataset.secret] = i.value; });
-    try { await send("PUT", `/api/sources/${sid}`, body); S.settings = await json("/api/settings"); await loadSources(); flash($(`[data-src="${sid}"] [data-msg]`), "saved"); refreshPreview(); }
-    catch (e) { flash(card.querySelector("[data-msg]"), e.message, "bad"); }
-  };
-  card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
-    const v = card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value;
-    const name = (S.templates.find(x => x.id === b.dataset.add) || {}).name;
-    newDashboard(v === "lib" ? { template: b.dataset.add, name } : { template: b.dataset.add, slot: v });
+  $("#col-actions").hidden = !S.artCol;
+  const sel = S.artSel;
+  $("#art-select").textContent = sel ? "Done" : "Select";
+  $("#art-bulk").hidden = !sel; $("#art-selcount").textContent = sel ? `${sel.size} selected` : "";
+  if (sel) $("#art-bulk").innerHTML = `<option value="">With the selected…</option>` + Object.entries(cols).map(([id, c]) => `<option value="add:${esc(id)}">Add to ${esc(c.name || id)}</option>`).join("")
+    + (S.artCol ? `<option value="out">Take out of ${esc(cols[S.artCol]?.name || S.artCol)}</option>` : "") + `<option value="delete">Delete</option>`;
+  $("#art-hint").textContent = S.artCol ? "Drag to reorder. The X4 plays them in a fixed shuffle unless the dashboard says sequential." : "";
+  const ids = artInView();
+  $("#art-grid").innerHTML = ids.map((id, i) => {
+    const a = arts[id], inCols = Object.entries(cols).filter(([, c]) => (c.items || []).includes(id)).map(([, c]) => c.name);
+    return `<div class="card artitem ${sel?.has(id) ? "picked" : ""}" data-aid="${esc(id)}" draggable="${!!S.artCol && !sel}">
+      <img data-ath="${esc(id)}" alt="" loading="lazy">
+      <div class="art-cap"><b>${esc(short(artTitle(a), 48))}</b>${a.artist ? `<br><span class="muted">${esc(short(a.artist, 40))}</span>` : ""}</div>
+      <div class="art-tags">${inCols.map(n => `<span class="tag">${esc(n)}</span>`).join("")}</div></div>`;
+  }).join("") || `<p class="muted">Nothing here yet: upload a picture or paste a link above.</p>`;
+  ids.forEach(id => artThumb(id, $(`[data-ath="${CSS.escape(id)}"]`)));
+  $$("[data-aid]").forEach(el => {
+    el.onclick = () => {
+      if (S.artSel) { const id = el.dataset.aid; S.artSel.has(id) ? S.artSel.delete(id) : S.artSel.add(id); renderArt(); return; }
+      openArtEditor(el.dataset.aid);
+    };
+    el.ondragstart = e => { S.drag = el.dataset.aid; e.dataTransfer.effectAllowed = "move"; };
+    el.ondragover = e => { if (S.drag) e.preventDefault(); };
+    el.ondrop = async e => {
+      e.preventDefault(); const items = cols[S.artCol]?.items; if (!items || !S.drag || S.drag === el.dataset.aid) return;
+      items.splice(items.indexOf(S.drag), 1); items.splice(items.indexOf(el.dataset.aid), 0, S.drag); S.drag = null;
+      await saveCols(); renderArt();
+    };
   });
 }
-function fieldHtml(f) {
-  if (f.type === "select") return `<div class="field"><label class="f">${esc(f.label)}</label><select data-field="${esc(f.key)}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
-  return `<div class="field"><label class="f">${esc(f.label)}</label><input type="${f.type === "number" ? "number" : "text"}" step="any" data-field="${esc(f.key)}" value="${esc(f.value ?? "")}"></div>`;
-}
-// ------------------------------------------------------------------ art (inside Data sources)
-const ART_W = 772, ART_H = 434;
-async function openArtPanel() { $("#src-main").hidden = true; $("#art-panel").hidden = false; await loadArt(); }
-$("#art-back").onclick = () => loadSources();
-async function loadArt() {
-  const r = await json("/api/art/collections");
-  S.collections = r.collections || {}; S.artLabels = r.labels || {}; S.collectionsLoaded = true;
-  if (!S.col || !S.collections[S.col]) S.col = Object.keys(S.collections)[0] || null;
-  renderCollections();
-}
-async function saveCollections() {
-  await send("PUT", "/api/art/collections", { collections: S.collections });
-  S.artLabels = (await json("/api/art/collections")).labels || {};
-}
-function renderCollections() {
-  $("#col-list").innerHTML = Object.entries(S.collections).map(([id, c]) => `<button class="${id === S.col ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">(${(c.items || []).length})</span></button>`).join("") || `<span class="muted">No collections yet.</span>`;
-  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; renderCollections(); });
-  const c = S.collections[S.col];
-  $("#col-view").hidden = !c;
-  $("#col-title").textContent = c ? `${c.name || S.col}` : "";
-  const items = c?.items || [];
-  $("#col-items").innerHTML = items.map((it, i) => `<div class="card artitem" style="padding:10px"><img data-ai="${i}" alt="" loading="lazy">
-    <div class="help" style="margin-top:6px"><b>${esc(short(it.title || S.artLabels?.[it.ref]?.title || it.name || it.ref, 60))}</b>${(it.artist || S.artLabels?.[it.ref]?.artist) ? "<br>" + esc(short(it.artist || S.artLabels[it.ref].artist, 50)) : ""}</div>
-    <div class="row" style="margin-top:6px"><button class="small" data-mv="${i}:-1" ${i ? "" : "disabled"}>◀</button><button class="small" data-mv="${i}:1" ${i < items.length - 1 ? "" : "disabled"}>▶</button>
-      <span class="grow"></span><button class="small danger" data-rmi="${i}">Remove</button></div></div>`).join("") || `<p class="muted">Empty: upload a picture or paste a link above.</p>`;
-  items.forEach((it, i) => renderArtThumb(it, $(`[data-ai="${i}"]`)));
-  $$("[data-ai]").forEach(b => b.onclick = () => openArtEditor(S.collections[S.col].items[+b.dataset.ai], +b.dataset.ai));
-  $$("[data-rmi]").forEach(b => b.onclick = async () => { items.splice(+b.dataset.rmi, 1); await saveCollections(); renderCollections(); });
-  $$("[data-mv]").forEach(b => b.onclick = async () => { const [i, d] = b.dataset.mv.split(":").map(Number); [items[i], items[i + d]] = [items[i + d], items[i]]; await saveCollections(); renderCollections(); });
-}
-async function renderArtThumb(item, img) {
-  try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}&scale=0.5`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item }) });
+async function saveCols() { S.art.collections = (await send("PUT", "/api/art/collections", { collections: S.art.collections })).collections; }
+async function artThumb(id, img) {
+  if (!img) return;
+  try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}&scale=0.5`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
         img.src = URL.createObjectURL(await r.blob()); }
-  catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; d.onclick = img.onclick; img.replaceWith(d); }
+  catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; img.replaceWith(d); }
 }
-$("#col-new").onclick = async () => {
-  const name = $("#col-new-name").value.trim(); if (!name) return;
-  let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
-  while (S.collections[id]) id += "-2";
-  S.collections[id] = { name, items: [] }; S.col = id; $("#col-new-name").value = "";
-  await saveCollections(); renderCollections();
+$("#art-q").oninput = () => renderArt();
+$("#art-select").onclick = () => { S.artSel = S.artSel ? null : new Set(); renderArt(); };
+$("#art-bulk").onchange = async () => {
+  const v = $("#art-bulk").value, ids = [...(S.artSel || [])]; if (!v || !ids.length) return;
+  if (v === "delete") {
+    if (!(await ask(`Delete ${ids.length} artwork${ids.length === 1 ? "" : "s"}?`, { body: "Uploaded pictures are deleted from the server too.", ok: "Delete", danger: true }))) { renderArt(); return; }
+    for (const id of ids) await json(`/api/art/artworks/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await loadArtLib();
+  } else if (v === "out") {
+    const c = S.art.collections[S.artCol]; c.items = c.items.filter(x => !ids.includes(x)); await saveCols();
+  } else {
+    const c = S.art.collections[v.slice(4)]; c.items = [...c.items, ...ids.filter(x => !c.items.includes(x))]; await saveCols();
+  }
+  S.artSel = null; renderArt();
 };
-$("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = await askText("Rename collection", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
-$("#col-delete").onclick = async () => { if (!S.col || !(await ask(`Delete the collection “${S.collections[S.col].name || S.col}”?`, { ok: "Delete", danger: true }))) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
-// add pictures: one opens in the editor to label and tune; several go straight in
-async function addPictures(refs) {
-  if (!S.col) { tell("No collection", "Make a collection first (left column)."); return; }
-  if (refs.length === 1) { openArtEditor({ ref: refs[0].ref, name: refs[0].name }, null); return; }
-  S.collections[S.col].items.push(...refs.map(r => ({ ref: r.ref })));
-  await saveCollections(); renderCollections();
+$("#col-rename").onclick = async () => { const c = S.art.collections[S.artCol]; if (!c) return; const n = await askText("Rename collection", c.name || S.artCol); if (!n) return; c.name = n; await saveCols(); renderArt(); };
+$("#col-delete").onclick = async () => {
+  const c = S.art.collections[S.artCol];
+  if (!c || !(await ask(`Delete the collection “${c.name || S.artCol}”?`, { body: "Its artworks stay in the library.", ok: "Delete", danger: true }))) return;
+  delete S.art.collections[S.artCol]; S.artCol = ""; await saveCols(); renderArt();
+};
+// adding: one picture opens in the editor; several go straight in
+async function added(ids) {
+  await loadArtLib(); renderArt();
+  if (ids.length === 1) openArtEditor(ids[0]);
 }
 $("#art-upload").onchange = async () => {
   const files = [...$("#art-upload").files]; $("#art-upload").value = ""; if (!files.length) return;
-  const refs = [];
+  const ids = [];
   for (const f of files) {
     const fd = new FormData(); fd.append("file", f);
-    try { refs.push({ ref: (await json("/api/art/upload", { method: "POST", body: fd })).ref, name: f.name }); }
+    try { ids.push((await json(`/api/art/upload?collection=${encodeURIComponent(S.artCol || "")}`, { method: "POST", body: fd })).id); }
     catch (e) { tell(`Couldn't add ${f.name}`, e.message); }
   }
-  if (refs.length) addPictures(refs);
+  if (ids.length) added(ids);
 };
 $("#art-link-go").onclick = async () => {
   const url = $("#art-link").value.trim(); if (!url) return;
   const b = $("#art-link-go"); b.disabled = true; b.textContent = "Downloading…";
-  try { const r = await send("POST", "/api/art/fetch", { url }); $("#art-link").value = ""; addPictures([{ ref: r.ref, name: "" }]); }
+  try { const r = await send("POST", "/api/art/fetch", { url, collection: S.artCol || "" }); $("#art-link").value = ""; added([r.id]); }
   catch (e) { tell("Couldn't download that picture", e.message); }
   b.disabled = false; b.textContent = "Add";
 };
 $("#art-link").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-link-go").click(); });
+
+// ---- the artwork editor: label first, then the picture; ‹ › save and move on
 const SLIDERS = [["brightness", 0.5, 1.6, 0.01], ["contrast", 0.5, 2.0, 0.01], ["gamma", 0.4, 2.2, 0.01], ["sharpness", 0, 3, 0.05]];
+const TONE_DEFAULTS = { brightness: 1.05, contrast: 1.1, gamma: 1.0, sharpness: 1.2, filter: "none", autocontrast: true };
 $("#ae-sliders").innerHTML = SLIDERS.map(([k, mn, mx, st]) => `<div class="slider"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-adj="${k}"><span class="muted" data-val="${k}"></span></div>`).join("");
-function openArtEditor(item, index) {
-  const it = JSON.parse(JSON.stringify(item));
-  S.edit = { i: index, item: it };
-  const adj = Object.assign({ brightness: 1.05, contrast: 1.1, gamma: 1.0, sharpness: 1.2, filter: "none", autocontrast: true }, it.adjust || {});
+function setTones(adj) {
   SLIDERS.forEach(([k]) => { $(`[data-adj=${k}]`).value = adj[k]; $(`[data-val=${k}]`).textContent = (+adj[k]).toFixed(2); });
   $("#ae-filter").value = adj.filter; $("#ae-auto").checked = adj.autocontrast !== false;
+}
+function openArtEditor(id) {
+  const a = S.art.artworks[id]; if (!a) return;
+  const it = JSON.parse(JSON.stringify(a)); it.id = id;
+  S.edit = { id, item: it, list: artInView() };
+  setTones(Object.assign({}, TONE_DEFAULTS, it.adjust || {}));
   $("#ae-dither").value = it.dither || "floyd"; $("#ae-fit").value = it.fit || "contain"; $("#ae-caption").value = it.caption || "auto";
-  $("#ae-t").value = it.title || ""; $("#ae-a").value = it.artist || ""; $("#ae-d").value = it.date || ""; $("#ae-m").value = it.museum || "";
-  $("#ae-title").textContent = index === null ? "New artwork" + (it.name ? ": " + it.name : "") : (it.title || it.name || it.ref);
-  $("#ae-save").textContent = index === null ? `Add to ${S.collections[S.col]?.name || "collection"}` : "Save";
-  $("#ae-save").disabled = !S.col;
-  // clear the previous artwork at once, so it never flashes up while the new one loads
-  $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src"); $("#crop-box").hidden = true;
+  $("#ae-t").value = it.title || ""; $("#ae-a").value = it.artist || ""; $("#ae-d").value = it.year || ""; $("#ae-m").value = it.place || "";
+  $("#ae-t").placeholder = artTitle(a);
+  $("#ae-title").textContent = artTitle(a);
+  const pos = S.edit.list.indexOf(id);
+  $("#ae-pos").textContent = pos >= 0 ? `${pos + 1} of ${S.edit.list.length}` : "";
+  $("#ae-cols").innerHTML = Object.entries(S.art.collections).map(([cid, c]) => `<label><input type="checkbox" data-aecol="${esc(cid)}" ${(c.items || []).includes(id) ? "checked" : ""}> ${esc(c.name || cid)}</label>`).join("") || `<span class="muted">No collections yet.</span>`;
+  $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src");
   $("#ae-status").textContent = "loading…";
-  $("#ae-src").src = `/api/art/source.jpg?ref=${encodeURIComponent(it.ref)}`;
-  // the picture's own label (a sidecar, or its file name) shows as each field's placeholder
-  json(`/api/art/label?ref=${encodeURIComponent(it.ref)}`).then(m => {
-    if (S.edit?.item !== it) return;
-    $("#ae-t").placeholder = m.title || "Title"; $("#ae-a").placeholder = m.artist || "Artist";
-    $("#ae-d").placeholder = m.date || "Date"; $("#ae-m").placeholder = m.museum || "Where it is (museum, city)";
-  }).catch(() => {});
+  $("#ae-src").src = `/api/art/source.jpg?id=${encodeURIComponent(id)}`;
   $("#ae-src").onload = drawCrop;
   $("#modal").classList.add("open");
   aePreview(true);
@@ -1307,49 +1269,209 @@ function aeCollect() {
   it.adjust = { filter: $("#ae-filter").value, autocontrast: $("#ae-auto").checked };
   SLIDERS.forEach(([k]) => { it.adjust[k] = +$(`[data-adj=${k}]`).value; $(`[data-val=${k}]`).textContent = it.adjust[k].toFixed(2); });
   it.dither = $("#ae-dither").value; it.fit = $("#ae-fit").value; it.caption = $("#ae-caption").value;
-  for (const [k, sel] of [["title", "#ae-t"], ["artist", "#ae-a"], ["date", "#ae-d"], ["museum", "#ae-m"]]) { const v = $(sel).value.trim(); if (v) it[k] = v; else delete it[k]; }
+  for (const [k, sel] of [["title", "#ae-t"], ["artist", "#ae-a"], ["year", "#ae-d"], ["place", "#ae-m"]]) { const v = $(sel).value.trim(); if (v) it[k] = v; else delete it[k]; }
   return it;
 }
-let aeTimer = null;
-let aeSeq = 0;
+let aeTimer = null, aeSeq = 0;
 function aePreview(now) {
   clearTimeout(aeTimer);
   const seq = ++aeSeq, edit = S.edit;
   aeTimer = setTimeout(async () => {
     $("#ae-status").textContent = "rendering…";
-    try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item: aeCollect() }) });
+    try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artwork: aeCollect() }) });
           const url = URL.createObjectURL(await r.blob());
-          if (seq !== aeSeq || edit !== S.edit) return;  // a newer render, or another artwork, came first
+          if (seq !== aeSeq || edit !== S.edit) return;
           $("#ae-preview").src = url; $("#ae-status").textContent = ""; }
     catch (e) { if (seq === aeSeq) $("#ae-status").textContent = e.message; }
   }, now === true ? 0 : 350);
 }
-$$("#modal select, #modal input").forEach(el => el.addEventListener("input", () => aePreview()));
+$$("#modal select, #modal input:not([data-aecol])").forEach(el => el.addEventListener("input", () => aePreview()));
+async function aeSave() {
+  const it = aeCollect(), id = S.edit.id;
+  const body = Object.fromEntries(Object.entries(it).filter(([k]) => !["id", "file"].includes(k)));
+  S.art.artworks[id] = (await send("PUT", `/api/art/artworks/${encodeURIComponent(id)}`, body)).artwork;
+  let changed = false;
+  $$("[data-aecol]").forEach(cb => {
+    const c = S.art.collections[cb.dataset.aecol], has = c.items.includes(id);
+    if (cb.checked && !has) { c.items.push(id); changed = true; }
+    if (!cb.checked && has) { c.items = c.items.filter(x => x !== id); changed = true; }
+  });
+  if (changed) await saveCols();
+}
+async function aeStep(d) {
+  const list = S.edit.list, i = list.indexOf(S.edit.id);
+  await aeSave();
+  const next = list[(i + d + list.length) % list.length];
+  if (next) openArtEditor(next);
+  renderArt();
+}
+$("#ae-prev").onclick = () => aeStep(-1);
+$("#ae-next").onclick = () => aeStep(1);
+document.addEventListener("keydown", e => {
+  if (!$("#modal").classList.contains("open") || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || "")) return;
+  if (e.key === "ArrowLeft") aeStep(-1); if (e.key === "ArrowRight") aeStep(1); if (e.key === "Escape") $("#modal").classList.remove("open");
+});
 $("#ae-cancel").onclick = () => $("#modal").classList.remove("open");
-$("#ae-save").onclick = async () => {
-  const it = aeCollect(), items = S.collections[S.col].items;
-  if (S.edit.i === null) items.push(it); else items[S.edit.i] = it;
-  await saveCollections(); $("#modal").classList.remove("open"); renderCollections();
+$("#ae-save").onclick = async () => { await aeSave(); $("#modal").classList.remove("open"); renderArt(); };
+$("#ae-delete").onclick = async () => {
+  if (!(await ask(`Delete “${artTitle(S.art.artworks[S.edit.id])}”?`, { body: "It leaves every collection; an uploaded picture is deleted from the server.", ok: "Delete", danger: true }))) return;
+  await json(`/api/art/artworks/${encodeURIComponent(S.edit.id)}`, { method: "DELETE" });
+  $("#modal").classList.remove("open"); await loadArtLib(); renderArt();
 };
+$("#ae-tone-reset").onclick = () => { setTones(TONE_DEFAULTS); aePreview(); };
 $("#ae-rot-l").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 270) % 360; aePreview(); };
 $("#ae-rot-r").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 90) % 360; aePreview(); };
 $("#ae-crop-reset").onclick = () => { delete S.edit.item.crop; drawCrop(); aePreview(); };
+$("#ae-fitx4").onclick = () => {
+  // the largest box of the X4's shape (as held) centred on the picture
+  const img = $("#ae-src"), portrait = (S.settings?.device?.orientation || "landscape").startsWith("portrait");
+  const want = portrait ? 480 / 800 : ART_W / ART_H, have = img.naturalWidth / img.naturalHeight;
+  let w = 1, h = 1; if (have > want) w = want / have; else h = have / want;
+  S.edit.item.crop = [(1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2].map(v => +v.toFixed(4)); drawCrop(); aePreview();
+};
+// The crop box is always there (the whole picture until you move it). Only its corners and
+// its inside take the pointer, so a finger anywhere else on the picture still scrolls the page.
 function drawCrop() {
-  const box = $("#crop-box"), c = S.edit?.item.crop, img = $("#ae-src");
-  if (!c) { box.hidden = true; return; }
-  box.hidden = false;
-  Object.assign(box.style, { left: c[0] * img.clientWidth + "px", top: c[1] * img.clientHeight + "px", width: (c[2] - c[0]) * img.clientWidth + "px", height: (c[3] - c[1]) * img.clientHeight + "px" });
+  const box = $("#crop-box"), img = $("#ae-src"), c = S.edit?.item.crop || [0, 0, 1, 1];
+  const W = img.clientWidth, H = img.clientHeight;
+  Object.assign(box.style, { left: c[0] * W + "px", top: c[1] * H + "px", width: (c[2] - c[0]) * W + "px", height: (c[3] - c[1]) * H + "px" });
+  // shade only what's cut away, inside the picture
+  $("#crop-shade").style.clipPath = `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${c[0] * W}px ${c[1] * H}px, ${c[0] * W}px ${c[3] * H}px, ${c[2] * W}px ${c[3] * H}px, ${c[2] * W}px ${c[1] * H}px, ${c[0] * W}px ${c[1] * H}px)`;
+  Object.assign($("#crop-shade").style, { width: W + "px", height: H + "px" });
 }
 (() => {
-  const wrap = $("#crop-wrap"); let start = null;
-  const pos = e => { const r = $("#ae-src").getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
-  wrap.addEventListener("dragstart", e => e.preventDefault());
-  wrap.addEventListener("pointerdown", e => { e.preventDefault(); start = pos(e); wrap.setPointerCapture(e.pointerId); });
-  wrap.addEventListener("pointermove", e => { if (!start) return; const p = pos(e);
-    S.edit.item.crop = [Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1])].map(v => +v.toFixed(4)); drawCrop(); });
-  wrap.addEventListener("pointerup", () => { if (!start) return; start = null; const c = S.edit.item.crop;
-    if (c && (c[2] - c[0] < 0.03 || c[3] - c[1] < 0.03)) delete S.edit.item.crop; drawCrop(); aePreview(); });
+  const box = $("#crop-box"); let drag = null;
+  const pt = e => { const r = $("#ae-src").getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  const clamp = v => Math.min(1, Math.max(0, v));
+  box.addEventListener("pointerdown", e => {
+    e.preventDefault(); e.stopPropagation();
+    drag = { h: e.target.dataset.h || "move", start: pt(e), crop: [...(S.edit.item.crop || [0, 0, 1, 1])] };
+    box.setPointerCapture(e.pointerId);
+  });
+  box.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const [x, y] = pt(e), [dx, dy] = [x - drag.start[0], y - drag.start[1]], c = [...drag.crop], min = 0.05;
+    if (drag.h === "move") {
+      const w = c[2] - c[0], h = c[3] - c[1];
+      c[0] = clamp(Math.min(c[0] + dx, 1 - w)); c[1] = clamp(Math.min(c[1] + dy, 1 - h)); c[2] = c[0] + w; c[3] = c[1] + h;
+    } else {
+      if (drag.h.includes("w")) c[0] = clamp(Math.min(c[0] + dx, c[2] - min));
+      if (drag.h.includes("e")) c[2] = clamp(Math.max(c[2] + dx, c[0] + min));
+      if (drag.h.includes("n")) c[1] = clamp(Math.min(c[1] + dy, c[3] - min));
+      if (drag.h.includes("s")) c[3] = clamp(Math.max(c[3] + dy, c[1] + min));
+    }
+    S.edit.item.crop = c.map(v => +v.toFixed(4)); drawCrop();
+  });
+  box.addEventListener("pointerup", () => {
+    if (!drag) return; drag = null;
+    const c = S.edit.item.crop; if (c && c[0] <= 0.001 && c[1] <= 0.001 && c[2] >= 0.999 && c[3] >= 0.999) delete S.edit.item.crop;
+    aePreview();
+  });
+  window.addEventListener("resize", () => { if ($("#modal").classList.contains("open")) drawCrop(); });
 })();
+
+// ------------------------------------------------------------------ highlights: lists of rules
+const KINDS = [["books", "Books"], ["articles", "Articles"], ["tweets", "Tweets"], ["podcasts", "Podcasts"], ["supplementals", "Supplementals"]];
+async function openHighlights() {
+  const r = await json("/api/highlight-lists");
+  S.lists = r.lists; S.hlBooks = r.books; S.hlTags = r.tags;
+  if (!S.list || !S.lists[S.list]) S.list = Object.keys(S.lists)[0] || null;
+  renderLists();
+}
+function renderLists() {
+  $("#list-chips").innerHTML = Object.entries(S.lists).map(([id, l]) => `<button class="chip-btn ${id === S.list ? "on" : ""}" data-list="${esc(id)}">${esc(l.name || id)}</button>`).join("")
+    + `<button class="chip-btn add" id="list-new">+ New list</button>`;
+  $$("[data-list]").forEach(b => b.onclick = () => { S.list = b.dataset.list; renderLists(); });
+  $("#list-new").onclick = async () => {
+    const name = await askText("New highlight list", ""); if (!name) return;
+    let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "list";
+    while (S.lists[id]) id += "-2";
+    S.lists[id] = { name, source: "favorites", min_words: 6 }; S.list = id; renderLists();
+  };
+  const l = S.list ? S.lists[S.list] : null;
+  $("#list-delete").hidden = !l || Object.keys(S.lists).length < 2;
+  if (!l) { $("#list-form").innerHTML = ""; $("#hl-grid").innerHTML = ""; return; }
+  const bookOpts = S.hlBooks.map(b => `<option value="${esc(b.title)}">${esc(b.author)}</option>`).join("");
+  const chips = (k) => (l[k] || []).map((v, i) => `<span class="tag">${esc(v)}<button data-rm="${k}:${i}" title="Remove">✕</button></span>`).join("");
+  $("#list-form").innerHTML = `
+    <div class="grid2">
+      <div class="field"><label class="f">Name</label><input type="text" data-l="name" value="${esc(l.name || "")}"></div>
+      <div class="field"><label class="f">From</label><select data-l="source"><option value="favorites" ${l.source !== "all" ? "selected" : ""}>Favourites</option><option value="all" ${l.source === "all" ? "selected" : ""}>All highlights</option></select></div>
+    </div>
+    <div class="field"><label class="f">Kinds <span class="muted">none ticked: all</span></label><div class="wchips">${KINDS.map(([k, n]) => `<label><input type="checkbox" data-kind="${k}" ${(l.categories || []).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}</div></div>
+    <div class="grid2">
+      <div class="field"><label class="f">Shortest</label><div class="inline"><input type="number" min="0" data-l="min_words" value="${esc(l.min_words ?? 6)}"><span class="muted" style="flex:0">words</span></div></div>
+      <div class="field"><label class="f">Longest <span class="muted">0: any</span></label><div class="inline"><input type="number" min="0" data-l="max_words" value="${esc(l.max_words ?? 0)}"><span class="muted" style="flex:0">words</span></div></div>
+    </div>
+    <datalist id="dl-books">${bookOpts}</datalist><datalist id="dl-authors">${[...new Set(S.hlBooks.map(b => b.author).filter(Boolean))].map(a => `<option value="${esc(a)}">`).join("")}</datalist>
+    <datalist id="dl-tags">${S.hlTags.map(t => `<option value="${esc(t)}">`).join("")}</datalist>
+    ${[["books", "Only these books", "dl-books"], ["exclude_books", "Never these books", "dl-books"], ["authors", "Only these authors", "dl-authors"], ["tags", "Only highlights tagged in Readwise", "dl-tags"]].map(([k, label, dl]) =>
+      `<div class="field"><label class="f">${label}</label><div class="tags-in">${chips(k)}<input type="text" list="${dl}" data-add="${k}" placeholder="Add…"></div></div>`).join("")}`;
+  $$("#list-form [data-l]").forEach(i => i.oninput = () => { const k = i.dataset.l; l[k] = i.type === "number" ? +i.value : i.value; listChanged(); });
+  $$("#list-form [data-kind]").forEach(i => i.onchange = () => { l.categories = $$("#list-form [data-kind]").filter(c => c.checked).map(c => c.dataset.kind); listChanged(); });
+  $$("#list-form [data-add]").forEach(i => i.onchange = () => { const k = i.dataset.add, v = i.value.trim(); if (!v) return; l[k] = [...(l[k] || []), v]; renderLists(); listChanged(); });
+  $$("#list-form [data-rm]").forEach(b => b.onclick = () => { const [k, n] = b.dataset.rm.split(":"); l[k].splice(+n, 1); renderLists(); listChanged(); });
+  loadHighlights();
+}
+function listChanged() { $("#list-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.lt); S.lt = setTimeout(loadHighlights, 600); }
+$("#list-save").onclick = async () => {
+  try { S.lists = (await send("PUT", "/api/highlight-lists", { lists: S.lists })).lists; flash($("#list-msg"), "saved"); renderLists(); setTimeout(loadSummary, 4000); }
+  catch (e) { flash($("#list-msg"), e.message, "bad"); }
+};
+$("#list-delete").onclick = async () => {
+  if (!(await ask(`Delete the list “${S.lists[S.list].name || S.list}”?`, { ok: "Delete", danger: true }))) return;
+  delete S.lists[S.list]; S.list = null; $("#list-save").click();
+};
+async function loadHighlights() {
+  const l = S.lists?.[S.list]; if (!l) return;
+  const grid = $("#hl-grid"), want = S.list;
+  grid.innerHTML = `<p class="muted">Loading…</p>`;
+  let r;
+  try { r = await json(`/api/highlights?rules=${encodeURIComponent(JSON.stringify(l))}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  if (S.list !== want) return;
+  const showHidden = $("#hl-show-hidden").checked, showOut = $("#hl-show-out").checked;
+  const items = r.items.filter(h => h.left_out ? showOut : (showHidden || !h.hidden));
+  $("#hl-count").textContent = `${r.count} highlights` + (r.hidden_here ? ` · ${r.hidden_here} hidden` : "") + (r.left_out ? ` · ${r.left_out} left out` : "");
+  grid.innerHTML = items.slice(0, 300).map(h => h.left_out
+    ? `<div class="hl out"><q>${esc(h.text) || "<i>(nothing to read)</i>"}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
+      <div><span class="tag warn">${esc(h.left_out)}</span></div></div>`
+    : `<div class="hl ${h.hidden ? "hidden" : ""}" data-hl="${esc(h.id)}">
+      <q>${esc(h.text)}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
+      <div class="help">${h.words} words${h.category ? " · " + esc(h.category) : ""}${h.hidden ? ' · <span class="tag">hidden</span>' : ""}</div></div>`).join("")
+    + (items.length > 300 ? `<p class="muted">…and ${items.length - 300} more.</p>` : "")
+    || `<p class="muted">Nothing matches these rules.</p>`;
+  $$("[data-hl]").forEach(el => el.onclick = async () => {
+    const hidden = !el.classList.contains("hidden");
+    el.classList.toggle("hidden", hidden);
+    await send("PUT", `/api/highlights/${encodeURIComponent(el.dataset.hl)}`, { hidden });
+    clearTimeout(S.hlt); S.hlt = setTimeout(() => { loadHighlights(); setTimeout(loadSummary, 4000); }, 900);
+  });
+}
+$("#hl-show-hidden").onchange = loadHighlights;
+$("#hl-show-out").onchange = loadHighlights;
+
+// ------------------------------------------------------------------ connections
+async function openConnections() {
+  const r = await json("/api/secrets");
+  const by = Object.fromEntries(r.secrets.map(x => [x.name, x]));
+  $$("[data-secret]").forEach(i => {
+    const x = by[i.dataset.secret] || {};
+    i.value = x.secret ? "" : (x.value || "");
+    i.placeholder = x.secret ? (x.set ? `set (${x.preview})` + (x.from_env ? " by environment variable" : "") : "not set") : (i.placeholder || "");
+    i.disabled = !!x.from_env;
+  });
+  $("#device-token").value = r.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
+  $("#immich-check").textContent = "";
+  if (by.immich_url?.value && by.immich_key?.set) json("/api/immich/albums").then(a => {
+    $("#immich-check").innerHTML = a.error ? `<span class="tag bad">${esc(a.error)}</span>` : `<span class="tag good">connected · ${a.albums.length} albums</span>`;
+  }).catch(() => {});
+}
+$("#conn-save").onclick = async () => {
+  const body = {};
+  $$("[data-secret]").forEach(i => { if (!i.disabled && (i.value || i.type === "text")) body[i.dataset.secret] = i.value.trim(); });
+  try { await send("PUT", "/api/secrets", body); flash($("#conn-msg"), "saved"); S.templates = null; openConnections(); }
+  catch (e) { flash($("#conn-msg"), e.message, "bad"); }
+};
 
 // ------------------------------------------------------------------ device
 async function loadDevice() {
@@ -1360,9 +1482,7 @@ async function loadDevice() {
   $("#s-syncs").value = (d.sync_times || []).map(hmStr).join(", "); $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
   renderTimeline();
-  const sec = await json("/api/secrets");
-  $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
-    const t = S.status.device || {};
+  const t = S.status.device || {};
   const rows = [["Last sync", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"],
     ["Next sync", S.status.next_sync ? fmtDayTime(new Date(S.status.next_sync * 1000)) : "–"],
     ["Battery", t.battery !== undefined ? `${t.battery}%` + (t.mv ? ` · ${t.mv} mV` : "") + batteryLeft(t.battery_history || []) : "–"],
@@ -1387,11 +1507,11 @@ function tlMeaning(b) {
   if (!ds.length) return "Add a dashboard.";
   if (ds.length === 1) {
     const d = dashInfo(ds[0]);
-    if (!d?.rotates) return `${dashName(ds[0])} stays on screen all block (it always shows its latest).`;
-    return (b.stay || []).includes(ds[0]) ? `${dashName(ds[0])} stays on screen, where you left it on the X4.`
-      : `${dashName(ds[0])} stays on screen and moves on to its next screen every ${tlMin(b, ds[0])} min.`;
+    if (!d?.rotates) return `On screen all block, always up to date.`;
+    return (b.stay || []).includes(ds[0]) ? `On screen all block, where you left it on the X4.`
+      : `On screen all block, moving on to its next screen every ${tlMin(b, ds[0])} min.`;
   }
-  return `They take turns: each stays on screen for its minutes, then the next one comes on (${ds.reduce((n, id) => n + tlMin(b, id), 0)} min for a full round).`;
+  return `They take turns, each for its minutes (a round is ${ds.reduce((n, id) => n + tlMin(b, id), 0)} min).`;
 }
 function renderTimeline() {
   const blocks = S.settings.timeline || [];
@@ -1404,13 +1524,13 @@ function renderTimeline() {
         <span class="grow"></span>
         <button class="small" data-mvb="${i}:-1" title="Move up (where blocks overlap, the upper one wins)" ${i ? "" : "disabled"}>▲</button>
         <button class="small" data-mvb="${i}:1" title="Move down" ${i < n - 1 ? "" : "disabled"}>▼</button>
-        <button class="small" data-dupb="${i}" title="Duplicate this block">Duplicate</button>
+        <button class="small" data-dupb="${i}">Duplicate</button>
         <button class="small danger" data-rmb="${i}" title="Remove this block">✕</button>
       </div>
       <div class="tl-dashes">${(b.dashboards || []).map((id, j) => {
         const rot = dashInfo(id)?.rotates, stays = (b.stay || []).includes(id);
         const mode = rot ? `<button class="tl-mode${stays ? "" : " on"}" data-mode="${i}:${j}" title="${stays ? "Stays where you left it on the X4. Click to move it on each turn." : "Moves on to its next screen each turn. Click to leave it where it is."}">${stays ? "stays" : "moves on"}</button>` : "";
-        return `<span class="chip"><a href="#" data-tl-open="${esc(id)}" title="Open its settings">${esc(dashName(id))}</a>
+        return `<span class="chip"><span class="kdot k-${esc(dashInfo(id)?.color || "slate")}"></span><a href="#" data-tl-open="${esc(id)}">${esc(dashName(id))}</a>
           <input type="number" class="tl-min" min="1" max="1440" data-min="${i}:${j}" value="${tlMin(b, id)}" title="Minutes on screen each turn"><span class="muted">min</span>${mode}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`; }).join("")}
         <select data-addd="${i}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">+ dashboard</option>${all.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
       <div class="help" data-mean="${i}">${esc(tlMeaning(b))}</div></div>`).join("")
@@ -1419,7 +1539,7 @@ function renderTimeline() {
   $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); const b = S.settings.timeline[+sel.dataset.addd];
     if (sel.value && !b.dashboards.includes(sel.value)) { b.dashboards.push(sel.value); if (dashInfo(sel.value)?.rotates === "daily") b.stay.push(sel.value); } renderTimeline(); });
   $$("[data-tl-open]").forEach(a => a.onclick = async e => {
-    e.preventDefault(); showTab("dashboards"); await selectView("lib"); await openPane(a.dataset.tlOpen); renderLibrary();
+    e.preventDefault(); showTab("dashboards"); await openPane(a.dataset.tlOpen);
   });
   $$("[data-mode]").forEach(btn => btn.onclick = () => { collectTimeline(); const [i, j] = btn.dataset.mode.split(":").map(Number), b = S.settings.timeline[i], id = b.dashboards[j];
     b.stay = b.stay.includes(id) ? b.stay.filter(x => x !== id) : [...b.stay, id]; renderTimeline(); });
@@ -1458,7 +1578,11 @@ function drawTimelineBar() {
   });
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
   const syncs = syncList($("#s-syncs").value);
-  $("#tl-bar").innerHTML = segs.map(([a, len, label, i]) => `<div class="tl-seg" style="left:${a / 14.4}%;width:${len / 14.4}%;background:color-mix(in srgb, var(--accent) ${32 - (i % 3) * 9}%, var(--panel))" title="${esc(label)}">${esc(label)}</div>`).join("")
+  // each block striped in its dashboards' colours, each as wide as its share of a round
+  const stripes = b => { const ds = b.dashboards, tot = ds.reduce((n, id) => n + tlMin(b, id), 0); let at = 0;
+    return "linear-gradient(90deg," + ds.map(id => { const c = `color-mix(in srgb, var(--k-${dashInfo(id)?.color || "slate"}) 38%, var(--panel))`, a0 = at; at += tlMin(b, id) / tot * 100;
+      return `${c} ${a0}%, ${c} ${at}%`; }).join(",") + ")"; };
+  $("#tl-bar").innerHTML = segs.map(([a, len, label, i]) => `<div class="tl-seg" style="left:${a / 14.4}%;width:${len / 14.4}%;background:${stripes(blocks[i])}" title="${esc(label)}">${esc(label)}</div>`).join("")
     + syncs.map(t => `<div class="tl-sync" style="left:${hm(t) / 14.4}%" title="sync ${hmStr(t)}"></div>`).join("")
     + `<div class="tl-now" style="left:${nowM / 14.4}%"></div>`;
   const ns = S.status.now_showing || {};
@@ -1497,7 +1621,7 @@ function drawBattery(h) {
 $("#new-token").onclick = async () => {
   if (!(await ask("Generate a new device token?", { body: "The X4 will need it: open its menu → WiFi setup.", ok: "Generate" }))) return;
   const t = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("");
-  await send("PUT", "/api/secrets", { device_token: t }); loadDevice();
+  await send("PUT", "/api/secrets", { device_token: t }); openConnections();
 };
 $("#fw-check").onclick = async () => {
   $("#fw-latest").textContent = "Checking…";

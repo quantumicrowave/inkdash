@@ -8,22 +8,27 @@ Server-rendered dashboards for the **Xteink X4**: your Readwise highlights, your
 
 ## What's in the box
 
-The web UI is built around one distinction: **templates** come with inkdash, **dashboards** are what you put on the X4.
+The web UI shows the X4 on the left, with the dashboard you're looking at, and five tabs on the right:
 
-- **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers one of your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in what it asks for (an art collection, where highlights come from, how many days of weather) and its name. It follows the X4's orientation too, with the template's portrait layout when there is one. Change its layout and it becomes **your own**: a different arrangement, or something static like the date. The **Library** holds those. A template dashboard left as it is lives on its button (or the timeline) only. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
-- **Data sources:** one card each for Weather, Readwise and Art, with its settings and key, its widgets and its templates. Art's collections open from the Art card.
-- **Settings:** display (orientation, the gray tones), the sync times, the button hold, and the **day timeline**.
-- **Device:** firmware updates, the X4's last report (battery and days left, SD card, next sync) and its wake log, and the server URL and token it connects with.
+- **Dashboards:** every dashboard, coloured by kind, with its front button and whether the timeline shows it all day. *New dashboard* opens a gallery of templates, each previewed full size on the X4 picture. A dashboard made from a template **follows it**: you fill in what it asks for (a collection, a highlight list, a place, an Immich album), its name and its front button. Change its layout in the YAML and it becomes **your own**. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
+- **Art:** one pool of artworks and the collections that play them (section 5).
+- **Highlights:** your highlight lists and what each lets through (section 6).
+- **X4:** the day timeline, the sync times, the display, firmware updates, the X4's last report and its wake log.
+- **Connections:** the Readwise token, the Immich address and key, and the server URL and device token the X4 connects with.
 
-The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the server's logs (with a download), and an about window.
+The ☰ menu in the corner has *Refetch all data*, 12 or 24-hour time, the light / dark theme, the server's logs (with a download), and an about window.
 
 | Template | Shows | Side buttons |
 |---|---|---|
+| Day at a glance | The date, today's weather, a highlight and your reading streak on one screen | none |
 | Weather | For the place and units set on the dashboard: now, today's range, wind, sunset, an hourly strip with rain, the next days, **what to wear** and **umbrella yes/maybe/no** (Open-Meteo, no key). Drawn ahead every two hours, so the strip moves on between syncs | ◀ ▶ the next days (3 by default) |
-| Readwise Highlights | One highlight, large, from your **favourites** or **all** of them, optionally only some kinds (books, articles, tweets, podcasts, supplementals) and lengths; images, links, stray words and duplicates are left out | Hide this highlight for good, ▶ the next |
+| Sky | Sunrise and sunset, the day's length and how it changes, golden hour, the moon's phase and the next full or new moon, and the next solstice or equinox; worked out on the server, no network | none |
+| Air and pollen | The European air quality index with PM2.5, PM10 and ozone, and today's pollen levels (Open-Meteo, no key; pollen is Europe only) | none |
+| Readwise Highlights | One highlight, large, from a highlight list; images, links, stray words and duplicates are left out | Hide this highlight for good, ▶ the next |
 | Readwise Daily Review | Today's **Daily Review**, in Readwise's order | ◀ ▶, and past the last one a *Review complete* screen marks the review done in Readwise |
 | Readwise Books | Your last Readwise Books session (time, progress, words read and pace, what you highlighted) over a heatmap of your reading with your streak up to yesterday | ◀ ▶ earlier sessions |
-| Art | One artwork from a collection of your own pictures, tuned per artwork, with its label | ◀ ▶ the collection |
+| Art | One artwork from a collection, tuned per artwork, with its label | ◀ ▶ the collection |
+| Immich album | Photos from an album on your Immich server, with their date and place | ◀ ▶ the album |
 
 While the X4 is awake, small icons by its side buttons say what they do on that screen; asleep, the screen is just the dashboard.
 
@@ -45,16 +50,17 @@ Or build on the server itself: `docker compose -f deploy/docker-compose.yml up -
 Everything lives in `/mnt/user/appdata/inkdash`:
 
 ```
-settings.yaml       device, buttons, timeline, location    (Settings and Data sources tabs)
-dashboards/*.yaml   one file per dashboard                 (Dashboards tab)
-art/                collections.yaml, uploads/, examples/  (Data sources → Art)
-secrets.yaml        tokens                                 (Data sources tab)
-firmware/           firmware offered to the X4 over WiFi
-data/               caches, Readwise mirrors, hidden highlights, backups of every save
+settings.yaml        device, buttons, timeline               (X4 tab)
+dashboards/*.yaml    one file per dashboard                  (Dashboards tab)
+art/                 library.yaml, uploads/, examples/       (Art tab)
+highlight-lists.yaml the highlight lists                     (Highlights tab)
+secrets.yaml         tokens and keys                         (Connections tab)
+firmware/            firmware offered to the X4 over WiFi
+data/                caches, Readwise mirrors, hidden highlights, backups of every save
 ```
 
 
-Open `http://<unraid-ip>:8080`. On **Data sources**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the day timeline on **Settings**, and you're done. The time zone is the container's `TZ` variable (the Unraid template sets it; UTC without one).
+Open `http://<unraid-ip>:8080`. On **Connections**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the day timeline on the **X4** tab, and you're done. The time zone is the container's `TZ` variable (the Unraid template sets it; UTC without one).
 
 ### SWAG
 
@@ -67,9 +73,9 @@ The X4 needs a **microSD card** (any size; it uses a folder named `inkdash`). Ev
 
 Flash once over USB. Take `inkdash-x4-<version>.bin` from the newest [firmware release](https://github.com/quantumicrowave/inkdash/releases), open a web flasher (`https://xteink.dve.al` or `https://crosspointreader.com/#flash-tools`) and choose *Custom .bin*. Or build it yourself: `cd firmware && ./scripts/get_sdk.sh && pio run -t upload`. Back up the stock firmware first if you might want it again: `esptool.py --chip esp32c3 read_flash 0x0 0x1000000 x4-stock.bin`.
 
-On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Device** tab. Best is the LAN device port, `http://<server LAN IP>:8081` (see above). The address you open the web UI at works too (including `https://` behind SWAG), just slower; if you type `http://` and the server redirects to https, the X4 switches over by itself. The menu's *Web UI* QR code always points at where you open the web UI, whichever address the X4 uses.
+On first boot the X4 shows two QR codes: scan the first to join its **inkdash-setup** WiFi, the second to open the setup page. Pick your WiFi there and enter the server URL and device token from the **Connections** tab. Best is the LAN device port, `http://<server LAN IP>:8081` (see above). The address you open the web UI at works too (including `https://` behind SWAG), just slower; if you type `http://` and the server redirects to https, the X4 switches over by itself. The menu's *Web UI* QR code always points at where you open the web UI, whichever address the X4 uses.
 
-After that, updates come over WiFi: on the X4, open the menu → *Firmware* (it asks the server to fetch the newest release, then installs it), or on the Device tab use *Check GitHub → Download and offer to the X4* (or tick *automatically*) and the X4 installs it at its next sync with at least 30 % battery. What changed in each version is in the [changelog](CHANGELOG.md).
+After that, updates come over WiFi: on the X4, open the menu → *Firmware* (it asks the server to fetch the newest release, then installs it), or on the X4 tab use *Check GitHub → Download and offer to the X4* (or tick *automatically*) and the X4 installs it at its next sync with at least 30 % battery. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ### Buttons and the status corner
 
@@ -82,7 +88,7 @@ The top-right corner of the screen, as you hold it, shows the X4's state with an
 | WiFi | Awake and connected (after *Sync now*, for instance) |
 | ! | What you pressed for isn't there: a frame not on the card yet, or an empty button |
 
-Working without WiFi is normal, so nothing marks it. When a sync goes wrong, the menu's *Sync now* and the Device tab's wake log say what happened.
+Working without WiFi is normal, so nothing marks it. When a sync goes wrong, the menu's *Sync now* and the X4 tab's wake log say what happened.
 
 The corner changes by itself, in that corner only: waking up shows the eye and the side-button icons at once, and going back to sleep the moon, without redrawing the screen. Where the icons sat on gray (a portrait artwork, say), the X4 redraws the screen once as it goes to sleep.
 
@@ -95,7 +101,7 @@ The corner changes by itself, in that corner only: waking up shows the eye and t
 
 While you browse, every press shows a quick black-and-white frame (dithered, a fast refresh). The 4 grays come when the X4 goes back to sleep, after 45 s without a press, and on the timed wakes that follow the timeline.
 
-What you pick on the X4 stays for the **button hold** (5 min by default, Settings tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Readwise Highlights dashboard's settings in the web UI list it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the Device tab.
+What you pick on the X4 stays for the **button hold** (5 min by default, X4 tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Highlights tab lists it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the X4 tab.
 
 **The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was, when the next is, and the sync times). *Orientation* is saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
 
@@ -105,7 +111,7 @@ Under the preview, *4 grays* / *Quick black & white* switches between the dashbo
 
 ## 3. The day timeline and syncs
 
-The **day timeline** (Settings tab) is the one place that decides what the X4 shows by itself. It's a list of blocks, each with a time span and a group of dashboards, each dashboard with its own minutes on screen (15 unless you change it):
+The **day timeline** (X4 tab) is the one place that decides what the X4 shows by itself. It's a list of blocks, each with a time span and a group of dashboards, each dashboard with its own minutes on screen (15 unless you change it):
 
 ```yaml
 timeline:
@@ -115,7 +121,7 @@ timeline:
 
 Inside a block its dashboards take turns: each stays on screen for its minutes, then the next one comes on. Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays** (`stay:`): then it shows the item you left it at on the X4, and only you move it on. Alone in a block, a dashboard stays on screen and its minutes are how often it moves on to its next item. The Daily Review stays unless you change it, and starts from its first highlight each morning. A dashboard that moves on still keeps what you picked until its next turn. Weather and Readwise Books always show their latest. A block whose `to` equals its `from` lasts all day; where blocks overlap the upper one wins (▲ ▼ reorder them, *Duplicate* copies one); outside every block the screen stays as it is. Under each block a line says what its timers do. A dashboard on the timeline doesn't need a front button, and its name opens it. The bar under the blocks shows the day, the sync times and now.
 
-The X4 **syncs** at the times on the Settings tab (`06:00, 12:00, 18:00` by default): new data, a new forecast, the morning's Daily Review. Between syncs it follows the plan from its card, the weather drawn ahead every two hours and "today" turning into "yesterday" at midnight. *Sync now* in its menu fetches at once. A failed sync is retried after 15 minutes, then 30, 60…, never later than the next sync time. When the battery runs flat it makes one last short connection so the web UI says *battery empty, charge it*.
+The X4 **syncs** at the times on the X4 tab (`06:00, 12:00, 18:00` by default): new data, a new forecast, the morning's Daily Review. Between syncs it follows the plan from its card, the weather drawn ahead every two hours and "today" turning into "yesterday" at midnight. *Sync now* in its menu fetches at once. A failed sync is retried after 15 minutes, then 30, 60…, never later than the next sync time. When the battery runs flat it makes one last short connection so the web UI says *battery empty, charge it*.
 
 ## 4. Dashboard files
 
@@ -136,32 +142,31 @@ A dashboard made from a template is short; the layout comes from the template:
 
 ```yaml
 template: highlights
-name: Morning review
-variables: {source: review}
+name: Favourites
+variables: {list: favourites}
 ```
 
-Widgets: `header` (day, date, battery), `text`, `divider`, `weather`, `readwise_highlight`, `reading_session`, `reading_streak`, `art`; the editor's reference lists their options. The side buttons do what the first widget with items does (the table above). Click a dashed widget area in the preview to jump to its YAML. Every save keeps a backup in `data/backups/`. The top 28 px stay clear for the status corner and the side-button icons.
+Widgets: `header` (day, date, battery), `text`, `divider`, `weather`, `readwise_highlight`, `reading_session`, `reading_streak`, `art`, `sky`, `air`, `immich`; the editor's reference lists their options. The side buttons do what the first widget with items does (the table above). Click a dashed widget area in the preview to jump to its YAML. Every save keeps a backup in `data/backups/`. The top 28 px stay clear for the status corner and the side-button icons.
 
 ## 5. Art
 
-Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks). A collection opens on the right, with two ways to add pictures: **Upload pictures** from your computer, or paste a **direct link** to a picture and the server downloads it. Either way the picture is kept on your server, in `/config/art/uploads`, and nothing is fetched again. One picture opens in the editor so you can give it its label (title, artist, date, where it is) and tune it; several are added at once, to label afterwards. inkdash comes with a **Public domain classics** collection: ten paintings and prints from the Met's Open Access collection (CC0), in `/config/art/examples`.
+The **Art** tab holds one pool of artworks, kept on your server in `/config/art`, and collections that point into it; one artwork can be in several collections. Add pictures with **Upload pictures** or by pasting a **direct link** (the server downloads it once). inkdash comes with ten paintings and prints from the Met's Open Access collection (CC0), in a **Public domain classics** collection. Click an artwork to open it, shown as the X4 will show it; ‹ › save it and move to the previous or next one (the arrow keys too):
 
-Every artwork in a collection is shown as the X4 will show it; click one to change:
+- **Label:** title, artist, year and where it is, beside the picture when there's room, otherwise below it.
+- **Crop** by dragging the corners of the box on the picture, *Fit the X4* for the screen's shape, *Clear crop*, and **rotate**.
+- **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (print-like) or none (flat tones).
+- **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch and a **colour filter** (which colours come out light or dark, as in black-and-white photography); *Reset* puts them back.
+- **Fit:** the whole picture, or filling the screen. **Collections:** tick the ones it belongs in. *Delete* takes it out of the pool and every collection.
 
-- **Crop** (drag on the picture) and **rotate**
-- **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (regular, print-like) or none (flat tones)
-- **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch, and a **colour filter**. The panel only shows gray, so saturation has no effect. Instead, a red/orange/yellow/green/blue filter chooses which colours come out light or dark, as in black-and-white photography.
-- **Fit:** the whole picture, or filling the screen
-- **Label:** beside the picture when there's room (using all the height it has), otherwise below it: the title, the artist and date, and where the piece is. For a picture of your own, its file name is the title until you set one.
+Collections can be renamed, reordered by dragging, and filled in bulk with *Select*. An Art dashboard plays one collection, or all of them.
 
-Taking a picture out of every collection deletes it from `uploads`. An `art` widget plays one collection: `options: {collection: classics}`; the day timeline moves it on.
+## 6. Readwise and Immich
 
-## 6. Readwise
-
-- **Highlights** come from the export API, mirrored locally and refreshed every half hour, so a rotation never hits the rate limits. Chapter headings (Readwise's `.h1`–`.h6`) are left out. A **Readwise Highlights** dashboard takes your favourites or all of them, optionally only some kinds and lengths (*Shortest*, 6 words by default, and *Longest*). Its quality filter always leaves out highlights that are only an image or a link, hardly any words (numbers, symbols) or a duplicate, and shows the rest as read: images and bare links dropped, links reduced to their words, markdown emphasis gone. Its settings in the web UI show a grid of every highlight that passes, in the order the X4 goes through them: click one to hide it from inkdash for good, or a hidden one to bring it back; *show left out* adds what the filter skips, each with why. A **Readwise Daily Review** dashboard shows today's review as Readwise picked it, unfiltered. Nothing is changed in Readwise, except that finishing the Daily Review on the X4 marks the review done.
+- **Highlights** come from the export API, mirrored locally and refreshed every half hour, so a rotation never hits the rate limits. Chapter headings (Readwise's `.h1`–`.h6`) are left out. The **Highlights** tab holds **highlight lists**, each a set of rules: favourites or all highlights, kinds (books, articles, tweets, podcasts, supplementals), *Shortest* and *Longest* in words, only or never some books, only some authors, only some Readwise tags. A **Readwise Highlights** dashboard plays one list. A quality filter always leaves out highlights that are only an image or a link, hardly any words or a duplicate, and shows the rest as read: images and bare links dropped, links reduced to their words, markdown emphasis gone. Under each list is every highlight it lets through, in the order the X4 goes through them: click one to hide it from inkdash for good, or a hidden one to bring it back; *left out* adds what the rules and the filter skip, each with why. A **Readwise Daily Review** dashboard shows today's review as Readwise picked it, unfiltered. Nothing is changed in Readwise, except that finishing the Daily Review on the X4 marks the review done.
 - **Readwise Books:** sessions are mirrored and synced every 15 minutes.
   - `reading_session` shows the latest session. The Books API has no field for the in-app AI recap of a session, so the recap is made of the highlights you made during that session, matched by time. A session without highlights shows the newest highlight from that book (`recap_fallback: latest`; or `summary`, `caption`, `none`). Words read are how far the position moved times the book's word count: the edition's in Readwise Books, else the same book's in Readwise Reader, else its pages at 275 words (marked ≈); words per minute divide that by the reading time.
   - `reading_streak` shades every day with a session; white means you didn't read. It shades by minutes by default (or `metric: words` / `xp`), over `weeks: 18` by default. The streak counts up to yesterday, so not having read yet today never breaks it.
+- **Immich:** on the Connections tab, enter your Immich address (as the server reaches it, e.g. `http://192.168.1.10:2283`) and an API key with read access to albums and assets. An **Immich album** dashboard then offers your albums, shared ones included. Photos are downloaded once, at preview size, into `/config/data/immich`, and dithered like art.
 
 ## Notes
 

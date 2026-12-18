@@ -1,5 +1,5 @@
 name: Readwise Daily Review
-description: "Today's Daily Review, in Readwise's order, from the first highlight each morning. The side buttons go back and forth; past the last one a Review complete screen marks the review done in Readwise."
+description: "Today's Daily Review in Readwise's order. Past the last highlight, the review is marked done."
 grid: [1, 1]
 style: {padding: 36}
 widgets:
