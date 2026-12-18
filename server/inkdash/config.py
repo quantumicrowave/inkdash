@@ -61,6 +61,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "location": {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
     "units": "metric",
+    "clock": "24",  # or "12": how times are written, in the web UI and on the X4
     "slots": ["weather", "reading", "highlights", "art"],
     # what the X4 shows by itself through the day: blocks of dashboards taking turns
     "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "every": 60}],
@@ -497,6 +498,11 @@ class Config:
         return self.device.get("orientation", "landscape")
 
     @property
+    def clock12(self) -> bool:
+        """12-hour times (5:52pm) instead of 24-hour (17:52), everywhere: web UI and X4."""
+        return str(self.settings.get("clock", "24")) == "12"
+
+    @property
     def timezone(self) -> str:
         """The container's TZ variable (Unraid sets it); UTC without a valid one."""
         from zoneinfo import ZoneInfo
@@ -552,6 +558,8 @@ def validate_settings(s: dict) -> None:
     times = dev.get("sync_times") or []
     if not (isinstance(times, list) and 1 <= len(times) <= 12 and all(_HHMM.match(str(t)) for t in times)):
         raise ConfigError('device.sync_times must be 1-12 times like "06:00"')
+    if str(s.get("clock", "24")) not in ("12", "24"):
+        raise ConfigError('clock must be "12" or "24"')
     if s.get("units", "metric") not in ("metric", "imperial"):
         raise ConfigError("units must be metric or imperial")
     slots = s.get("slots") or []

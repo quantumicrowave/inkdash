@@ -203,6 +203,15 @@ async def main(out: Path):
                 idx = (1 if mp[x, y] else 0) * 2 + (1 if lp[x, y] else 0)
                 assert lv[idx] == pp[x, y], (x, y, idx, pp[x, y])
         print(name, "pages:", n, "format:", "gray4" if levels else "bw")
+    # 12-hour times
+    cfg.settings["clock"] = "12"
+    for tid in ("weather", "reading"):
+        dash = resolve_dashboard({"template": tid}, cfg.settings)
+        dash.setdefault("orientation", cfg.orientation)
+        logical, *_ = await render.render(cfg, http, state, dash, 0)
+        logical.save(out / f"{tid}-12h.png")
+    cfg.settings["clock"] = "24"
+    print("12-hour weather and reading drawn")
     # the weather drawn ahead: five hours after the fetch, and tomorrow's page
     dash = resolve_dashboard({"template": "weather"}, cfg.settings)
     ctx = render.make_context(cfg, http, state, 0, dash, absolute=True)

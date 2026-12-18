@@ -108,6 +108,22 @@ def describe() -> list[dict[str, Any]]:
             for name, cls in sorted(REGISTRY.items())]
 
 
+def clock(t, twelve: bool, hour_only: bool = False) -> str:
+    """A time of day in the clock the settings ask for: 17:52 / 5:52pm (17:00 / 5pm with
+    hour_only). `t` is a datetime or an "HH:MM" string."""
+    if isinstance(t, str):
+        try:
+            h, m = (int(x) for x in t.strip()[:5].split(":"))
+        except ValueError:
+            return t
+    else:
+        h, m = t.hour, t.minute
+    if not twelve:
+        return f"{h:02d}:00" if hour_only else f"{h:02d}:{m:02d}"
+    suffix = "am" if h < 12 else "pm"
+    return f"{h % 12 or 12}{suffix}" if hour_only else f"{h % 12 or 12}:{m:02d}{suffix}"
+
+
 def midnights(start: datetime, end: datetime) -> list[datetime]:
     """Each midnight after start, up to end (local time)."""
     out = []

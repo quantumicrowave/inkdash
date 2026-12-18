@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from PIL import Image
 
-from ..plugins import Widget, midnights, register
+from ..plugins import Widget, clock, midnights, register
 from . import bookwise
 
 API = "https://readwise.io/api"
@@ -441,7 +441,7 @@ class ReadingSession(Widget):
             _, _, w, _ = c.image(img, (0, 0, cw, head_h), fit="contain", align="left", valign="top")
             x = w + 18
         tw = c.w - x
-        when = _when(sess.get("started_at"), ctx.now)
+        when = _when(sess.get("started_at"), ctx.now, ctx.clock12)
         label = ("Last session" if data["index"] == 0 else "Earlier session") + (f" · {when}" if when else "")
         c.text((x, 0), label.upper(), size=12, weight="bold")
         th = min(40, head_h * 0.3)
@@ -515,13 +515,13 @@ def _same_book(a: str, b: str) -> bool:
     return bool(a and b) and (a in b or b in a)
 
 
-def _when(iso: str | None, now: datetime) -> str:
+def _when(iso: str | None, now: datetime, twelve: bool = False) -> str:
     if not iso:
         return ""
     dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(now.tzinfo)
     days = (now.date() - dt.date()).days
     day = "today" if days <= 0 else "yesterday" if days == 1 else dt.strftime("%A") if days < 7 else dt.strftime("%-d %b")
-    return f"{day} {dt.strftime('%H:%M')}"
+    return f"{day} {clock(dt, twelve)}"
 
 
 @register

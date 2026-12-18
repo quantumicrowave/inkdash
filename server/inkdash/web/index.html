@@ -30,10 +30,26 @@
   .dropdown > button:hover { background: var(--chip); }
   .dropdown > button .muted { font-size: 12px; }
   .dd-sep { height: 1px; background: var(--line); margin: 6px 4px; }
-  .dd-label { font-size: 12px; color: var(--muted); padding: 2px 10px; }
-  .dd-seg { display: flex; gap: 4px; padding: 4px 6px; }
-  .dd-seg button { flex: 1; padding: 5px 0; font-size: 13px; }
-  .dd-seg button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  /* submenus (Theme, Time): fly out to the left on a computer, open in place on a phone */
+  .dd-sub { position: relative; display: flex; flex-direction: column; }
+  .dd-sub > button { border: none; text-align: left; padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; gap: 8px; }
+  .dd-sub > button:hover, .dd-sub.open > button { background: var(--chip); }
+  .dd-sub > button .dd-val { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  .dd-sub > button .dd-arrow { color: var(--muted); }
+  .dd-items { display: none; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 6px; min-width: 170px; position: absolute; right: calc(100% + 6px); top: -6px; z-index: 31; }
+  .dd-sub.open > .dd-items { display: flex; }
+  @media (hover: hover) and (min-width: 701px) { .dd-sub:hover > .dd-items { display: flex; } }
+  .dd-items button { border: none; text-align: left; padding: 7px 10px; border-radius: 8px; display: flex; gap: 8px; }
+  .dd-items button:hover { background: var(--chip); }
+  .dd-items button::before { content: "✓"; visibility: hidden; color: var(--accent); }
+  .dd-items button.on::before { visibility: visible; }
+  .dd-items button, .dd-items button.on { background: none; color: var(--ink); white-space: nowrap; }
+  .dd-items button:hover { background: var(--chip); }
+  @media (max-width: 700px) {
+    .dd-items { position: static; box-shadow: none; border: none; padding: 0 0 4px 14px; min-width: 0; }
+    .dd-sub > button .dd-arrow { transform: rotate(90deg); }
+  }
   .small-dlg { max-width: 520px !important; margin-top: 12vh !important; }
   .dlg-body { margin-top: 10px; }
   .dlg-body p { margin: 0 0 8px; }
@@ -264,10 +280,12 @@
   <span class="grow"></span>
   <div class="menu-wrap"><button id="menu-btn" class="iconbtn" title="Menu" aria-haspopup="true">☰</button>
     <div id="menu" class="dropdown" hidden>
-      <button data-m="refetch">Refetch all data<span class="muted">throw away cached data</span></button>
+      <button data-m="refetch" title="Throws away the cached data (highlights, weather, art) and fetches it all again">Refetch all data</button>
       <div class="dd-sep"></div>
-      <div class="dd-label">Theme</div>
-      <div class="dd-seg"><button data-theme-set="auto">Auto</button><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div>
+      <div class="dd-sub" id="dd-theme"><button>Theme<span class="dd-val" id="dd-theme-val"></span><span class="dd-arrow">›</span></button>
+        <div class="dd-items"><button data-theme-set="auto">Auto (as the device)</button><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
+      <div class="dd-sub" id="dd-clock"><button>Time<span class="dd-val" id="dd-clock-val"></span><span class="dd-arrow">›</span></button>
+        <div class="dd-items"><button data-clock-set="24">24-hour (17:30)</button><button data-clock-set="12">12-hour (5:30pm)</button></div></div>
       <div class="dd-sep"></div>
       <button data-m="logs">Logs</button>
       <button data-m="about">About inkdash</button>
@@ -292,7 +310,7 @@
     <div class="muted" id="side-legend"></div>
     <div class="x4-store" id="x4-store" title="What the X4 keeps on its SD card: every dashboard it can show, with every screen its side buttons reach"></div>
     <div id="preview-msg" style="max-width:560px"></div>
-    <label class="muted"><input type="checkbox" id="show-boxes"> show widget areas</label>
+
   </section>
 
   <section id="right">
@@ -350,7 +368,7 @@
         </div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
           <div id="ed-note" class="msg" style="margin-top:10px" hidden></div>
-          <div class="row" style="margin:10px 0"><span class="muted" id="ed-dirty"></span><span class="grow"></span>
+          <div class="row" style="margin:10px 0"><label class="muted"><input type="checkbox" id="show-boxes"> show widget areas in the preview</label><span class="muted" id="ed-dirty"></span><span class="grow"></span>
             <button id="ed-revert">Revert</button><button class="primary" id="ed-save">Save layout</button></div>
           <div id="ed-msg"></div>
           <div class="ed-wrap">
@@ -424,7 +442,7 @@
         <div id="tl-blocks"></div>
         <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
         <div class="tl-bar" id="tl-bar"></div>
-        <div class="tl-hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        <div class="tl-hours" id="tl-hours"></div>
         <p class="help">Ticks along the bottom: sync times. Red: now.</p>
       </div>
       <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save settings</button></div>
@@ -586,10 +604,46 @@ document.addEventListener("click", e => { if (!e.target.closest(".menu-wrap")) $
 function applyTheme(t) {
   if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = t;
   $$("[data-theme-set]").forEach(b => b.classList.toggle("on", b.dataset.themeSet === t));
+  $("#dd-theme-val").textContent = { auto: "Auto", light: "Light", dark: "Dark" }[t];
 }
+// submenus: a click opens one (and closes the other); on a computer hovering does too
+$$(".dd-sub > button").forEach(b => b.onclick = e => {
+  e.stopPropagation(); const sub = b.parentElement, open = !sub.classList.contains("open");
+  $$(".dd-sub").forEach(x => x.classList.remove("open")); sub.classList.toggle("open", open);
+});
+$("#menu-btn").addEventListener("click", () => $$(".dd-sub").forEach(x => x.classList.remove("open")));
+// 24- or 12-hour times, everywhere: this page and the X4 (a setting on the server)
+const clock12 = () => String(S.settings?.clock) === "12";
+function showClock() {
+  $$("[data-clock-set]").forEach(b => b.classList.toggle("on", b.dataset.clockSet === (clock12() ? "12" : "24")));
+  $("#dd-clock-val").textContent = clock12() ? "12-hour" : "24-hour";
+}
+function clockText(h, m = 0) {  // a time of day as the settings ask
+  if (!clock12()) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
+}
+// "18:00", "6pm", "6:00 pm" -> "18:00" (every time typed in, whichever clock)
+function parseTime(t) {
+  const m = String(t).trim().toLowerCase().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = +m[1]; const min = +(m[2] || 0);
+  if (m[3]) { if (h < 1 || h > 12) return null; h = h % 12 + (m[3] === "pm" ? 12 : 0); }
+  return h < 24 && min < 60 ? `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}` : null;
+}
+// the "Sync at" box: times separated by commas (bad ones kept as typed, so the server says what's wrong)
+const syncList = (v, keepBad) => (v || "").split(",").map(x => x.trim()).filter(Boolean).map(x => parseTime(x) || (keepBad ? x : null)).filter(Boolean);
+const hmStr = s => { const [h, m] = String(s).split(":").map(Number); return isNaN(h) ? s : clockText(h, m || 0); };
+const fmtTime = d => clockText(d.getHours(), d.getMinutes());
+const fmtDayTime = d => d.toLocaleDateString([], { weekday: "short" }) + " " + fmtTime(d);
+$$("[data-clock-set]").forEach(b => b.onclick = async e => {
+  e.stopPropagation();
+  try { S.settings = (await send("PUT", "/api/settings", { ...S.settings, clock: b.dataset.clockSet })).settings; } catch (err) { tell("Couldn't save", err.message); return; }
+  showClock(); $("#menu").hidden = true;
+  await loadStatus(); if (typeof renderTimeline === "function" && S.settings.timeline) renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000);
+});
 let theme = "auto"; try { theme = localStorage.getItem("inkdash-theme") || "auto"; } catch (e) {}
 applyTheme(theme);
-$$("[data-theme-set]").forEach(b => b.onclick = () => { applyTheme(b.dataset.themeSet); try { localStorage.setItem("inkdash-theme", b.dataset.themeSet); } catch (e) {} });
+$$("[data-theme-set]").forEach(b => b.onclick = e => { e.stopPropagation(); applyTheme(b.dataset.themeSet); try { localStorage.setItem("inkdash-theme", b.dataset.themeSet); } catch (err) {} });
 $$("[data-m]").forEach(b => b.onclick = async () => {
   $("#menu").hidden = true;
   if (b.dataset.m === "refetch") { await json("/api/refresh-data", { method: "POST" }); setTimeout(refreshPreview, 1500); }
@@ -633,6 +687,7 @@ function showTab(t) {
 async function loadStatus() {
   const s = await json("/api/status");
   S.status = s;
+  showClock();
   const errs = [s.config_error, ...Object.entries(s.dashboard_errors || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean);
   const cc = $("#chip-config");
   cc.textContent = errs.length ? `${errs.length} config error${errs.length > 1 ? "s" : ""}` : "config ok";
@@ -640,7 +695,7 @@ async function loadStatus() {
   const d = s.device || {};
   // 1.8+ syncs every few hours: say when it comes back, so "seen 2 h ago" doesn't look like a fault
   const next = d.next_wake && d.next_wake * 1000 > Date.now()
-    ? ` · next sync ${new Date(d.next_wake * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
+    ? ` · next sync ${fmtTime(new Date(d.next_wake * 1000))}` : "";
   $("#chip-device").classList.toggle("bad", !!d.battery_empty);
   $("#chip-device").textContent = d.battery_empty ? `X4: battery empty since ${ago(d.battery_empty)}, charge it`
     : "X4: " + (d.last_seen ? `synced ${ago(d.last_seen)}${next} · fw ${d.fw}` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
@@ -748,6 +803,8 @@ function sidePress(which) {
 $("#side-l").onclick = () => sidePress(0);
 $("#side-r").onclick = () => sidePress(1);
 $("#show-boxes").onchange = refreshPreview;
+// the widget areas belong to the layout editor: closing it takes them off the preview
+$("#yaml-details").addEventListener("toggle", () => { if (!$("#yaml-details").open && $("#show-boxes").checked) { $("#show-boxes").checked = false; refreshPreview(); } });
 window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(refreshPreview, 300); });
 
 // ------------------------------------------------------------------ dashboards
@@ -1281,14 +1338,14 @@ async function loadDevice() {
   const d = S.settings.device, st = S.settings;
   $("#s-orientation").value = d.orientation; 
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
-  $("#s-syncs").value = (d.sync_times || []).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
+  $("#s-syncs").value = (d.sync_times || []).map(hmStr).join(", "); $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
   renderTimeline();
   const sec = await json("/api/secrets");
   $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
     const t = S.status.device || {};
   const rows = [["Last sync", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"],
-    ["Next sync", S.status.next_sync ? new Date(S.status.next_sync * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "–"],
+    ["Next sync", S.status.next_sync ? fmtDayTime(new Date(S.status.next_sync * 1000)) : "–"],
     ["Battery", t.battery !== undefined ? `${t.battery}%` + (t.mv ? ` · ${t.mv} mV` : "") + batteryLeft(t.battery_history || []) : "–"],
     ["SD card", t.sd_total_mb ? `inkdash uses ${mb(t.sd_used_mb * 1e6)} of ${mb(t.sd_total_mb * 1e6)}` : "–"],
     ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
@@ -1342,6 +1399,7 @@ function blockStay(b) {
 }
 function drawTimelineBar() {
   const blocks = S.settings.timeline || [], segs = [];
+  $("#tl-hours").innerHTML = [0, 6, 12, 18, 24].map(h => `<span>${h === 24 && !clock12() ? "24:00" : clockText(h % 24)}</span>`).join("");
   // drawn last to first, so where blocks overlap the upper one (which wins) is on top
   [...blocks.entries()].reverse().forEach(([i, b]) => {
     if (!b.dashboards?.length || !b.from || !b.to) return;
@@ -1350,9 +1408,9 @@ function drawTimelineBar() {
     if (a + len <= 1440) segs.push([a, len, label, i]); else { segs.push([a, 1440 - a, label, i]); segs.push([0, a + len - 1440, label, i]); }
   });
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
-  const syncs = ($("#s-syncs").value || "").split(/[ ,]+/).filter(x => /^\d{1,2}:\d{2}$/.test(x));
+  const syncs = syncList($("#s-syncs").value);
   $("#tl-bar").innerHTML = segs.map(([a, len, label, i]) => `<div class="tl-seg" style="left:${a / 14.4}%;width:${len / 14.4}%;background:color-mix(in srgb, var(--accent) ${32 - (i % 3) * 9}%, var(--panel))" title="${esc(label)}">${esc(label)}</div>`).join("")
-    + syncs.map(t => `<div class="tl-sync" style="left:${hm(t) / 14.4}%" title="sync ${t}"></div>`).join("")
+    + syncs.map(t => `<div class="tl-sync" style="left:${hm(t) / 14.4}%" title="sync ${hmStr(t)}"></div>`).join("")
     + `<div class="tl-now" style="left:${nowM / 14.4}%"></div>`;
   const ns = S.status.now_showing || {};
   $("#tl-nowtxt").textContent = ns.manual ? `Right now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.timeline ? `Right now: ${dashName(ns.dashboard)}` : "Right now: outside the timeline";
@@ -1363,7 +1421,7 @@ $("#save-settings").onclick = async () => {
   collectTimeline();
   const st = structuredClone(S.settings), d = st.device;
   d.orientation = $("#s-orientation").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
-  d.sync_times = $("#s-syncs").value.split(/[ ,]+/).map(x => x.trim()).filter(Boolean).map(x => x.padStart(5, "0"));
+  d.sync_times = syncList($("#s-syncs").value, true);
   d.manual_hold_minutes = +$("#hold").value || 0;
   d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
   try { S.settings = (await send("PUT", "/api/settings", st)).settings; flash($("#settings-msg"), "saved"); await loadStatus(); renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000); }

@@ -51,6 +51,10 @@ class Context:
         return self.cfg.data.get("location") or {}
 
     @property
+    def clock12(self) -> bool:
+        return self.cfg.clock12
+
+    @property
     def units(self) -> str:
         return self.cfg.data.get("units", "metric")
 

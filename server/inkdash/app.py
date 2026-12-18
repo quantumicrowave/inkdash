@@ -174,7 +174,7 @@ def _record_telemetry(request: Request, q: dict, now: datetime):
         if q.get(k, "").lstrip("-").isdigit():
             dev[{"bat": "battery"}.get(k, k)] = int(q[k])
     dev.update({"fw": q.get("fw", "?"), "ip": request.client.host if request.client else "?",
-                "last_seen": time.time(), "last_seen_local": now.strftime("%a %H:%M")})
+                "last_seen": time.time(), "last_seen_local": now.strftime("%a ") + plugins.clock(now, cfg.clock12)})
     # SD card: inkdash's frames / the whole card, in MB ("12/30436")
     sd = q.get("sd", "")
     if "/" in sd and all(x.isdigit() for x in sd.split("/", 1)):
@@ -406,7 +406,7 @@ async def device_settings_get():
     d = cfg.device
     fw = firmware.local_info()
     return _kv({"orientation": d.get("orientation"),
-                "syncs": " ".join(d.get("sync_times") or []),
+                "syncs": " ".join(plugins.clock(t, cfg.clock12) for t in d.get("sync_times") or []),
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
 
 
@@ -461,7 +461,9 @@ def _device_log_text() -> str:
         stamp, _, rest = line.partition(" ")
         if stamp.isdigit():
             t = int(stamp)
-            stamp = datetime.fromtimestamp(t, tz).strftime("%a %d %b %H:%M") if t > 1_600_000_000 else "(clock not set)"
+            dt = datetime.fromtimestamp(t, tz)
+            stamp = dt.strftime("%a %d %b ") + plugins.clock(dt, cfg.clock12) if t > 1_600_000_000 \
+                else "(clock not set)"
         lines.append(f"{stamp}  {rest}")
     return "\n".join(lines)
 

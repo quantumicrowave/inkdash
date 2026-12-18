@@ -161,6 +161,15 @@ with TestClient(A.app) as c:
     wd = P.REGISTRY["weather"](w["options"])
     check(wd.place(None)["latitude"] == 59.91 and wd.units(None) == "imperial", "the widget uses them")
 
+    # ---- 12-hour times
+    A.cfg.save_settings(A.cfg.settings | {"clock": "12"})
+    r = c.get("/api/device/settings", headers=H)
+    check("syncs=6:00am 12:00pm 6:00pm" in r.text, f"X4 menu gets 12-hour sync times: {r.text}")
+    from inkdash.plugins import clock
+    check(clock("17:52", True) == "5:52pm" and clock("00:05", True) == "12:05am" and clock("17:52", False) == "17:52",
+          "clock()")
+    A.cfg.save_settings(A.cfg.settings | {"clock": "24"})
+
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),
           "server log downloads")

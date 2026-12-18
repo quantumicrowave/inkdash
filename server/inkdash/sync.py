@@ -93,7 +93,7 @@ def _key(dash: dict, ref: str, items, ctx, levels, side) -> str:
         [(spec, _digest(_stable(e.data)) if e else None, e.error if e else None) for spec, _, _, e in items],
         stamps(items, ctx),
         ctx.device.get("battery") if types & BATTERY else None,
-        render.STATUS_STRIP_H, render.SIDE_ICONS,
+        render.STATUS_STRIP_H, render.SIDE_ICONS, ctx.clock12,
     ]
     return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
 

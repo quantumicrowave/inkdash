@@ -1,7 +1,7 @@
 """Weather from Open-Meteo (free, no key) plus what-to-wear and umbrella advice."""
 from datetime import datetime, timedelta
 
-from ..plugins import Widget, register
+from ..plugins import Widget, clock, register
 
 # WMO weather code -> (day icon, night icon, label)
 WMO = {
@@ -205,7 +205,10 @@ class Weather(Widget):
         rain_total = sum((h["precipitation"] or 0) for h in window)
         wet = [h["dt"].hour for p, h in probs if p >= int(self.opts["umbrella_probability"])]
         if pmax >= int(self.opts["umbrella_probability"]) and rain_total >= (0.02 if imperial else 0.4):
-            span = f"{wet[0]:02d}–{(wet[-1] + 1) % 24:02d}h" if wet else ""
+            if wet and ctx.clock12:
+                span = f"{clock(f'{wet[0]}:00', True, hour_only=True)}–{clock(f'{(wet[-1] + 1) % 24}:00', True, hour_only=True)}"
+            else:
+                span = f"{wet[0]:02d}–{(wet[-1] + 1) % 24:02d}h" if wet else ""
             umbrella = ("yes", f"Take an umbrella{(' · rain ' + span) if span else ''}")
         elif pmax >= 25:
             umbrella = ("maybe", f"Small umbrella just in case ({pmax}%)")
@@ -254,8 +257,8 @@ class Weather(Widget):
         c.text_box((x + 3, y0 + h * 0.46 + tsize * 0.46, label_w, max(ls * 2.6, h - (h * 0.46 + tsize * 0.46))),
                    f"{label} · feels {round(cur['apparent_temperature'])}°", max_size=ls, min_size=11)
         wind_u = "mph" if self.units(ctx) == "imperial" else "km/h"
-        sunset = (daily.get("sunset") or [""])[0][11:16]
-        sunrise = (daily.get("sunrise") or [""])[0][11:16]
+        sunset = clock((daily.get("sunset") or [""])[0][11:16], ctx.clock12)
+        sunrise = clock((daily.get("sunrise") or [""])[0][11:16], ctx.clock12)
         stats = [
             ("thermometer", f"{round(daily['temperature_2m_max'][0])}° / {round(daily['temperature_2m_min'][0])}°"),
             ("water-outline", f"{daily['precipitation_probability_max'][0] or 0}% rain"),
@@ -283,7 +286,7 @@ class Weather(Widget):
             y = top_h + 10
             strip_h = round(c.h * 0.24)
             c.hline(y - 5, 0, c.w, dotted=True)
-            self._hourly(c, data, (0, y, c.w, strip_h))
+            self._hourly(c, data, (0, y, c.w, strip_h), twelve=ctx.clock12)
             y += strip_h + 10
             c.hline(y - 5, 0, c.w, dotted=True)
             adv_h = round(c.h * 0.16)
@@ -297,7 +300,7 @@ class Weather(Widget):
         y = top_h + 10
         strip_h = round(c.h * 0.36)
         c.hline(y - 5, 0, c.w, dotted=True)
-        self._hourly(c, data, (0, y, c.w, strip_h))
+        self._hourly(c, data, (0, y, c.w, strip_h), twelve=ctx.clock12)
         y += strip_h + 10
         c.hline(y - 5, 0, c.w, dotted=True)
         rest = c.h - y
@@ -346,8 +349,8 @@ class Weather(Widget):
             stats = [("water-outline", f"{d['precipitation_probability_max'][i] or 0}% · {d['precipitation_sum'][i] or 0:g}"
                       + (" in" if self.units(ctx) == "imperial" else " mm")),
                      ("weather-windy", f"{round(d['wind_speed_10m_max'][i] or 0)} {wind_u}"),
-                     ("weather-sunset-up", (d.get("sunrise") or [""] * 7)[i][11:16]),
-                     ("weather-sunset-down", (d.get("sunset") or [""] * 7)[i][11:16])]
+                     ("weather-sunset-up", clock((d.get("sunrise") or [""] * 7)[i][11:16], ctx.clock12)),
+                     ("weather-sunset-down", clock((d.get("sunset") or [""] * 7)[i][11:16], ctx.clock12))]
             if narrow:
                 rx, cw, sy, sh = 0, c.w / 2, head_h, top_h - head_h
             else:
@@ -363,12 +366,12 @@ class Weather(Widget):
         c.hline(y - 5, 0, c.w, dotted=True)
         if variant == "full":
             strip_h = round(c.h * 0.36)
-            self._hourly(c, data, (0, y, c.w, strip_h), day=day)
+            self._hourly(c, data, (0, y, c.w, strip_h), day=day, twelve=ctx.clock12)
             y += strip_h + 10
             c.hline(y - 5, 0, c.w, dotted=True)
         self._advice(c, self.advice(data, ctx, i) | {"label": ""}, (0, y, c.w, c.h - y), big=False)
 
-    def _hourly(self, c, data, box, day=None):
+    def _hourly(self, c, data, box, day=None, twelve=False):
         x0, y0, w, h = box
         now = datetime.fromisoformat(data["current"]["time"])
         hours = [hh for hh in self._hours(data) if hh["dt"] > now]
@@ -384,7 +387,7 @@ class Weather(Widget):
         for i, p in enumerate(pts):
             cx = x0 + cw * i + cw / 2
             ic, _ = wmo(p["weather_code"], p.get("is_day", 1))
-            c.text((cx, y0 + 2), p["dt"].strftime("%H:00"), size=lab, anchor="ma")
+            c.text((cx, y0 + 2), clock(p["dt"], twelve, hour_only=True), size=lab, anchor="ma")
             c.icon(ic, (cx, y0 + h * 0.38), size=min(cw * 0.6, h * 0.34))
             c.text((cx, y0 + h * 0.68), f"{round(p['temperature_2m'])}°", size=min(28, h * 0.2), weight="bold",
                    anchor="mm")
