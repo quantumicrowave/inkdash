@@ -47,7 +47,7 @@ Everything lives in `/mnt/user/appdata/inkdash`:
 ```
 settings.yaml       device, buttons, timeline, location    (Settings and Data sources tabs)
 dashboards/*.yaml   one file per dashboard                 (Dashboards tab)
-art/                collections.yaml + your own images     (Data sources → Art)
+art/                collections.yaml, your own images, saved artworks  (Data sources → Art)
 secrets.yaml        tokens                                 (Data sources tab)
 firmware/           firmware offered to the X4 over WiFi
 data/               caches, Readwise mirrors, hidden highlights, backups of every save
@@ -151,6 +151,8 @@ Open **Data sources → Art → Collections and artworks**. The left column list
 - **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch, and a **colour filter**. The panel only shows gray, so saturation has no effect. Instead, a red/orange/yellow/green/blue filter chooses which colours come out light or dark, as in black-and-white photography.
 - **Fit:** the whole picture, or filling the screen
 - **Label:** beside the picture when there's room (using all the height it has), otherwise below it. It gives the title, the artist and date, and the museum or licence. You can override any of these.
+
+Collections are kept on your server: each artwork's picture and label are downloaded once, the first time it is shown or previewed, and stay in `/config/art/saved`, so the museums aren't asked again (after a restart or an update either). Taking an artwork out of every collection deletes its copy.
 
 An `art` widget plays one collection: `options: {collection: favourites}`; the day timeline moves it on.
 

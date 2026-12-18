@@ -154,6 +154,25 @@ with TestClient(A.app) as c:
           "clock()")
     A.cfg.save_settings(A.cfg.settings | {"clock": "24"})
 
+    # ---- art is kept on disk once fetched
+    from inkdash import art as artlib
+    cols = c.get("/api/art/collections").json()["collections"]
+    cid, col = next(iter(cols.items()))
+    ref = col["items"][0]["ref"]
+    check(c.post("/api/art/render.png?w=400&h=240", json={"item": col["items"][0]}).status_code == 200, "art renders")
+    img_p, meta_p = artlib._saved_paths(ref)
+    check(img_p.exists() and meta_p.exists(), "the artwork is saved under /config/art/saved")
+    real = artlib.resolve
+    async def refuse(http, r):
+        raise ValueError("the museum is down")
+    artlib.resolve = refuse
+    check(c.post("/api/art/render.png?w=400&h=240", json={"item": col["items"][0]}).status_code == 200,
+          "and works with the museum unreachable")
+    artlib.resolve = real
+    cols[cid]["items"] = cols[cid]["items"][1:]
+    c.put("/api/art/collections", json={"collections": cols})
+    check(not img_p.exists(), "taken out of every collection, it's deleted")
+
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),
           "server log downloads")

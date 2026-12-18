@@ -209,11 +209,46 @@ async def resolve(http, ref: str) -> dict:
     raise ValueError(f"unknown artwork reference: {ref}")
 
 
+# Every artwork that has been shown or previewed is kept for good in /config/art/saved
+# (picture + label), so a collection works from disk: no museum is asked again, after a
+# restart or an update, unless the artwork leaves every collection (then it's deleted).
+SAVED_DIR = ART_DIR / "saved"
+
+
+def _saved_paths(ref: str) -> tuple[Path, Path]:
+    name = hashlib.sha1(ref.encode()).hexdigest()[:20]
+    return SAVED_DIR / f"{name}.img", SAVED_DIR / f"{name}.json"
+
+
 async def resolve_image(http, ref: str) -> tuple[dict, bytes]:
+    if not ref.startswith("file:"):
+        img_p, meta_p = _saved_paths(ref)
+        if img_p.exists() and meta_p.exists():
+            try:
+                return json.loads(meta_p.read_text(encoding="utf-8")), img_p.read_bytes()
+            except Exception:
+                pass
     meta = await resolve(http, ref)
     raw = Path(meta["file"]).read_bytes() if "file" in meta else await fetch_image(http, meta["image"])
     check_image(raw)
+    if not ref.startswith("file:"):
+        SAVED_DIR.mkdir(parents=True, exist_ok=True)
+        img_p.write_bytes(raw)
+        meta_p.write_text(json.dumps(meta), encoding="utf-8")
     return meta, raw
+
+
+def prune_saved(collections: dict) -> int:
+    """Drop saved artworks that are in no collection any more."""
+    keep = {_saved_paths(it.get("ref", ""))[0].stem for c in (collections or {}).values()
+            for it in c.get("items") or []}
+    n = 0
+    for p in SAVED_DIR.glob("*.img") if SAVED_DIR.exists() else []:
+        if p.stem not in keep:
+            p.unlink(missing_ok=True)
+            p.with_suffix(".json").unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 def check_image(raw: bytes) -> None:

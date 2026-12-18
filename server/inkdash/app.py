@@ -976,6 +976,7 @@ async def art_collections():
 async def put_art_collections(request: Request):
     body = await request.json()
     cfg.save_collections(body.get("collections", body))
+    artlib.prune_saved(cfg.collections)
     return {"ok": True}
 
 
