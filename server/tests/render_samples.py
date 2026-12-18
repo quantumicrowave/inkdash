@@ -59,6 +59,13 @@ EXPORT = {"count": 2, "nextPageCursor": None, "results": [
     {"user_book_id": 3, "title": "Middlemarch", "author": "George Eliot", "category": "books",
      "highlights": [{"id": 90, "text": "What do we live for, if it is not to make life less difficult to each other?",
                      "highlighted_at": (NOW - timedelta(days=3)).isoformat() + "Z", "tags": []}]},
+    # what the quality filter leaves out: an image, a link, a stray word, a duplicate
+    {"user_book_id": 4, "title": "Some article", "author": "Someone", "category": "articles",
+     "highlights": [{"id": 95 + i, "text": t, "highlighted_at": NOW.isoformat() + "Z", "tags": []}
+                    for i, t in enumerate(["![](https://readwise-assets.example/img.png)",
+                                           "https://example.com/a-link", "Yes.",
+                                           "The best time to plant a tree was **twenty** years ago. "
+                                           "The second-best time is now."])]},
 ]}
 
 READER = {"results": [{"id": "a", "title": "The Left Hand of Darkness", "author": "Ursula K. Le Guin",
@@ -180,8 +187,7 @@ async def main(out: Path):
     from inkdash.sources import resolve_dashboard
 
     cases = [(p.stem, p.stem, None) for p in sorted(TEMPLATE_DIR.glob("*.yaml"))]
-    cases += [("highlights-review", "highlights", {"source": "review"}),
-              ("highlights-short", "highlights", {"source": "all", "max_words": 8})]
+    cases += [("highlights-short", "highlights", {"source": "all", "max_words": 8})]
     for name, tid, variables in cases:
         dash = resolve_dashboard({"template": tid, "variables": variables}, cfg.settings)
         dash.setdefault("orientation", cfg.orientation)

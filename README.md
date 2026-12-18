@@ -19,8 +19,9 @@ The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the s
 
 | Template | Shows | Side buttons |
 |---|---|---|
-| Weather | Now, today's range, wind, sunset, an hourly strip with rain, the next days, **what to wear** and **umbrella yes/maybe/no** (Open-Meteo, no key). Drawn ahead every two hours, so the strip moves on between syncs | ◀ ▶ the next days (3 by default) |
-| Highlights | One highlight, large, from your **Daily Review**, your **favourites** or **all** of them, optionally only some kinds (books, articles, tweets, podcasts, supplementals) and only those up to a number of words | Daily Review: ◀ ▶, and past the last one a *Review complete* screen marks the review done in Readwise. The others: hide this highlight for good, ▶ the next |
+| Weather | For the place and units set on the dashboard: now, today's range, wind, sunset, an hourly strip with rain, the next days, **what to wear** and **umbrella yes/maybe/no** (Open-Meteo, no key). Drawn ahead every two hours, so the strip moves on between syncs | ◀ ▶ the next days (3 by default) |
+| Readwise highlights | One highlight, large, from your **favourites** or **all** of them, optionally only some kinds (books, articles, tweets, podcasts, supplementals) and lengths; images, links, stray words and duplicates are left out | Hide this highlight for good, ▶ the next |
+| Readwise daily review | Today's **Daily Review**, in Readwise's order | ◀ ▶, and past the last one a *Review complete* screen marks the review done in Readwise |
 | Reading | Your last Readwise Books session (time, progress, words read and pace, what you highlighted) over a heatmap of your reading with your streak up to yesterday | ◀ ▶ earlier sessions |
 | Art | One artwork from a collection, tuned per artwork, with its museum label | ◀ ▶ the collection |
 
@@ -54,7 +55,7 @@ data/               caches, Readwise mirrors, hidden highlights, backups of ever
 
 A v1 `config.yaml` is split into these files on first start.
 
-Open `http://<unraid-ip>:8080`. On **Data sources**, search your city under Weather and paste your Readwise token (one token covers highlights and Readwise Books). Set the time zone and the day timeline on **Settings**, and you're done.
+Open `http://<unraid-ip>:8080`. On **Data sources**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the time zone and the day timeline on **Settings**, and you're done.
 
 ### SWAG
 
@@ -95,7 +96,7 @@ The corner changes by itself, in that corner only: waking up shows the eye and t
 
 While you browse, every press shows a quick black-and-white frame (dithered, a fast refresh). The 4 grays come when the X4 goes back to sleep, after 45 s without a press, and on the timed wakes that follow the timeline.
 
-What you pick on the X4 stays for the **button hold** (5 min by default, Settings tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Highlights dashboard's settings in the web UI list it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the Device tab.
+What you pick on the X4 stays for the **button hold** (5 min by default, Settings tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Readwise highlights dashboard's settings in the web UI list it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the Device tab.
 
 **The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was, when the next is, and the sync times). *Orientation* is saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
 
@@ -156,7 +157,7 @@ An `art` widget plays one collection: `options: {collection: favourites}`; the d
 
 ## 6. Readwise
 
-- **Highlights** come from the export API, mirrored locally and refreshed every half hour, so a rotation never hits the rate limits. Chapter headings (Readwise's `.h1`–`.h6`) are left out. A Highlights dashboard takes them from the Daily Review, your favourites or all of them, optionally only some kinds and only those up to a number of words. Its settings in the web UI show a grid of every highlight that passes, in the order the X4 goes through them: click one to hide it from inkdash for good, or a hidden one to bring it back. Nothing is changed in Readwise, except that finishing the Daily Review on the X4 marks the review done.
+- **Highlights** come from the export API, mirrored locally and refreshed every half hour, so a rotation never hits the rate limits. Chapter headings (Readwise's `.h1`–`.h6`) are left out. A **Readwise highlights** dashboard takes your favourites or all of them, optionally only some kinds and lengths (*Shortest*, 6 words by default, and *Longest*). Its quality filter always leaves out highlights that are only an image or a link, hardly any words (numbers, symbols) or a duplicate, and shows the rest as read: images and bare links dropped, links reduced to their words, markdown emphasis gone. Its settings in the web UI show a grid of every highlight that passes, in the order the X4 goes through them: click one to hide it from inkdash for good, or a hidden one to bring it back; *show left out* adds what the filter skips, each with why. A **Readwise daily review** dashboard shows today's review as Readwise picked it, unfiltered. Nothing is changed in Readwise, except that finishing the Daily Review on the X4 marks the review done.
 - **Readwise Books:** sessions are mirrored and synced every 15 minutes.
   - `reading_session` shows the latest session. The Books API has no field for the in-app AI recap of a session, so the recap is made of the highlights you made during that session, matched by time. A session without highlights shows the newest highlight from that book (`recap_fallback: latest`; or `summary`, `caption`, `none`). Words read are how far the position moved times the book's word count: the edition's in Readwise Books, else the same book's in Readwise Reader, else its pages at 275 words (marked ≈); words per minute divide that by the reading time.
   - `reading_streak` shades every day with a session; white means you didn't read. It shades by minutes by default (or `metric: words` / `xp`), over `weeks: 18` by default. The streak counts up to yesterday, so not having read yet today never breaks it.

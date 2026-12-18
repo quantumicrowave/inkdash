@@ -129,6 +129,45 @@ def words(text: str) -> int:
     return len((text or "").split())
 
 
+_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_URL = re.compile(r"(?:https?://|www\.)\S+")
+_STRONG = re.compile(r"\*\*|__|`")
+_EM = re.compile(r"(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])")
+_HEAD = re.compile(r"(?m)^#{1,6} +")
+
+
+def clean_text(text: str) -> str:
+    """A highlight as it is read: images (Readwise keeps them as markdown) and bare links
+    dropped, links reduced to their words, markdown emphasis and spare blank lines gone."""
+    t = _IMAGE.sub(" ", text or "")
+    t = _LINK.sub(r"\1", t)
+    t = _URL.sub(" ", t)
+    t = _EM.sub(r"\1", _STRONG.sub("", _HEAD.sub("", t)))
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r" *\n *", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def quality_issue(raw: str, text: str, min_words: int) -> str:
+    """Why a highlight isn't worth a screen of its own ("" if it is): only an image or a
+    link, hardly any words (numbers, symbols, a stray character or two), or too short."""
+    if not text:
+        return "only an image or a link"
+    letters = sum(ch.isalpha() for ch in text)
+    if letters < 0.6 * sum(not ch.isspace() for ch in text) or letters < 3:
+        return "hardly any words"
+    n = words(text)
+    if min_words and n < min_words:
+        return "mostly an image or a link" if len(text) < 0.5 * len(raw.strip()) else f"too short ({n} word{'s' if n != 1 else ''})"
+    return ""
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
 def hidden(state) -> dict:
     """Highlights hidden from inkdash (on the X4 or in the web UI): id -> what it said."""
     return state("highlights").get("hidden") or {}
@@ -138,13 +177,17 @@ def hidden_version(state) -> str:
     return hashlib.sha1(",".join(sorted(hidden(state))).encode()).hexdigest()[:10]
 
 
-async def highlight_pool(ctx, opts: dict, include_hidden: bool = False) -> tuple[str, list[dict]]:
+async def highlight_pool(ctx, opts: dict, include_hidden: bool = False,
+                         include_left_out: bool = False) -> tuple[str, list[dict]]:
     """The highlights a Highlights dashboard goes through, in its order: (source, items).
-    The Daily Review keeps Readwise's order; the others are a fixed shuffle of everything
-    that passes the filters, so the rotation carries on through all of them."""
+    The Daily Review keeps Readwise's order and all of it; the others are a fixed shuffle
+    of everything that passes the filters, so the rotation carries on through all of them.
+    Their quality filter leaves out images, links, stray words and duplicates
+    (`left_out` says why, with include_left_out)."""
     src = opts.get("source") or "favorites"
     cats = [c for c in opts.get("categories") or [] if c in CATEGORIES]
     max_w = int(opts.get("max_words") or 0)
+    min_w = int(opts.get("min_words") or 0)
     hid = hidden(ctx.state)
     if src == "review":
         r = None
@@ -166,13 +209,28 @@ async def highlight_pool(ctx, opts: dict, include_hidden: bool = False) -> tuple
         random.Random(SEED).shuffle(items)
     if cats and src != "review":
         items = [h for h in items if h.get("category") in cats]
+    seen: set[str] = set()
+    for h in items:
+        raw, h["text"] = h["text"], clean_text(h["text"])
+        h["left_out"] = ""
+        if src == "review":
+            continue
+        h["left_out"] = quality_issue(raw, h["text"], min_w)
+        key = _norm(h["text"])
+        if not h["left_out"] and key in seen:
+            h["left_out"] = "a duplicate"
+        seen.add(key)
+    if src == "review":
+        items = [h for h in items if h["text"]]  # an image alone can't be shown
     if max_w:
         items = [h for h in items if words(h["text"]) <= max_w]
+    if not include_left_out:
+        items = [h for h in items if not h["left_out"]]
     for h in items:
         h["hidden"] = h.get("id") in hid
     if not include_hidden:
         items = [h for h in items if not h["hidden"]]
-    return src, items[:MAX_POOL]
+    return src, items if include_left_out else items[:MAX_POOL]
 
 
 @register
@@ -188,6 +246,9 @@ class ReadwiseHighlight(Widget):
         "categories": {"default": [], "type": "list", "help": "Only these kinds: books, articles, tweets, podcasts, "
                                                               "supplementals (empty: all)."},
         "max_words": {"default": 0, "type": "int", "help": "Skip highlights longer than this many words (0: any)."},
+        "min_words": {"default": 0, "type": "int",
+                      "help": "Skip highlights shorter than this many words. Images, bare links, stray symbols "
+                              "and duplicates are always left out (not for the Daily Review)."},
         "show_cover": {"default": True, "type": "bool"},
         "show_note": {"default": True, "type": "bool"},
         "show_source": {"default": True, "type": "bool", "help": "Small label saying where it came from."},

@@ -230,6 +230,7 @@
   .hl q { font: 14px/1.45 Georgia, "Iowan Old Style", serif; quotes: none; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
   .hl .help { margin: 0; }
   .hl.hidden { opacity: .45; border-style: dashed; }
+  .hl.out { opacity: .45; border-style: dotted; cursor: default; }
   .hl.hidden q { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); }
   /* day timeline */
   .tl-block { display: grid; grid-template-columns: auto auto auto 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -337,8 +338,9 @@
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
         <div id="hl-panel" style="margin-top:16px" hidden>
           <div class="row"><h3 class="grow">Highlights in the rotation</h3><span class="muted" id="hl-count"></span>
-            <label class="muted"><input type="checkbox" id="hl-show-hidden"> show hidden</label></div>
-          <p class="help">What passes the settings above, in the order the X4 goes through them. Click one to hide it from inkdash for good, or a hidden one to bring it back. The side button on the X4 hides one too; it shows up here after the next sync.</p>
+            <label class="muted"><input type="checkbox" id="hl-show-hidden"> show hidden</label>
+            <label class="muted"><input type="checkbox" id="hl-show-out"> show left out</label></div>
+          <p class="help">What passes the settings above, in the order the X4 goes through them. Click one to hide it from inkdash for good, or a hidden one to bring it back. The side button on the X4 hides one too; it shows up here after the next sync. <em>Show left out</em> adds what the quality filter skips (only an image or a link, hardly any words, too short, a duplicate), each with why; raise or lower <em>Shortest</em> to change it.</p>
           <div id="hl-grid" class="hl-grid"></div>
         </div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
@@ -856,7 +858,8 @@ async function openPane(id) {
   renderScreens(d);
   setPreview({ id });
   renderWref();
-  $("#hl-panel").hidden = !d.widgets.includes("readwise_highlight");
+  // the grid is for Readwise highlights (the Daily Review is whatever Readwise picked today)
+  $("#hl-panel").hidden = !d.widgets.includes("readwise_highlight") || d.side[0] !== "hide";
   if (!$("#hl-panel").hidden) loadHighlights();
 }
 
@@ -868,15 +871,19 @@ async function loadHighlights() {
   if (v.source) q.set("source", v.source);
   q.set("categories", (v.categories || []).join(","));
   if (v.max_words !== undefined && v.max_words !== "") q.set("max_words", +v.max_words || 0);
+  if (v.min_words !== undefined && v.min_words !== "") q.set("min_words", +v.min_words || 0);
   const grid = $("#hl-grid");
   grid.innerHTML = `<p class="muted">Loading…</p>`;
   let r;
   try { r = await json(`/api/highlights?${q}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
   if (S.cur !== d.id) return;
-  const showHidden = $("#hl-show-hidden").checked;
-  const items = r.items.filter(h => showHidden || !h.hidden);
-  $("#hl-count").textContent = `${r.count} in the rotation` + (r.hidden_here ? ` · ${r.hidden_here} hidden` : "");
-  grid.innerHTML = items.slice(0, 300).map(h => `<div class="hl ${h.hidden ? "hidden" : ""}" data-hl="${esc(h.id)}" title="${h.hidden ? "Hidden: click to bring it back" : "Click to hide it from inkdash"}">
+  const showHidden = $("#hl-show-hidden").checked, showOut = $("#hl-show-out").checked;
+  const items = r.items.filter(h => h.left_out ? showOut : (showHidden || !h.hidden));
+  $("#hl-count").textContent = `${r.count} in the rotation` + (r.hidden_here ? ` · ${r.hidden_here} hidden` : "") + (r.left_out ? ` · ${r.left_out} left out` : "");
+  grid.innerHTML = items.slice(0, 300).map(h => h.left_out
+    ? `<div class="hl out" title="Left out by the quality filter"><q>${esc(h.text) || "<i>(nothing to read)</i>"}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
+      <div class="help">left out: <b>${esc(h.left_out)}</b></div></div>`
+    : `<div class="hl ${h.hidden ? "hidden" : ""}" data-hl="${esc(h.id)}" title="${h.hidden ? "Hidden: click to bring it back" : "Click to hide it from inkdash"}">
       <q>${esc(h.text)}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
       <div class="help">${h.words} words${h.category ? " · " + esc(h.category) : ""}${h.hidden ? ' · <b>hidden</b>' : ""}</div></div>`).join("")
     + (items.length > 300 ? `<p class="muted">…and ${items.length - 300} more.</p>` : "")
@@ -889,6 +896,7 @@ async function loadHighlights() {
   });
 }
 $("#hl-show-hidden").onchange = loadHighlights;
+$("#hl-show-out").onchange = loadHighlights;
 
 // ---- template variables (a collection, a source, numbers) as a form
 async function renderVars(d) {
@@ -906,6 +914,12 @@ function varInput(k, s) {
   if (s.type === "select") return `<select data-v="${esc(k)}">${(s.options || []).map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   if (s.type === "collection") return `<select data-v="${esc(k)}">${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)}</option>`).join("")}</select>`;
   if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
+  if (s.type === "place") {
+    const p = v && typeof v === "object" ? v : {};
+    return `<div class="muted" data-place-now="${esc(k)}" style="margin-bottom:6px">${p.name ? `<b>${esc(p.name)}</b> (${(+p.latitude).toFixed(2)}, ${(+p.longitude).toFixed(2)})` : "Not set yet: search below."}</div>
+      <div class="inline"><input type="search" data-place-q="${esc(k)}" placeholder="Search a town or city…"><button class="small" data-place-go="${esc(k)}" style="flex:0">Find</button></div>
+      <div class="vlist" data-place-res="${esc(k)}" style="margin-top:6px"></div>`;
+  }
   if (s.type === "multi") {
     const on = new Set(Array.isArray(v) ? v : []);
     return `<div class="wchips">${(s.options || []).map(([o, l]) => `<label><input type="checkbox" data-m="${esc(k)}" value="${esc(o)}" ${on.has(o) ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>`;
@@ -916,6 +930,23 @@ function bindVars(specs) {
   $$("#vars [data-var]").forEach(el => {
     const k = el.dataset.var, s = specs[k];
     el.querySelectorAll("[data-v]").forEach(i => i.oninput = () => { S.vars[k] = s.type === "number" ? +i.value : i.value; varsChanged(); });
+    const go = el.querySelector("[data-place-go]"), qi = el.querySelector("[data-place-q]");
+    if (go) {
+      const find = async () => {
+        const q = qi.value.trim(); if (!q) return;
+        const box = el.querySelector("[data-place-res]");
+        const res = await json(`/api/geocode?q=${encodeURIComponent(q)}`);
+        box.innerHTML = res.map((r, i) => `<button class="small" data-g="${i}">${esc(r.name)}, ${esc(r.admin || "")} ${esc(r.country || "")}</button>`).join("") || `<span class="muted">Nothing found.</span>`;
+        box.querySelectorAll("[data-g]").forEach(b => b.onclick = () => {
+          const r = res[+b.dataset.g];
+          S.vars[k] = { name: r.name, latitude: r.latitude, longitude: r.longitude };
+          el.querySelector("[data-place-now]").innerHTML = `<b>${esc(r.name)}</b> (${(+r.latitude).toFixed(2)}, ${(+r.longitude).toFixed(2)})`;
+          box.innerHTML = ""; qi.value = ""; varsChanged();
+        });
+      };
+      go.onclick = find;
+      qi.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); find(); } };
+    }
     el.querySelectorAll("[data-m]").forEach(i => i.onchange = () => {
       S.vars[k] = Array.from(el.querySelectorAll("[data-m]")).filter(c => c.checked).map(c => c.value); varsChanged();
     });

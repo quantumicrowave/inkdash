@@ -28,7 +28,7 @@ from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, S
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -776,11 +776,13 @@ async def put_source(sid: str, request: Request):
 
 # ---------------------------------------------------------------------- highlights
 @app.get("/api/highlights")
-async def highlights(dashboard: str = "", source: str = "", categories: str = "", max_words: int = -1):
-    """The highlights a Highlights dashboard goes through, in its order, with the hidden
-    ones marked: for the preview grid. Query values override the dashboard's settings
-    (so the grid follows the form before it is saved)."""
-    opts: dict = {"source": "favorites", "categories": [], "max_words": 0}
+async def highlights(dashboard: str = "", source: str = "", categories: str = "", max_words: int = -1,
+                     min_words: int = -1):
+    """The highlights a Readwise highlights dashboard goes through, in its order, with the
+    hidden ones marked, and those its quality filter leaves out (with why): for the grid.
+    Query values override the dashboard's settings (so the grid follows the form before it
+    is saved)."""
+    opts: dict = {"source": "favorites", "categories": [], "max_words": 0, "min_words": 0}
     d = cfg.get_dashboard(dashboard) if dashboard else None
     for w in (d or {}).get("widgets") or []:
         if w.get("type") == "readwise_highlight":
@@ -792,14 +794,18 @@ async def highlights(dashboard: str = "", source: str = "", categories: str = ""
         opts["categories"] = [c for c in categories.split(",") if c]
     if max_words >= 0:
         opts["max_words"] = max_words
+    if min_words >= 0:
+        opts["min_words"] = min_words
     ctx = render.make_context(cfg, http, state, 0, d or {})
-    src, items = await rw.highlight_pool(ctx, opts, include_hidden=True)
+    src, items = await rw.highlight_pool(ctx, opts, include_hidden=True, include_left_out=True)
     hid = rw.hidden(state)
-    shown = [h for h in items if not h["hidden"]]
-    return {"source": src, "count": len(shown), "hidden_here": len(items) - len(shown), "hidden_total": len(hid),
+    kept = [h for h in items if not h["left_out"]]
+    shown = [h for h in kept if not h["hidden"]][:rw.MAX_POOL]
+    return {"source": src, "count": len(shown), "hidden_here": sum(h["hidden"] for h in kept),
+            "left_out": len(items) - len(kept), "hidden_total": len(hid),
             "items": [{"id": h.get("id"), "text": h["text"], "title": h.get("title"), "author": h.get("author"),
-                       "category": h.get("category"), "words": rw.words(h["text"]), "hidden": h["hidden"]}
-                      for h in items]}
+                       "category": h.get("category"), "words": rw.words(h["text"]), "hidden": h["hidden"],
+                       "left_out": h["left_out"]} for h in items]}
 
 
 @app.put("/api/highlights/{hid}")

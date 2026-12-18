@@ -74,8 +74,7 @@ def blocks(cfg: Config) -> list[Block]:
 def stays_by_default(cfg: Config, did: str) -> bool:
     """The Daily Review isn't moved on by the timeline unless asked: you go through it."""
     d = cfg.get_dashboard(did) or {}
-    tpl = d.get("_template") or d.get("template")
-    return tpl == "highlights" and (d.get("_variables") or d.get("variables") or {}).get("source") == "review"
+    return (d.get("_template") or d.get("template")) == "review"
 
 
 @dataclass

@@ -56,7 +56,10 @@ with TestClient(A.app) as c:
           f"schedule rule became a block: {st['timeline']}")
     check(not Path(CFG, "dashboards", "home.yaml").exists(), "Home Assistant dashboard removed")
     rv = A.cfg.raw["review"]
-    check(rv.get("template") == "highlights" and rv.get("variables") == {"source": "review"}, f"review merged: {rv}")
+    check(rv.get("template") == "review" and not rv.get("variables"), f"review is its own template: {rv}")
+    wv = A.cfg.raw["weather"].get("variables") or {}
+    check(wv.get("units") == "metric" and wv.get("place", {}).get("latitude") is not None,
+          f"weather got the place and units: {wv}")
     check("side_buttons" not in A.cfg.raw["mine"], "side_buttons stripped")
     check("limit" not in (A.cfg.raw["highlights"].get("variables") or {}), "old highlight variables dropped")
 
@@ -101,7 +104,7 @@ with TestClient(A.app) as c:
     check(int(kv["sync"]) > time.time(), "sync time in the future")
     d_lines = [x.split() for x in lines if x.startswith("d ")]
     by_name = {x[7]: x for x in d_lines}
-    check(by_name["Highlights"][4:6] == ["hide", "next"], f"highlights side: {by_name['Highlights']}")
+    check(by_name["Readwise%20highlights"][4:6] == ["hide", "next"], "highlights side")
     check(by_name["Morning%20review"][4:6] == ["previous", "review"], "review side")
     check(by_name["Weather"][4:6] == ["previous", "next"] and by_name["Weather"][2] == "2", "weather: 3 days, the canned forecast has 3 (one kept back for after midnight)")
     review_n = by_name["Morning%20review"][1]
@@ -110,7 +113,7 @@ with TestClient(A.app) as c:
     check(sum(1 for x in lines if x.startswith(f"v {weather_n} 0 ")) >= 3, "weather drawn ahead")
     check(any(x.startswith("w ") for x in lines) and any(x.startswith("c ") for x in lines), "plan lines")
     s_lines = {x.split()[1] for x in lines if x.startswith("s ")}
-    check(by_name["Highlights"][1] in s_lines and weather_n not in s_lines, "highlights stay where left; weather doesn't")
+    check(by_name["Readwise%20highlights"][1] in s_lines and weather_n not in s_lines, "highlights stay where left; weather doesn't")
     # the review left at its 2nd highlight on the X4 carries on from there after the sync
     rv_keys = [x.split()[3] for x in lines if x.startswith(f"i {review_n} ")]
     r2 = c.get("/api/device/manifest", params={"fw": "1.9.0", "picks": f"{review_n}:{rv_keys[1]}:600"}, headers=H)
@@ -124,13 +127,13 @@ with TestClient(A.app) as c:
         check(c.get(f"/api/device/item/{k}", headers=H).status_code == 200, "frame downloadable")
 
     # ---- hiding a highlight on the X4
-    hl_n = by_name["Highlights"][1]
+    hl_n = by_name["Readwise%20highlights"][1]
     hl_keys = [x.split()[3] for x in lines if x.startswith(f"i {hl_n} ")]
-    before = int(by_name["Highlights"][2])
+    before = int(by_name["Readwise%20highlights"][2])
     r = c.get("/api/device/manifest", params={"fw": "1.9.0", "hidden": hl_keys[0]}, headers=H)
     time.sleep(2)
     r = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H)
-    after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Highlights"][2])
+    after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Readwise%20highlights"][2])
     check(after == before - 1, f"hidden highlight left the rotation ({before} -> {after})")
     g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
     check(g["hidden_here"] == 1 and len(g["items"]) == before, "grid shows the hidden one, marked")
@@ -139,7 +142,24 @@ with TestClient(A.app) as c:
     g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
     check(g["hidden_here"] == 0, "restored from the web UI")
     g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all", "max_words": 8}).json()
-    check(g["count"] > 0 and all(x["words"] <= 8 for x in g["items"]), "length filter")
+    check(g["count"] > 0 and all(x["words"] <= 8 for x in g["items"] if not x["left_out"]), "length filter")
+    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all"}).json()
+    why = sorted(x["left_out"] for x in g["items"] if x["left_out"])
+    check(g["left_out"] == 4 and why == ["a duplicate", "only an image or a link", "only an image or a link",
+                                         "too short (1 word)"], f"quality filter: {why}")
+    check(not any("**" in x["text"] for x in g["items"]), "markdown cleaned")
+    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all", "min_words": 0}).json()
+    check(g["left_out"] == 3, "Shortest 0 lets the short one through, never the image, link or duplicate")
+
+    # ---- a weather place chosen in the web UI
+    r = c.patch("/api/dashboards/weather", json={"name": "Weather", "variables": {
+        "place": {"name": "Oslo", "latitude": 59.91, "longitude": 10.75}, "units": "imperial", "days": 3}})
+    check(r.status_code == 200, r.text[:200])
+    w = next(x for x in A.cfg.get_dashboard("weather")["widgets"] if x["type"] == "weather")
+    check(w["options"]["place"]["name"] == "Oslo" and w["options"]["units"] == "imperial", f"place saved: {w}")
+    from inkdash import plugins as P
+    wd = P.REGISTRY["weather"](w["options"])
+    check(wd.place(None)["latitude"] == 59.91 and wd.units(None) == "imperial", "the widget uses them")
 
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),

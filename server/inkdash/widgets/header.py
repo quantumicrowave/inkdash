@@ -15,9 +15,9 @@ def battery_icon(pct: int | None) -> str:
 class Header(Widget):
     name = "header"
     title = "Header"
-    description = "Today's date, an optional title (defaults to your location) and the X4's battery."
+    description = "Today's date, an optional title and the X4's battery."
     options = {
-        "title": {"default": "", "help": "Text shown under the date (defaults to the location name)."},
+        "title": {"default": "", "help": "Text shown under the date."},
         "date_format": {"default": "%A", "help": "strftime format of the big line."},
         "sub_format": {"default": "%-d %B", "help": "strftime format of the small line."},
         "show_battery": {"default": True, "type": "bool"},
@@ -35,7 +35,7 @@ class Header(Widget):
         names = (ctx.locale.get("days"), ctx.locale.get("months"))
         line1 = _fmt(now, self.opts["date_format"], *names)
         line2 = _fmt(now, self.opts["sub_format"], *names)
-        title = self.opts["title"] or ctx.location.get("name", "")
+        title = self.opts["title"] or ""
         if c.w > c.h * 7:  # a thin strip (landscape): everything on one line
             self._strip(c, ctx, line1, line2, title)
             return

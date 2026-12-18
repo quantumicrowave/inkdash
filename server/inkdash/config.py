@@ -75,6 +75,7 @@ OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
 MIGRATION_MARK = "migrated-1.4"
 MIGRATION_MARK_15 = "migrated-1.5"
 MIGRATION_MARK_19 = "migrated-1.9"
+MIGRATION_MARK_191 = "migrated-1.9.1"
 CUSTOM_KEYS = ("variables", "name", "description")
 
 
@@ -148,8 +149,11 @@ class Config:
             atomic_write(SETTINGS_FILE, (EXAMPLE_DIR / "settings.yaml").read_text(encoding="utf-8"))
         if not any(DASH_DIR.glob("*.yaml")):
             for t in DEFAULT_DASHBOARDS[:4]:  # the ones on the buttons
-                atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml({"template": t}))
-            for m in (MIGRATION_MARK, MIGRATION_MARK_15, MIGRATION_MARK_19):
+                d = {"template": t}
+                if t == "weather":  # somewhere to start from; search your own place in its settings
+                    d["variables"] = {"place": dict(DEFAULT_SETTINGS["location"]), "units": "metric"}
+                atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml(d))
+            for m in (MIGRATION_MARK, MIGRATION_MARK_15, MIGRATION_MARK_19, MIGRATION_MARK_191):
                 (DATA_DIR / m).touch()
         if not (DATA_DIR / MIGRATION_MARK).exists():
             self._migrate_13()
@@ -157,6 +161,8 @@ class Config:
             self._migrate_14()
         if not (DATA_DIR / MIGRATION_MARK_19).exists():
             self._migrate_18()
+        if not (DATA_DIR / MIGRATION_MARK_191).exists():
+            self._migrate_190()
         if not COLLECTIONS_FILE.exists():
             shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
         sec = read_yaml(SECRETS_FILE)
@@ -267,8 +273,7 @@ class Config:
                 continue
             t, new = d.get("template"), dict(d)
             if t == "review":
-                new = {"template": "highlights", "name": d.get("name") or "Daily review",
-                       "variables": {"source": "review"}}
+                new = {"template": "review", "name": d.get("name") or "Daily review"}
             elif t == "highlights":
                 new = {"template": "highlights"} | {k: d[k] for k in ("name", "description") if k in d}
             elif t in ("home", "book"):
@@ -312,6 +317,29 @@ class Config:
             _backup(SETTINGS_FILE)
             atomic_write(SETTINGS_FILE, dump_yaml(raw))
         (DATA_DIR / MIGRATION_MARK_19).touch()
+
+    def _migrate_190(self) -> None:
+        """1.9.1: the Daily Review is a template of its own again (Readwise daily review),
+        and the weather's place and units are set on each Weather dashboard."""
+        raw = deep_merge(DEFAULT_SETTINGS, read_yaml(SETTINGS_FILE) if SETTINGS_FILE.exists() else {})
+        place = {k: v for k, v in (raw.get("location") or {}).items() if k in ("name", "latitude", "longitude")}
+        units = raw.get("units") or "metric"
+        for p in sorted(DASH_DIR.glob("*.yaml")):
+            try:
+                d = read_yaml(p)
+            except Exception:
+                continue
+            new = dict(d)
+            v = d.get("variables") or {}
+            if d.get("template") == "highlights" and v.get("source") == "review":
+                new = {"template": "review"} | {k: d[k] for k in ("name", "description") if k in d}
+            elif d.get("template") == "weather" and "place" not in v:
+                new["variables"] = v | ({"place": place} if place.get("latitude") is not None else {}) \
+                    | {"units": units}
+            if new != d:
+                _backup(p)
+                atomic_write(p, dump_yaml(new))
+        (DATA_DIR / MIGRATION_MARK_191).touch()
 
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the

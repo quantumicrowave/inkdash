@@ -67,7 +67,8 @@ class Weather(Widget):
     side_help = "the coming days: tomorrow, then the day after"
     title = "Weather"
     description = ("Current conditions, today's range and an hourly strip from Open-Meteo, with advice on what to "
-                   "wear and whether to take an umbrella. Uses `location:` from the config.")
+                   "wear and whether to take an umbrella. `place: {name, latitude, longitude}` and `units:` "
+                   "(metric | imperial) are set on the dashboard.")
     options = {
         "variant": {"default": "auto", "help": "auto | full | compact | advice"},
         "hours": {"default": 0, "type": "int", "help": "Points in the hourly strip (0 = as many as fit)."},
@@ -78,18 +79,27 @@ class Weather(Widget):
         "umbrella_probability": {"default": 45, "type": "int", "help": "% chance of rain that triggers the umbrella advice."},
         "wear": {"default": None, "type": "list",
                  "help": "Override clothing rules: list of [feels_like_min_°C, text], warmest first."},
-        "latitude": {"default": None, "type": "float", "help": "Override the global location."},
+        "place": {"default": {}, "type": "dict", "help": "{name, latitude, longitude}: where the forecast is for."},
+        "units": {"default": "", "help": "metric | imperial"},
+        "latitude": {"default": None, "type": "float", "help": "Instead of place."},
         "longitude": {"default": None, "type": "float"},
     }
     ttl = 1200
 
+    def place(self, ctx) -> dict:
+        p = self.opts.get("place")
+        return p if isinstance(p, dict) and p.get("latitude") is not None else ctx.location
+
+    def units(self, ctx) -> str:
+        return self.opts.get("units") or ctx.units
+
     async def fetch(self, ctx):
-        loc = ctx.location
+        loc = self.place(ctx)
         lat = self.opts["latitude"] or loc.get("latitude")
         lon = self.opts["longitude"] or loc.get("longitude")
         if lat is None or lon is None:
-            raise ValueError("set location: latitude/longitude in the config")
-        imperial = ctx.units == "imperial"
+            raise ValueError("choose a place in the dashboard's settings")
+        imperial = self.units(ctx) == "imperial"
         params = {
             "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 7,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day",
@@ -156,7 +166,7 @@ class Weather(Widget):
         return data | {"current": cur, "daily": {k: v[skip:] for k, v in daily.items()}}
 
     def advice(self, data, ctx, offset: int = 0) -> dict:
-        imperial = ctx.units == "imperial"
+        imperial = self.units(ctx) == "imperial"
         now = datetime.fromisoformat(data["current"]["time"])
         hours = self._hours(data)
         start, end = int(self.opts["day_start"]), int(self.opts["day_end"])
@@ -244,7 +254,7 @@ class Weather(Widget):
         ls = max(12, min(19, tsize * 0.24))
         c.text_box((x + 3, y0 + h * 0.46 + tsize * 0.46, label_w, max(ls * 2.6, h - (h * 0.46 + tsize * 0.46))),
                    f"{label} · feels {round(cur['apparent_temperature'])}°", max_size=ls, min_size=11)
-        wind_u = "mph" if ctx.units == "imperial" else "km/h"
+        wind_u = "mph" if self.units(ctx) == "imperial" else "km/h"
         sunset = (daily.get("sunset") or [""])[0][11:16]
         sunrise = (daily.get("sunrise") or [""])[0][11:16]
         stats = [
@@ -321,7 +331,7 @@ class Weather(Widget):
         today = datetime.fromisoformat(data["current"]["time"]).date()
         day = datetime.fromisoformat(d["time"][i]).date()
         icon, label = wmo(d["weather_code"][i])
-        wind_u = "mph" if ctx.units == "imperial" else "km/h"
+        wind_u = "mph" if self.units(ctx) == "imperial" else "km/h"
         compact = variant == "compact" or c.h < 150
         top_h = c.h if compact else round(c.h * (0.33 if variant == "full" else 0.55))
         narrow = c.w < 600 and not compact
@@ -335,7 +345,7 @@ class Weather(Widget):
                size=min(head_h * (0.22 if narrow else 0.17), 24), anchor="la", max_width=c.w - x if narrow else c.w * 0.5 - x)
         if not compact:
             stats = [("water-outline", f"{d['precipitation_probability_max'][i] or 0}% · {d['precipitation_sum'][i] or 0:g}"
-                      + (" in" if ctx.units == "imperial" else " mm")),
+                      + (" in" if self.units(ctx) == "imperial" else " mm")),
                      ("weather-windy", f"{round(d['wind_speed_10m_max'][i] or 0)} {wind_u}"),
                      ("weather-sunset-up", (d.get("sunrise") or [""] * 7)[i][11:16]),
                      ("weather-sunset-down", (d.get("sunset") or [""] * 7)[i][11:16])]

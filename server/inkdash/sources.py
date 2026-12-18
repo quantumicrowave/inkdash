@@ -25,14 +25,9 @@ CORE_WIDGETS = ("header", "text", "divider")
 SOURCES: dict[str, dict[str, Any]] = {
     "weather": {
         "id": "weather", "name": "Weather", "icon": "weather-partly-cloudy",
-        "description": "Forecasts from Open-Meteo: free, no account or key. Includes what-to-wear and umbrella advice.",
-        "fields": [
-            {"key": "location.name", "label": "Place name", "type": "text", "geocode": True},
-            {"key": "location.latitude", "label": "Latitude", "type": "number"},
-            {"key": "location.longitude", "label": "Longitude", "type": "number"},
-            {"key": "units", "label": "Units", "type": "select",
-             "options": [["metric", "Metric (°C, km/h)"], ["imperial", "Imperial (°F, mph)"]]},
-        ],
+        "description": "Forecasts from Open-Meteo: free, no account or key. Includes what-to-wear and umbrella "
+                       "advice. Each Weather dashboard has its own place and units.",
+        "fields": [],  # the place and units are set on each Weather dashboard
         "secrets": [], "widgets": ["weather"], "templates": ["weather"],
     },
     "readwise": {
@@ -43,7 +38,7 @@ SOURCES: dict[str, dict[str, Any]] = {
         "secrets": [{"name": "readwise_token", "label": "Access token",
                      "help": "From https://readwise.io/access_token"}],
         "widgets": ["readwise_highlight", "reading_session", "reading_streak"],
-        "templates": ["highlights", "reading"],
+        "templates": ["highlights", "review", "reading"],
     },
     "art": {
         "id": "art", "name": "Art", "icon": "palette-outline",

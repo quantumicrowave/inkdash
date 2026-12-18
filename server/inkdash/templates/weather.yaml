@@ -3,7 +3,9 @@ description: "The full forecast across the whole screen."
 grid: [1, 1]
 style: {padding: 20}
 variables:
+  place: {label: Place, type: place, default: {}, help: "Search a town or city; the forecast is for there."}
+  units: {label: Units, type: select, options: [[metric, "Metric (°C, km/h)"], [imperial, "Imperial (°F, mph)"]], default: metric}
   days: {label: Days, type: number, default: 3, help: "Today plus the following days, one screen each for the side buttons (1-7)."}
 widgets:
   - type: weather
-    options: {variant: full, days: "${days}"}
+    options: {variant: full, days: "${days}", place: "${place}", units: "${units}"}
