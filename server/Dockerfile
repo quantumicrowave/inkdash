@@ -5,7 +5,6 @@ LABEL org.opencontainers.image.source="https://github.com/quantumicrowave/inkdas
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/config/pylib \
     INKDASH_CONFIG=/config \
     PORT=8080 \
     DEVICE_PORT=8081

@@ -2,6 +2,34 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.9.0] - 2026-12-18
+
+Leaner: inkdash is now for things that change a few times a day (highlights, reading, weather, art), and everything in it is meant to be tested and used.
+
+Removed
+- Plugins (custom widgets), your own data sources and your own templates. Your own dashboards stay: change a template's layout, or draw a static one.
+- Home Assistant, the Current book template, the `image_url` and `device_status` widgets. Dashboards that used them are moved to `data/backups` on the first start.
+- The on/off switch for each data source: a built-in source is always on.
+- Per-dashboard refresh intervals and side-button settings, schedule rules, `rotate_minutes`, quiet hours, "Sync every" and the black-and-white-first delay. The 1.9 migration turns schedule rules into timeline blocks.
+
+New
+- **Day timeline** (Settings): time blocks, each with a group of dashboards that take turns every N minutes; each time a dashboard comes round it shows its next highlight or artwork (the Daily Review from its first one each morning). One place instead of each dashboard's rotation plus schedule rules. A bar shows the day, the sync times and now.
+- **Sync times** (Settings), `06:00, 12:00, 18:00` by default, instead of an interval; no more midnight sync. The new Daily Review arrives with the morning sync.
+- **One Highlights template** (Daily Review is one of its sources): from the Daily Review, favourites or everything; only some kinds (books, articles, tweets, podcasts, supplementals); only those up to N words. Its settings show a **grid of every highlight that passes**, in the X4's order: click to hide one from inkdash for good, or to bring it back.
+- X4 side buttons by template: Highlights hide the one on screen for good (it reaches the server at the next sync) / next; the Daily Review goes back and forth, and past its last highlight shows a *Review complete* screen and syncs at once to mark the review done in Readwise. Small icons by the side buttons, drawn into each frame, say what they do.
+- **Weather drawn ahead** every two hours between syncs: the hourly strip starts at the right hour, and today's range and the days move on at midnight. "Today" in a reading session turns into "yesterday" at midnight the same way. Three days by default; bigger text (range, rain, wind, sunset, the hourly strip).
+- The reading streak counts up to yesterday: not having read yet today never breaks it.
+- Logs download as text files: the server's (☰ → Logs) and the X4's wake log (Device tab).
+
+Changed on the X4
+- Browsing is always in quick black and white; the 4 grays are drawn on timed wakes and once, just before it sleeps (no more gray redraw a few seconds after each press).
+- Waking shows the eye at once, and going back to sleep the moon, by updating just that corner.
+- The menu's *Sync every* is gone; *Sync now* shows the sync times.
+
+Fixed
+- The Reading dashboard crashed drawing a session recap (a text box with a fractional height).
+- On phones, the mockup's front button lost its green as soon as it was tapped.
+
 ## [1.8.1] - 2026-12-17
 
 - Web UI: on phones the preview no longer has a white band under the dashboard (the mockup's screen was stretched to the height of its front buttons).

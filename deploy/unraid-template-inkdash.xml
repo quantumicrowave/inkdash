@@ -10,7 +10,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/quantumicrowave/inkdash/issues</Support>
   <Project>https://github.com/quantumicrowave/inkdash</Project>
-  <Overview>Server-rendered e-paper dashboards for the Xteink X4: Readwise, Readwise Books, Home Assistant, weather and art. Dashboards, schedule and device settings are edited in the web UI; widgets are plugins in /config/plugins.</Overview>
+  <Overview>Server-rendered e-paper dashboards for the Xteink X4: Readwise highlights and reading, weather and art. Dashboards, the day timeline and device settings are edited in the web UI.</Overview>
   <Category>Tools: HomeAutomation:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/quantumicrowave/inkdash/main/docs/icon.png</Icon>
