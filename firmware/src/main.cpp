@@ -98,8 +98,8 @@ struct RtcState {
   char statusText[28];
   char lastResult[28];    // outcome of the last sync, for the menu
   bool serverOk;          // the server answered the last request
-  bool quickOnScreen;     // a frame is showing in quick black and white, 4 grays still to come
-  uint8_t grayDelayS;     // idle seconds before a quick frame turns 4-gray (0: always gray)
+  bool quickOnScreen;     // a frame is showing in quick black and white (awake); 4 grays come before sleep
+  bool reviewPending;     // the Daily Review was finished on the X4; the next sync tells Readwise
   char uiUrl[96];         // where the web UI is (the X4 may use a LAN port that only serves it)
   char offered[16];       // firmware version the server offers
   bool lowBattery;        // the low-battery screen is showing
@@ -113,9 +113,9 @@ struct RtcState {
   uint32_t holdS;       // how long a dashboard picked on the X4 stays before the plan takes over
   uint32_t clockSetAt;  // epoch when the server last set the clock
   float clockRate;      // real seconds per second of the X4's sleep clock (measured between syncs)
-  uint32_t syncEveryS;  // the sync interval (Settings): failed syncs retry sooner, never later
+  uint32_t syncEveryS;  // the time to the next sync when it was set: failed syncs retry sooner, never later
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D09;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0A;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -136,7 +136,6 @@ static void resetState() {
   memset(&st, 0, sizeof(st));
   st.magic = RTC_MAGIC;
   st.sleepS = DEFAULT_SLEEP_S;
-  st.grayDelayS = 3;
   st.chosenDash = -1;
   st.holdS = 1800;
   st.clockRate = 1.0f;
@@ -171,13 +170,16 @@ static void setClock(uint32_t real) {
 // /inkdash/f/<key>.bin   frames, named by the server's content key (decompressed)
 // /inkdash/dash.txt      one line per dashboard: n count current left right refresh
 // /inkdash/d<n>.txt      that dashboard's item keys, 17 bytes each ("<16 hex>\n")
+// /inkdash/plan.txt      the plan until the next sync (see below)
+// /inkdash/hidden.txt    highlights hidden with a side button, until a sync drops them
 static constexpr uint8_t MAX_DASH = 12;
 static constexpr const char* SD_ROOT = "/inkdash";
 struct DashInfo {
   bool present = false;
   uint16_t count = 0, current = 0;
-  char left[10] = "previous", right[10] = "next";
+  char left[10] = "previous", right[10] = "next";  // previous | next | hide | review | -
   bool full = false;  // the dashboard asks for full refreshes (photos)
+  char done[17] = "";  // the Daily Review: the screen after its last highlight
 };
 static DashInfo dashes[MAX_DASH];
 
@@ -214,34 +216,69 @@ static bool loadDashInfo() {
 }
 
 // ---- the plan: what to show until the next sync ---------------------------------
-// From the server with each sync (/inkdash/plan.txt): `c n epoch item` (dashboard n's
-// current item from then on: the next highlight, today's artwork), `s epoch n` (the
-// schedule's dashboard from then on, -1 none) and `q from to` (quiet hours). Timed wakes
-// between syncs follow it without WiFi.
+// From the server with each sync (/inkdash/plan.txt), followed on timed wakes without WiFi:
+//   w epoch n        from then on the day timeline shows dashboard n (-1: leave the screen)
+//   c n epoch item   dashboard n's current item from then on (its next highlight, artwork)
+//   v n k epoch key  item k of dashboard n is this frame from then on (the weather's hours,
+//                    "today" after midnight)
+//   e n key          the screen after the last Daily Review highlight
 struct PlanC { uint32_t t; uint8_t n; uint16_t k; };
-struct PlanS { uint32_t t; int8_t n; };
-struct PlanQ { uint32_t a, b; };
+struct PlanW { uint32_t t; int8_t n; };
+struct PlanV { uint32_t t; uint8_t n; uint16_t k; char key[17]; };
 static std::vector<PlanC> planC;
-static std::vector<PlanS> planS;
-static std::vector<PlanQ> planQ;
+static std::vector<PlanW> planW;
+static std::vector<PlanV> planV;
+static std::vector<uint64_t> hiddenKeys;  // sorted
+static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
 
 static void loadPlan() {
-  planC.clear(), planS.clear(), planQ.clear();
+  planC.clear(), planW.clear(), planV.clear();
   FsFile f = SdMan.open((String(SD_ROOT) + "/plan.txt").c_str(), O_RDONLY);
-  if (!f) return;
-  char line[64];
-  while (f.available()) {
-    if (f.fgets(line, sizeof line) <= 0) break;
-    unsigned a, b, c;
-    int n;
-    if (line[0] == 'c' && sscanf(line + 2, "%u %u %u", &a, &b, &c) == 3 && a < MAX_DASH)
-      planC.push_back({b, (uint8_t)a, (uint16_t)c});
-    else if (line[0] == 's' && sscanf(line + 2, "%u %d", &a, &n) == 2)
-      planS.push_back({a, (int8_t)n});
-    else if (line[0] == 'q' && sscanf(line + 2, "%u %u", &a, &b) == 2)
-      planQ.push_back({a, b});
+  if (f) {
+    char line[80];
+    while (f.available()) {
+      if (f.fgets(line, sizeof line) <= 0) break;
+      unsigned a, b, c;
+      int n;
+      char key[20];
+      if (line[0] == 'c' && sscanf(line + 2, "%u %u %u", &a, &b, &c) == 3 && a < MAX_DASH)
+        planC.push_back({b, (uint8_t)a, (uint16_t)c});
+      else if (line[0] == 'w' && sscanf(line + 2, "%u %d", &a, &n) == 2)
+        planW.push_back({a, (int8_t)n});
+      else if (line[0] == 'v' && sscanf(line + 2, "%u %u %u %19s", &a, &b, &c, key) == 4 && a < MAX_DASH &&
+               strlen(key) == 16) {
+        PlanV v{c, (uint8_t)a, (uint16_t)b, {}};
+        strlcpy(v.key, key, sizeof v.key);
+        planV.push_back(v);
+      } else if (line[0] == 'e' && sscanf(line + 2, "%u %19s", &a, key) == 2 && a < MAX_DASH && strlen(key) == 16)
+        strlcpy(dashes[a].done, key, sizeof dashes[a].done);
+    }
+    f.close();
   }
-  f.close();
+  hiddenKeys.clear();
+  FsFile h = SdMan.open((String(SD_ROOT) + "/hidden.txt").c_str(), O_RDONLY);
+  if (h) {
+    char line[24];
+    while (h.available() && h.fgets(line, sizeof line) > 0)
+      if (strlen(line) >= 16) hiddenKeys.push_back(keyValue(line));
+    h.close();
+  }
+  std::sort(hiddenKeys.begin(), hiddenKeys.end());
+}
+
+static void saveHidden() {
+  FsFile h = SdMan.open((String(SD_ROOT) + "/hidden.txt").c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+  if (!h) return;
+  char k[18];
+  for (const uint64_t v : hiddenKeys) {
+    snprintf(k, sizeof k, "%016llx\n", (unsigned long long)v);
+    h.write(k, 17);
+  }
+  h.close();
+}
+
+static bool isHidden(const char* key) {
+  return std::binary_search(hiddenKeys.begin(), hiddenKeys.end(), keyValue(key));
 }
 
 // Dashboard n's current item at `now` (the plan, else what the last sync said).
@@ -257,29 +294,63 @@ static bool holdActive(uint32_t now) {
   return st.chosenDash >= 0 && st.chosenAt && now >= st.chosenAt && now - st.chosenAt < st.holdS;
 }
 
+static bool itemKey(uint8_t n, uint16_t k, char out[17]);
+
+// The frame for item k of dashboard n at `now`: drawn ahead for later hours when the
+// server did so; k == count is the Daily Review's last screen.
+static bool itemKeyAt(uint8_t n, uint16_t k, uint32_t now, char out[17]) {
+  if (n >= MAX_DASH || !dashes[n].present) return false;
+  if (k == dashes[n].count && dashes[n].done[0]) {
+    strlcpy(out, dashes[n].done, 17);
+    return true;
+  }
+  if (!itemKey(n, k, out)) return false;
+  uint32_t best = 0;
+  for (const auto& v : planV)
+    if (v.n == n && v.k == k && v.t <= now && v.t >= best) best = v.t, strlcpy(out, v.key, 17);
+  return true;
+}
+
+// From item k on (dir +1 / -1), the first one not hidden with a side button.
+static int16_t skipHidden(uint8_t n, int16_t k, int8_t dir) {
+  const DashInfo& d = dashes[n];
+  if (!d.count || strcmp(d.left, "hide")) return k;
+  char key[17];
+  for (uint16_t i = 0; i < d.count; i++) {
+    const int16_t c = ((k + dir * (int)i) % d.count + d.count) % d.count;
+    if (itemKey(n, c, key) && !isHidden(key)) return c;
+  }
+  return k;  // all hidden
+}
+
 // What should be on screen at `now`: a dashboard picked on the X4 (for the hold time),
-// else the schedule's, else the one last picked (or shown), each at its current item.
+// else the day timeline's, else whatever is on screen, each at its current item.
 static void planTarget(uint32_t now, uint8_t& dash, int16_t& item) {
-  if (holdActive(now) && dashes[st.chosenDash].present) {
+  if (holdActive(now) && st.chosenDash < MAX_DASH && dashes[st.chosenDash].present) {
     dash = st.chosenDash, item = st.chosenItem;
     return;
   }
-  int8_t sched = -1;
+  int8_t w = -1;
   uint32_t best = 0;
-  for (const auto& s : planS)
-    if (s.t <= now && s.t >= best) best = s.t, sched = s.n;
-  dash = sched >= 0 && sched < MAX_DASH && dashes[sched].present ? sched
-         : st.chosenDash >= 0 && dashes[st.chosenDash].present ? st.chosenDash
-                                                                 : st.dash;
+  for (const auto& p : planW)
+    if (p.t <= now && p.t >= best) best = p.t, w = p.n;
+  if (w >= 0 && w < MAX_DASH && dashes[w].present) {
+    dash = w;
+    item = planCurrent(w, now);
+  } else {  // outside the timeline: the screen stays as it is
+    dash = st.dash, item = st.item;
+  }
   if (dash >= MAX_DASH || !dashes[dash].present) {
     dash = 0;
     while (dash < MAX_DASH - 1 && !dashes[dash].present) dash++;
+    item = planCurrent(dash, now);
   }
-  item = planCurrent(dash, now);
+  if (item < 0 || item > dashes[dash].count || (item == dashes[dash].count && !dashes[dash].done[0])) item = 0;
+  item = skipHidden(dash, item, 1);
 }
 
-// Seconds until the next timed wake: the next change to what's on screen, or the next
-// sync, whichever comes first, never inside quiet hours.
+// Seconds until the next timed wake: the next change to what's on screen (the timeline,
+// its item, a frame drawn ahead), the end of a hold, or the next sync.
 static uint32_t secondsToNextWake() {
   const uint32_t now = nowEpoch();
   if (!now) return st.sleepS ? st.sleepS : DEFAULT_SLEEP_S;  // no clock yet
@@ -288,12 +359,12 @@ static uint32_t secondsToNextWake() {
   int16_t item;
   planTarget(now, dash, item);
   if (holdActive(now)) at = min(at, st.chosenAt + st.holdS);
-  for (const auto& s : planS)
-    if (s.t > now) at = min(at, s.t);
+  for (const auto& p : planW)
+    if (p.t > now) at = min(at, p.t);
   for (const auto& c : planC)
     if (c.n == dash && c.t > now) at = min(at, c.t);
-  for (const auto& q : planQ)
-    if (at >= q.a && at < q.b) at = q.b;
+  for (const auto& v : planV)
+    if (v.n == dash && v.k == (uint16_t)item && v.t > now) at = min(at, v.t);
   at += 20;  // just after the change
   return constrain(at - now, MIN_SLEEP_S, MAX_SLEEP_S);
 }
@@ -386,11 +457,11 @@ static bool readPlane(FsFile& f, uint8_t plane, uint8_t* dst) {
 }
 
 // ---- status badge ---------------------------------------------------------------
-// A small pill in the top-right corner (as held) says whether the X4 is asleep,
-// awake or loading. After a 4-gray frame the panel can't do a partial update
-// without losing the grays, so the badge is drawn into all three planes of the
-// frame and shown with the redraw that happens anyway; only black-and-white
-// frames get a quick windowed update.
+// A small pill in the top-right corner (as held) says whether the X4 is asleep, awake
+// or connected. It is drawn into every plane of a frame, and changed on its own with a
+// windowed update of just that corner: after a 4-gray frame the driver puts the
+// black-and-white baseline back as the panel's reference, so only the badge's pixels
+// are driven and the grays elsewhere stay.
 static Status liveBadge = Status::Asleep;  // badge for frames drawn by the next fetch
 static String liveText;
 
@@ -445,7 +516,6 @@ static void noteStatus(Status s, const String& text) {
 // light 10, white 11), pushed through the framebuffer one plane at a time so no
 // extra RAM is needed. The badge is white pixels with black ink, which is the
 // same bit pattern in every plane.
-static uint32_t quickShownAt = 0;  // when the quick frame went up
 
 // Shows a frame from the SD card with a status badge. 1-bit frames are one plane;
 // 4-gray frames carry a B/W plane plus the absolute LSB/MSB planes (black 00, dark 01,
@@ -466,7 +536,7 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, Status bad
     return false;
   }
   if (key != st.curKey) strlcpy(st.curKey, key, sizeof st.curKey);
-  if (quick && size >= GRAY_FRAME_BYTES && st.grayDelayS > 0) {
+  if (quick && size >= GRAY_FRAME_BYTES) {
     const bool ok = readPlane(f, size == QUICK_FRAME_BYTES ? 3 : 0, fb);
     f.close();
     if (!ok) return false;
@@ -475,7 +545,6 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, Status bad
     st.onScreenIsDash = true;
     st.grayOnScreen = false;
     st.quickOnScreen = true;
-    quickShownAt = millis();
     noteStatus(badge, text);
     return true;
   }
@@ -520,14 +589,14 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, bool quick
 // Item k of dashboard n, from the SD card.
 static bool showItem(uint8_t n, int16_t k, EInkDisplay::RefreshMode mode, Status badge, bool quick) {
   char key[17];
-  if (!itemKey(n, k, key)) return false;
+  if (!itemKeyAt(n, k, nowEpoch(), key)) return false;
   if (!showFrame(key, mode, badge, String(), quick)) return false;
   st.dash = n;
   st.item = k;
   return true;
 }
 
-static constexpr int16_t STATUS_W = 300, STATUS_H = 22;
+static constexpr int16_t STATUS_W = 40, STATUS_H = 24;  // the badge's corner
 
 static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_t& x, uint16_t& y, uint16_t& w,
                          uint16_t& h) {
@@ -557,11 +626,7 @@ static void drawStatus(Status s, const String& label = String()) {
   liveText = text;
   if (!st.onScreenIsDash) return;
   if (s == st.status && text == st.statusText) return;
-  if (st.grayOnScreen) {
-    showFrame(st.curKey, EInkDisplay::HALF_REFRESH, s, text);  // full redraw with the new badge
-    return;
-  }
-  // 1-bit frame: restore the corner from the cached frame, draw the badge, update just that window
+  // restore the corner from the frame on the card, draw the badge, update just that window
   gfx.setRotation(gfxRotation());
   const int16_t lx = gfx.width() - STATUS_W;
   FsFile f = SdMan.open(framePath(st.curKey).c_str(), O_RDONLY);
@@ -767,8 +832,6 @@ static bool downloadFrame(HTTPClient& http, WiFiClient& client, const char* key)
   return ok;
 }
 
-static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
-
 // ---- wake log ----------------------------------------------------------------------
 // One line per sync or timed wake ("<epoch> timer: ok, wifi 1.2 s, ...") in the internal
 // flash (LittleFS, wear-levelled; it also works with no SD card), sent with each sync so
@@ -858,6 +921,16 @@ static SyncResult syncNow(bool progress) {
   const uint32_t now = nowEpoch();
   if (st.chosenDash >= 0 && st.chosenAt && now >= st.chosenAt)
     url += String("&chosen=") + st.chosenDash + "&item=" + st.chosenItem + "&ago=" + (now - st.chosenAt);
+  if (!hiddenKeys.empty()) {  // highlights hidden with a side button: never shown again
+    url += "&hidden=";
+    char k[18];
+    for (size_t i = 0; i < hiddenKeys.size() && i < 60; i++) {
+      snprintf(k, sizeof k, "%s%016llx", i ? "," : "", (unsigned long long)hiddenKeys[i]);
+      url += k;
+    }
+  }
+  const bool reviewSent = st.reviewPending;
+  if (reviewSent) url += "&review_done=1";
   if (!http.begin(*client, url)) {
     delete client;
     return SyncResult::NoServer;
@@ -888,6 +961,8 @@ static SyncResult syncNow(bool progress) {
     delete client;
     return code == 401 || code == 403 ? SyncResult::Rejected : SyncResult::NoServer;
   }
+
+  if (reviewSent) st.reviewPending = false;  // the server has it
 
   // The manifest goes straight to the card: it can list thousands of items.
   const String mpath = String(SD_ROOT) + "/manifest.new";
@@ -955,15 +1030,22 @@ static SyncResult syncNow(bool progress) {
           dashOut.write(out, strlen(out));
           dashLines++;
         }
-      } else if ((line[0] == 'c' || line[0] == 's' || line[0] == 'q') && line[1] == ' ') {
+      } else if ((line[0] == 'c' || line[0] == 'w' || line[0] == 'v' || line[0] == 'e') && line[1] == ' ') {
         if (planOut) {
           planOut.write(line, len);
           planOut.write('\n');
         }
+        // frames drawn ahead and the review's last screen are downloaded like items
+        const char* key = line[0] == 'v' || line[0] == 'e' ? strrchr(line, ' ') : nullptr;
+        if (key && strlen(key + 1) == 16) {
+          const uint64_t v = keyValue(key + 1);
+          keep.push_back(v);
+          if (!std::binary_search(have.begin(), have.end(), v)) missing.push_back(v);
+        }
       } else if (!strncmp(line, "sync=", 5)) {
         st.nextSyncAt = strtoul(line + 5, nullptr, 10);
-      } else if (!strncmp(line, "every=", 6)) {
-        st.syncEveryS = strtoul(line + 6, nullptr, 10);
+        const uint32_t t = nowEpoch();
+        if (t && st.nextSyncAt > t) st.syncEveryS = st.nextSyncAt - t;
       } else if (!strncmp(line, "hold=", 5)) {
         st.holdS = strtoul(line + 5, nullptr, 10);
       } else if (!strncmp(line, "show=", 5)) {
@@ -978,8 +1060,6 @@ static SyncResult syncNow(bool progress) {
         if (v > 0) st.sleepS = constrain(v, (long)MIN_SLEEP_S, (long)MAX_SLEEP_S);
       } else if (!strncmp(line, "orientation=", 12)) {
         setOrientation(String(line + 12));
-      } else if (!strncmp(line, "gray=", 5)) {
-        st.grayDelayS = constrain(atol(line + 5), 0L, 60L);
       } else if (!strncmp(line, "ui=", 3)) {
         strlcpy(st.uiUrl, line + 3, sizeof st.uiUrl);
       } else if (!strncmp(line, "firmware=", 9)) {
@@ -1039,17 +1119,21 @@ static SyncResult syncNow(bool progress) {
   SdMan.rename((String(SD_ROOT) + "/plan.new").c_str(), (String(SD_ROOT) + "/plan.txt").c_str());
   loadDashInfo();
 
-  // Forget frames nothing refers to any more.
+  // Forget frames nothing refers to any more, and hidden highlights the server has dropped.
   std::sort(keep.begin(), keep.end());
+  const size_t hiddenBefore = hiddenKeys.size();
+  hiddenKeys.erase(std::remove_if(hiddenKeys.begin(), hiddenKeys.end(),
+                                  [&](uint64_t v) { return !std::binary_search(keep.begin(), keep.end(), v); }),
+                   hiddenKeys.end());
+  if (hiddenKeys.size() != hiddenBefore) saveHidden();
   for (const uint64_t v : have) {
     if (std::binary_search(keep.begin(), keep.end(), v)) continue;
     keyName(v, key);
     SdMan.remove(framePath(key).c_str());
   }
 
-  st.dash = showDash;
-  st.item = showItemNo;
-  if (!planC.empty()) {  // 1.8 servers: the plan, which also knows the hold and the schedule
+  {  // what the plan says now (it knows the hold and the timeline)
+    (void)showDash, (void)showItemNo;
     uint8_t d;
     int16_t k;
     planTarget(nowEpoch(), d, k);
@@ -1129,11 +1213,12 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
   if (st.quickOnScreen || (!st.onScreenIsDash && st.curKey[0])) {
-    // in 4 grays, and never asleep on top of the menu or a message: back to the dashboard
+    // browsing was in quick black and white: asleep it's 4 grays (and never asleep on top
+    // of the menu or a message: back to the dashboard)
     showFrame(st.curKey, st.onScreenIsDash ? EInkDisplay::HALF_REFRESH : EInkDisplay::FULL_REFRESH, Status::Asleep,
               String());
   } else {
-    drawStatus(Status::Asleep);
+    drawStatus(Status::Asleep);  // already in 4 grays: just the moon, in its corner
   }
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
@@ -1309,8 +1394,8 @@ static bool formatCard() {
   return ok && mounted;
 }
 
-enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_REFRESH, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
-static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Colours",  "Sync every", "Firmware",
+enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
+static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Colours", "Firmware",
                                                  "Web UI",     "WiFi setup",  "Format SD card", "Restart",  "Power off"};
 // section headings shown above these items
 static const char* menuSection(uint8_t i) {
@@ -1318,12 +1403,11 @@ static const char* menuSection(uint8_t i) {
 }
 static const char* const ORIENTS[4] = {"landscape", "landscape_flipped", "portrait", "portrait_flipped"};
 static const char* const ORIENT_NAMES[4] = {"Landscape", "Landscape, flipped", "Portrait", "Portrait, flipped"};
-static const uint16_t SYNC_CHOICES[] = {1, 2, 3, 4, 6, 8, 12};  // hours
 
 struct MenuState {
   uint8_t sel = 0;
   bool haveSettings = false;
-  String colors, refresh, offered, server, quiet;
+  String colors, offered, server, syncs;
   String note;
   String installable;  // a firmware version ready to install after "Check for updates"
   bool resync = false;  // a setting changed: sync on the way out
@@ -1338,10 +1422,9 @@ static void loadServerSettings() {
   if (code != 200) return;
   menu.haveSettings = true;
   menu.colors = kvGet(b, "colors");
-  menu.refresh = kvGet(b, "sync");
   menu.offered = kvGet(b, "offered");
   menu.server = kvGet(b, "server");
-  menu.quiet = kvGet(b, "quiet");
+  menu.syncs = kvGet(b, "syncs");
   setOrientation(kvGet(b, "orientation"));
 }
 
@@ -1371,8 +1454,6 @@ static String menuValue(uint8_t i) {
       return orientation;
     case M_COLORS:
       return !menu.haveSettings ? "-" : menu.colors == "2" ? "Black & white" : "4 grays";
-    case M_REFRESH:
-      return menu.haveSettings ? menu.refresh + " h" : "-";
     case M_UPDATE:
       return menu.installable.length() ? "install " + menu.installable : String(FW_VERSION);
     case M_FORMAT: {
@@ -1520,6 +1601,7 @@ static void drawMenu() {
           const uint32_t m = (st.nextSyncAt - now) / 60;
           line("Next one in about " + (m >= 90 ? String((m + 30) / 60) + " h." : String(m) + " min."));
         }
+        if (menu.syncs.length()) line("Syncs at " + menu.syncs + ".");
       }
       dy += 6;
       line("Between syncs the X4 shows what's");
@@ -1538,15 +1620,9 @@ static void drawMenu() {
       break;
     case M_ORIENT:
     case M_COLORS:
-    case M_REFRESH:
       line(menu.haveSettings ? "Select changes it. It's saved on" : "Select connects to the server.");
       if (menu.haveSettings) line("the server, like the web UI's Settings.");
       if (menu.sel == M_COLORS) line("Black & white reacts faster.");
-      if (menu.sel == M_REFRESH) {
-        line("How often WiFi goes on for new data.");
-        line("In between the X4 moves on by itself.");
-        if (menu.quiet.length()) line("Quiet hours: " + menu.quiet);
-      }
       break;
     case M_UPDATE:
       line(String("This X4 runs ") + FW_VERSION);
@@ -1617,7 +1693,6 @@ static bool saveDeviceSetting(const String& query) {
     return false;
   }
   menu.colors = kvGet(b, "colors");
-  menu.refresh = kvGet(b, "sync");
   setOrientation(kvGet(b, "orientation"));
   menu.resync = true;  // frames are drawn for these settings: fetch them when leaving the menu
   menu.note = "Saved. Syncs when you leave the menu.";
@@ -1751,18 +1826,6 @@ static bool runMenu() {
         case M_COLORS:
           if (ensureSettings()) saveDeviceSetting(menu.colors == "2" ? "colors=4" : "colors=2");
           break;
-        case M_REFRESH: {
-          if (!ensureSettings()) break;
-          const long cur = menu.refresh.toInt();
-          uint16_t next = SYNC_CHOICES[0];
-          for (uint16_t c : SYNC_CHOICES)
-            if (c > cur) {
-              next = c;
-              break;
-            }
-          saveDeviceSetting(String("sync=") + next);
-          break;
-        }
         case M_WIFI:
           runSetupPortal();
           break;
@@ -1868,31 +1931,46 @@ static void offlineRefresh() {
             (item + 1) + ", battery " + batteryPercent() + "%");
 }
 
-// The next item for a side press, by that dashboard's side-button setting.
-static int16_t stepItem(const DashInfo& d, int16_t k, int8_t dir) {
+// The next item for a side press. "previous" / "next" wrap round; on the Daily Review
+// ("previous" / "review") they don't, and past its last highlight comes its last screen
+// (item == count). "hide" is handled by the caller.
+static int16_t stepItem(uint8_t n, int16_t k, int8_t dir) {
+  const DashInfo& d = dashes[n];
   const char* action = dir < 0 ? d.left : d.right;
-  if (!d.count) return 0;
-  if (!strcmp(action, "previous")) return (k - 1 + d.count) % d.count;
-  if (!strcmp(action, "next")) return (k + 1) % d.count;
-  if (!strcmp(action, "first")) return d.current;
-  if (!strcmp(action, "random")) {
-    if (d.count < 2) return k;
-    int16_t r;
-    do r = esp_random() % d.count;
-    while (r == k);
-    return r;
+  if (!d.count) return k;
+  const bool review = !strcmp(d.right, "review");
+  if (!strcmp(action, "previous")) {
+    if (review) return k > 0 ? min<int16_t>(k - 1, d.count - 1) : 0;
+    return skipHidden(n, (k - 1 + d.count) % d.count, -1);
   }
-  return k;  // none
+  if (!strcmp(action, "next")) return skipHidden(n, (k + 1) % d.count, 1);
+  if (!strcmp(action, "review")) return k + 1 < d.count ? k + 1 : (d.done[0] ? d.count : k);
+  return k;
+}
+
+// The Daily Review was finished on the X4: sync now so Readwise hears of it (and if that
+// fails, the next sync tells it).
+static void pushReviewDone() {
+  st.reviewPending = true;
+  drawStatus(Status::Loading);
+  const uint32_t t0 = millis();
+  if (WiFi.status() != WL_CONNECTED) wifiConnect(true);
+  const SyncResult r = WiFi.status() == WL_CONNECTED ? syncNow(false) : SyncResult::NoServer;
+  appendLog(String("review done on the X4: ") + (st.reviewPending ? "not sent yet (" : "sent (") + st.lastResult + ", " +
+            String((millis() - t0) / 1000.0, 1) + " s)");
+  (void)r;
+  drawStatus(Status::Awake);
 }
 
 // Manual wake: everything comes from the SD card, without WiFi. Every press is read at
-// once and shown in quick black and white; the frame turns 4-gray when the buttons rest.
+// once and shown in quick black and white; the 4 grays come back when it goes to sleep.
 // The choice is remembered and told to the server at the next sync.
 static void interactive(bool wokeByPower) {
   // The press that woke us only wakes: let it go before reading buttons, so it isn't
   // also taken as "open the menu" (short) or "sleep again" (long).
   if (wokeByPower) freeink::PowerManager::waitForPowerButtonRelease();
   input.update();
+  drawStatus(Status::Awake);  // the eye, at once
   if (!loadDashInfo()) {  // nothing on the card yet: the first sync
     liveBadge = Status::Awake;
     if (syncAndShow(EInkDisplay::FULL_REFRESH, true) == SyncResult::NoServer)
@@ -1927,15 +2005,34 @@ static void interactive(bool wokeByPower) {
         continue;
       }
       // its current item (today's artwork, this hour's highlight...)
-      choose(i, i == st.dash && st.chosenDash == i ? st.item : planCurrent(i, nowEpoch()));
+      choose(i, i == st.dash && st.chosenDash == i ? st.item : skipHidden(i, planCurrent(i, nowEpoch()), 1));
     }
     int8_t dir = 0;
     if (input.wasPressed(prevPageButton())) dir = -1;
     if (input.wasPressed(nextPageButton())) dir = 1;
     if (dir && st.dash < MAX_DASH && dashes[st.dash].present) {
-      const int16_t k = stepItem(dashes[st.dash], st.item, dir);
-      if (k != st.item) choose(st.dash, k);
-      else lastActivity = millis();
+      const DashInfo& d = dashes[st.dash];
+      const char* action = dir < 0 ? d.left : d.right;
+      if (!strcmp(action, "hide") && st.item < d.count) {
+        // never show this highlight again; the server hears of it at the next sync
+        char key[17];
+        if (itemKey(st.dash, st.item, key) && !isHidden(key)) {
+          hiddenKeys.push_back(keyValue(key));
+          std::sort(hiddenKeys.begin(), hiddenKeys.end());
+          saveHidden();
+        }
+        const int16_t k = skipHidden(st.dash, (st.item + 1) % d.count, 1);
+        if (itemKey(st.dash, k, key) && !isHidden(key)) choose(st.dash, k);
+        else drawStatus(Status::Offline, "all hidden");
+      } else {
+        const int16_t k = stepItem(st.dash, st.item, dir);
+        if (k != st.item) {
+          choose(st.dash, k);
+          if (!strcmp(action, "review") && k == d.count) pushReviewDone();  // past the last highlight
+        } else {
+          lastActivity = millis();
+        }
+      }
     }
 
     // Power: a short press opens the menu, a long press sleeps.
@@ -1949,11 +2046,6 @@ static void interactive(bool wokeByPower) {
       lastActivity = millis();
     }
 
-    // Browsing done: the frame shown in quick black and white gets its 4 grays.
-    if (st.quickOnScreen && millis() - lastActivity > st.grayDelayS * 1000UL &&
-        millis() - quickShownAt > st.grayDelayS * 1000UL) {
-      showFrame(st.curKey, EInkDisplay::HALF_REFRESH, Status::Awake, String());
-    }
     delay(10);
   }
 }
