@@ -128,6 +128,11 @@
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button.active { background: var(--accent); color: var(--accent-ink); }
   .seg button.active .muted { color: inherit; opacity: .8; }
+  /* the four front buttons: one row, or a tidy 2 x 2 grid on a phone */
+  #dash-seg.seg { display: inline-grid; grid-template-columns: repeat(4, auto); gap: 1px; background: var(--line); }
+  #dash-seg.seg button { background: var(--panel); border-left: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  #dash-seg.seg button.active { background: var(--accent); }
+  @media (max-width: 700px) { #dash-seg.seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } }
   .tab { display: none; padding: 16px; flex-direction: column; gap: 16px; }
   .tab.active { display: flex; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
@@ -757,7 +762,7 @@ window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(
 const visibleDash = () => S.status.dashboards;
 function renderSeg() {
   const slots = S.status.slots || [];
-  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(short(slots[i] ? dashName(slots[i]) : "empty", 18))}</span></button>`).join("");
+  $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}" title="Button ${i + 1}: ${esc(slots[i] ? dashName(slots[i]) : "empty")}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(slots[i] ? dashName(slots[i]) : "empty")}</span></button>`).join("");
   $$("[data-view]").forEach(b => b.onclick = () => selectView(+b.dataset.view));
   $("#lib-btn").classList.toggle("active", S.view === "lib");
 }

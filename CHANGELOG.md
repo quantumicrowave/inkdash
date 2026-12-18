@@ -9,6 +9,7 @@ Server only; the X4 stays on firmware 1.9.0.
 - Two Readwise templates again, since they behave differently: **Readwise highlights** (favourites or everything, kinds, lengths, the grid, a side button to hide one) and **Readwise daily review** (today's review, back and forth, *Review complete* at the end). Daily Review dashboards made with 1.9.0 move to the new template by themselves.
 - A **quality filter** for Readwise highlights: highlights that are only an image or a link, hardly any words, or a duplicate are always left out, and *Shortest* (6 words by default) leaves out stray words. What's left is shown as read: images and bare links dropped, links reduced to their words, markdown emphasis gone. The grid's *show left out* lists what the filter skips, each with why.
 - The weather's **place and units** are set on each Weather dashboard (search a town in its settings) instead of on the Weather data source; existing Weather dashboards keep the place and units they had. The header widget no longer shows the place name unless given a title.
+- Web UI: on phones the four front-button tabs are a tidy 2 x 2 grid instead of wrapping into uneven rows; long names end in "…" (hover for the full one).
 
 ## [1.9.0] - 2026-12-18
 
