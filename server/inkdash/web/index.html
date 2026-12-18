@@ -359,8 +359,8 @@
       </div>
 
       <div id="lib-view" class="card" hidden>
-        <div class="row"><h2 class="grow">Your dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
-        <p class="help">Dashboards you drew, changed, or made from a template here. One made from a template keeps its settings form (source, filters, place…); changing its layout makes it your own.</p>
+        <div class="row"><h2 class="grow">All dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
+        <p class="help">Every dashboard, whether it's on a button, on the day timeline, or neither: open one to change its settings. One made from a template keeps its settings form (source, filters, place…); changing its layout makes it your own.</p>
         <div id="lib-own"></div>
       </div>
 
@@ -905,9 +905,12 @@ function libRow(d, sub) {
         <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`;
 }
 function renderLibrary() {
-  const own = visibleDash().filter(d => d.customized).sort((a, b) => b.mtime - a.mtime);
-  $("#lib-own").innerHTML = own.map(d => libRow(d, d.kind === "template" ? `${d.template_name} template, with your settings` : d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("")
-    || `<p class="muted">None yet. Start a blank one, or change a dashboard on one of the buttons.</p>`;
+  // on a button first, then on the timeline, then the rest; newest first within each
+  const slots = S.status.slots || [], onTl = new Set((S.settings.timeline || []).flatMap(b => b.dashboards || []));
+  const rank = d => slots.includes(d.id) ? 0 : onTl.has(d.id) ? 1 : 2;
+  const all = [...visibleDash()].sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime);
+  $("#lib-own").innerHTML = all.map(d => libRow(d, d.kind === "template" ? `${d.template_name} template` + (d.customized ? ", with your settings" : "") : d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("")
+    || `<p class="muted">None yet. Start a blank one, or pick a template.</p>`;
   $("#lib-fromtpl").innerHTML = `<option value="">New from a template…</option>` + S.templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
   $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
   $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
@@ -1393,13 +1396,16 @@ function renderTimeline() {
       <div class="tl-dashes">${(b.dashboards || []).map((id, j) => {
         const rot = dashInfo(id)?.rotates, stays = (b.stay || []).includes(id);
         const mode = rot ? `<button class="tl-mode${stays ? "" : " on"}" data-mode="${i}:${j}" title="${stays ? "Stays where you left it on the X4. Click to move it on each turn." : "Moves on to its next screen each turn. Click to leave it where it is."}">${stays ? "stays" : "moves on"}</button>` : "";
-        return `<span class="chip">${esc(dashName(id))}${mode}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`; }).join("")}
+        return `<span class="chip"><a href="#" data-tl-open="${esc(id)}" title="Open its settings">${esc(dashName(id))}</a>${mode}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`; }).join("")}
         <select data-addd="${i}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">+ dashboard</option>${all.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
       <button class="small danger" data-rmb="${i}" title="Remove this block">✕</button></div>`).join("")
     || `<p class="muted">No blocks: the X4 only changes when you press a button.</p>`;
   $$("[data-blk] input").forEach(inp => inp.oninput = () => { collectTimeline(); drawTimelineBar(); });
   $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); const b = S.settings.timeline[+sel.dataset.addd];
     if (sel.value && !b.dashboards.includes(sel.value)) { b.dashboards.push(sel.value); if (dashInfo(sel.value)?.rotates === "daily") b.stay.push(sel.value); } renderTimeline(); });
+  $$("[data-tl-open]").forEach(a => a.onclick = async e => {
+    e.preventDefault(); showTab("dashboards"); await selectView("lib"); await openPane(a.dataset.tlOpen); renderLibrary();
+  });
   $$("[data-mode]").forEach(btn => btn.onclick = () => { collectTimeline(); const [i, j] = btn.dataset.mode.split(":").map(Number), b = S.settings.timeline[i], id = b.dashboards[j];
     b.stay = b.stay.includes(id) ? b.stay.filter(x => x !== id) : [...b.stay, id]; renderTimeline(); });
   $$("[data-rmd]").forEach(b => b.onclick = () => { collectTimeline(); const [i, j] = b.dataset.rmd.split(":").map(Number); S.settings.timeline[i].dashboards.splice(j, 1); renderTimeline(); });

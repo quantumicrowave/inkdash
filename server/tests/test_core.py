@@ -14,26 +14,17 @@ os.environ["INKDASH_CONFIG"] = CFG
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# an old (1.8) configuration to migrate
+# a configuration as the web UI writes it
+os.environ.setdefault("TZ", "Europe/Madrid")
 Path(CFG, "dashboards").mkdir(parents=True)
-Path(CFG, "settings.yaml").write_text("""device:
-  refresh_minutes: 30
-  sync_hours: 3
-  quiet_hours: "00:30-07:00"
-  timezone: Europe/Madrid
-slots: [weather, reading, highlights, art]
-schedule:
-  - {from: "07:00", to: "09:00", dashboard: review}
-sources: {readwise: {enabled: true}}
+Path(CFG, "settings.yaml").write_text("""slots: [weather, reading, highlights, art]
+timeline:
+  - {from: "07:00", to: "09:00", dashboards: [review], every: 60}
 """)
-for name, body in {"weather": "template: weather\n", "reading": "template: reading\n",
-                   "highlights": "template: highlights\nname: Highlights\nvariables: {limit: 500}\n", "art": "template: art\n",
-                   "review": "template: review\nname: Morning review\n", "home": "template: home\n",
-                   "mine": "name: Mine\ngrid: [1, 1]\nside_buttons: {left: random}\nwidgets: [{type: text}]\n",
-                   # a frozen copy the 1.9.1 Library made from the Readwise highlights template
-                   "frozen": "name: Readwise highlights\ngrid: [1, 1]\nstyle: {padding: 36}\nwidgets:\n"
-                             "- type: readwise_highlight\n  options: {source: all, categories: [books], "
-                             "min_words: 6, max_words: 40}\n"}.items():
+for name, body in {"weather": "template: weather\nvariables: {place: {name: Madrid, latitude: 40.4, longitude: -3.7}}\n",
+                   "reading": "template: reading\n", "highlights": "template: highlights\n", "art": "template: art\n",
+                   "review": "template: review\nname: Morning review\n",
+                   "mine": "name: Mine\ngrid: [1, 1]\nwidgets: [{type: text}]\n"}.items():
     Path(CFG, "dashboards", f"{name}.yaml").write_text(body)
 
 import render_samples  # noqa: E402,F401  (installs the canned API responses)
@@ -53,24 +44,8 @@ def check(cond, what):
 
 with TestClient(A.app) as c:
     A.cfg.save_secrets({"readwise_token": "x"})
-    # ---- migration
-    st = A.cfg.settings
-    check("schedule" not in st and "refresh_minutes" not in st["device"], "obsolete settings dropped")
-    check(st["timeline"] == [{"from": "07:00", "to": "09:00", "dashboards": ["review"], "every": 60}],
-          f"schedule rule became a block: {st['timeline']}")
-    check(not Path(CFG, "dashboards", "home.yaml").exists(), "Home Assistant dashboard removed")
-    rv = A.cfg.raw["review"]
-    check(rv.get("template") == "review" and not rv.get("variables"), f"review is its own template: {rv}")
-    wv = A.cfg.raw["weather"].get("variables") or {}
-    check(wv.get("units") == "metric" and wv.get("place", {}).get("latitude") is not None,
-          f"weather got the place and units: {wv}")
-    check("side_buttons" not in A.cfg.raw["mine"], "side_buttons stripped")
-    fz = A.cfg.raw["frozen"]
-    check(fz.get("template") == "highlights" and fz.get("name") == "Readwise Highlights"
-          and fz.get("variables", {}).get("max_words") == 40, f"frozen copy follows its template again: {fz}")
-    check(A.cfg.raw["review"].get("name") == "Morning review", "a name of your own is kept")
-    check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "Reading is Readwise Books")
-    check("limit" not in (A.cfg.raw["highlights"].get("variables") or {}), "old highlight variables dropped")
+    check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "template names")
+    check(A.cfg.get_dashboard("review")["name"] == "Morning review", "a name of your own")
 
     # ---- timeline maths
     A.cfg.save_settings(A.cfg.settings | {"timeline": [

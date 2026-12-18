@@ -4,11 +4,13 @@ Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` 
 
 ## [Unreleased]
 
-- Template names: **Readwise Highlights**, **Readwise Daily Review**, and **Readwise Books** (was Reading). Dashboards still called by an old default name take the new one; names of your own are kept. On the X4 a Daily Review highlight's label reads "Daily Review".
-- A dashboard made from a template in the Library ("New from a template…", or "In the library" on a data source) now follows the template, with its settings form (source, filters, place…), instead of being a frozen copy of the layout without one. Frozen copies made that way and never changed follow their template again, with the values they had.
+- Template names: **Readwise Highlights**, **Readwise Daily Review**, and **Readwise Books** (was Reading). A dashboard keeps the name it was saved with. On the X4 a Daily Review highlight's label reads "Daily Review".
+- A dashboard made from a template in the Library ("New from a template…", or "In the library" on a data source) now follows the template, with its settings form (source, filters, place…), instead of being a frozen copy of the layout without one. (Older frozen copies stay as they are: delete one and make it again.)
 - Art: Wikimedia Commons pictures are fetched at its standard thumbnail widths (1280 for the X4, 500 in search results); since 2026 it refuses other widths. When a museum or image host refuses, the message now says what it answered (for example the Art Institute of Chicago's bot check, which has blocked image downloads by servers since December 2025), and an artwork that can't be used says why instead of a bare server error.
 - Web UI: the Library is the last cell of the Button 1-4 control instead of a separate button (with how many dashboards there are). On a computer the five cells share the width, each dashboard's name under its button; on a phone the buttons are a 2 x 2 grid with the Library across the bottom.
 - Web UI: choosing an empty button (a tab, or a front button on the X4 picture) now marks that front button green too.
+- The Library lists every dashboard (on a button, on the day timeline, or neither), so one that is only on the timeline can be opened and changed; a dashboard's name in a timeline block opens it too.
+- No more migrations of old configurations: until 2.0 an update may expect a fresh start (settings, dashboards and collections keep working as the web UI writes them now).
 
 ## [1.9.1] - 2026-12-18
 

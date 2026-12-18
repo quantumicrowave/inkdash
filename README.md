@@ -53,7 +53,6 @@ firmware/           firmware offered to the X4 over WiFi
 data/               caches, Readwise mirrors, hidden highlights, backups of every save
 ```
 
-A v1 `config.yaml` is split into these files on first start.
 
 Open `http://<unraid-ip>:8080`. On **Data sources**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the day timeline on **Settings**, and you're done. The time zone is the container's `TZ` variable (the Unraid template sets it; UTC without one).
 
