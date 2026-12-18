@@ -2,7 +2,9 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
-## [Unreleased]
+## [1.9.2] - 2026-12-18
+
+Server only; the X4 stays on firmware 1.9.0.
 
 - Template names: **Readwise Highlights**, **Readwise Daily Review**, and **Readwise Books** (was Reading). A dashboard keeps the name it was saved with. On the X4 a Daily Review highlight's label reads "Daily Review".
 - A dashboard made from a template in the Library ("New from a template…", or "In the library" on a data source) now follows the template, with its settings form (source, filters, place…), instead of being a frozen copy of the layout without one. (Older frozen copies stay as they are: delete one and make it again.)
