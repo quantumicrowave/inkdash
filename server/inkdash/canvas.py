@@ -177,7 +177,7 @@ class Canvas:
                  align="left", valign="top", line_spacing=1.25, fill=BLACK) -> int:
         """Wrap and shrink text until it fits box=(x, y, w, h). Returns the size used.
         At min_size it truncates with an ellipsis instead of overflowing."""
-        x, y, w, h = box
+        x, y, w, h = (int(v) for v in box)  # areas from the grid can be fractional
         size = int(max_size)
         while True:
             f = self.font(size, family, weight, italic)
