@@ -193,10 +193,8 @@ def page_count(items) -> int | None:
 
 
 def tone_levels(cfg: Config, dash: dict) -> tuple | None:
-    """The panel tones a dashboard renders with: 4 grays (default) or None for 1-bit."""
-    colors = int(cfg.device.get("colors", 4))  # a device setting only
-    if colors <= 2:
-        return None
+    """The panel tones every dashboard renders with: 4 grays. (Browsing on the X4 uses each
+    frame's quick black-and-white plane, so there is no black-and-white setting any more.)"""
     lv = cfg.device.get("gray_levels") or GRAY4
     return tuple(int(v) for v in lv)
 

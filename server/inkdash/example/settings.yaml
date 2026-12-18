@@ -1,11 +1,10 @@
 # inkdash settings: edited in the web UI (hand edits work too).
 device:
   orientation: landscape        # landscape = buttons on the right; landscape_flipped = on the left
-  colors: 4                     # 4 grays, or 2 for black/white
   gray_levels: [0, 85, 170, 255]
   timezone: Europe/Madrid
   sync_times: ["06:00", "12:00", "18:00"]   # when the X4 turns WiFi on for new data
-  manual_hold_minutes: 30       # a dashboard picked on the X4 stays this long before the timeline resumes
+  manual_hold_minutes: 5        # a dashboard picked on the X4 stays this long before the timeline resumes
   firmware_auto_update: false
   firmware_repo: quantumicrowave/inkdash
 location:

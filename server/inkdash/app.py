@@ -262,7 +262,7 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
         return PlainTextResponse(f"building={p['done']}/{p['total']}\n", status_code=503,
                                  headers={"Retry-After": "10"})
     _record_telemetry(request, dict(request.query_params), now)
-    hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
+    hold = int(cfg.device.get("manual_hold_minutes", 5)) * 60
     dev = state("device")
     if 0 <= chosen and ago < hold:
         dev["manual_until"] = time.time() - ago + hold
@@ -274,7 +274,7 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     fw = firmware.local_info()
     extra = {"now": int(time.time()), "sync": int(nxt.timestamp()), "hold": hold,
              "orientation": cfg.orientation, "ui": state("server").get("ui_url", ""),
-             "firmware": (fw or {}).get("version", ""), "colors": cfg.device.get("colors", 4)}
+             "firmware": (fw or {}).get("version", "")}
     return _manifest_text(manifest, extra, plan_lines(now, manifest))
 
 
@@ -372,7 +372,7 @@ async def sync_summary():
         sync.start(cfg, http, state)
         if not manifest:
             return {"building": True, **sync.progress}
-    frame = 4 * 48000 if int(cfg.device.get("colors", 4)) == 4 else 48000
+    frame = 4 * 48000
     keys, per = set(), []
     for d in manifest.get("dashboards") or []:
         if not d:
@@ -406,14 +406,14 @@ def _kv(d: dict) -> PlainTextResponse:
 async def device_settings_get():
     d = cfg.device
     fw = firmware.local_info()
-    return _kv({"orientation": d.get("orientation"), "colors": d.get("colors", 4),
+    return _kv({"orientation": d.get("orientation"),
                 "syncs": " ".join(d.get("sync_times") or []),
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
 
 
 @app.post("/api/device/settings")
 async def device_settings_set(request: Request):
-    """Settings changed in the X4's own menu: orientation and colours (form or query)."""
+    """Settings changed in the X4's own menu: orientation (form or query)."""
     q = dict(request.query_params)
     try:
         q |= dict(await request.form())
@@ -423,8 +423,6 @@ async def device_settings_set(request: Request):
     d = st["device"]
     if q.get("orientation") in ("landscape", "landscape_flipped", "portrait", "portrait_flipped"):
         d["orientation"] = q["orientation"]
-    if q.get("colors") in ("2", "4"):
-        d["colors"] = int(q["colors"])
     cfg.save_settings(st)
     render.CACHE.entries.clear()
     return await device_settings_get()

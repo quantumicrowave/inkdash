@@ -12,7 +12,7 @@ The web UI is built around one distinction: **templates** come with inkdash, **d
 
 - **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers one of your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in what it asks for (an art collection, where highlights come from, how many days of weather) and its name. It follows the X4's orientation too, with the template's portrait layout when there is one. Change its layout and it becomes **your own**: a different arrangement, or something static like the date. The **Library** holds those. A template dashboard left as it is lives on its button (or the timeline) only. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
 - **Data sources:** one card each for Weather, Readwise and Art, with its settings and key, its widgets and its templates. Art's collections and museum search open from the Art card.
-- **Settings:** display (orientation, 4 grays or black and white), the sync times, the button hold, time and language, and the **day timeline**.
+- **Settings:** display (orientation, the gray tones), the sync times, the button hold, time and language, and the **day timeline**.
 - **Device:** firmware updates, the X4's last report (battery and days left, SD card, next sync) and its wake log, and the server URL and token it connects with.
 
 The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the server's logs (with a download), and an about window.
@@ -95,9 +95,9 @@ The corner changes by itself, in that corner only: waking up shows the eye and t
 
 While you browse, every press shows a quick black-and-white frame (dithered, a fast refresh). The 4 grays come when the X4 goes back to sleep, after 45 s without a press, and on the timed wakes that follow the timeline.
 
-What you pick on the X4 stays for the **button hold** (30 min by default, Settings tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Highlights dashboard's settings in the web UI list it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the Device tab.
+What you pick on the X4 stays for the **button hold** (5 min by default, Settings tab); then the timeline takes over again. A highlight you hide with a side button is skipped at once and dropped from the rotation at the next sync; the Highlights dashboard's settings in the web UI list it, to bring back. Finishing the Daily Review on the X4 shows *Review complete* and syncs straight away to mark it done in Readwise. Each sync and timed wake is noted in a short log in the X4's internal flash, shown and downloadable on the Device tab.
 
-**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was, when the next is, and the sync times). *Orientation* and *Colours* are saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
+**The device menu** is a list in three sections. One front rocker (and the side buttons) moves up and down, *Select* runs or changes the highlighted item, *Back* or POWER leaves; small labels next to the buttons say which is which. *Sync now* fetches everything that changed (it says when the last sync was, when the next is, and the sync times). *Orientation* is saved to the server at once. *Firmware* fetches the newest release and, on a second press, installs it. Then *Web UI* (a QR code), *WiFi setup*, *Format SD card* (shows how full it is; press Select twice to erase and reformat the whole card, after which the next sync downloads everything again), *Restart* and *Power off*.
 
 Each dashboard's settings say how many screens it puts on the X4 (and how many it draws ahead) and how much space they take. Under the preview is the total: frames on the X4, their size on the SD card, and what a sync from scratch downloads.
 
@@ -123,7 +123,6 @@ The X4 **syncs** at the times on the Settings tab (`06:00, 12:00, 18:00` by defa
 name: Morning
 description: shown in the library
 orientation: landscape      # your own dashboards keep theirs; template ones follow the X4
-refresh: full               # optional, for 1-bit dashboards: full | half | fast
 grid: [12, 8]               # columns, rows
 style: {padding: 16, gap: 12, borders: false}
 widgets:

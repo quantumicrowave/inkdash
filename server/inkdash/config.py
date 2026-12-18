@@ -53,11 +53,10 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_SETTINGS: dict[str, Any] = {
     "device": {
         "orientation": "landscape",
-        "colors": 4,
         "gray_levels": [0, 85, 170, 255],
         "timezone": "Europe/Madrid",
         "sync_times": ["06:00", "12:00", "18:00"],  # when the X4 turns WiFi on for new data
-        "manual_hold_minutes": 30,
+        "manual_hold_minutes": 5,
         "firmware_auto_update": False,
         "firmware_repo": "quantumicrowave/inkdash",
     },
@@ -69,7 +68,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "every": 60}],
 }
 # keys from earlier versions that mean nothing now (dropped when settings are saved)
-OBSOLETE_DEVICE = ("refresh_minutes", "sync_hours", "quiet_hours", "quick_browse_seconds")
+OBSOLETE_DEVICE = ("refresh_minutes", "sync_hours", "quiet_hours", "quick_browse_seconds", "colors")
 OBSOLETE_TOP = ("schedule", "sources", "custom_sources")
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
@@ -301,6 +300,8 @@ class Config:
             dev = raw.setdefault("device", {})
             for k in OBSOLETE_DEVICE:
                 dev.pop(k, None)
+            if dev.get("manual_hold_minutes") == 30:  # the old default: now 5
+                dev["manual_hold_minutes"] = 5
             blocks = [{"from": r["from"], "to": r["to"], "dashboards": [r["dashboard"]], "every": 60}
                       for r in raw.get("schedule") or [] if isinstance(r, dict) and r.get("dashboard")
                       and r.get("from") and r.get("to")]
@@ -511,8 +512,6 @@ def validate_settings(s: dict) -> None:
     dev = s.get("device") or {}
     if dev.get("orientation", "landscape") not in ORIENTATIONS:
         raise ConfigError(f"device.orientation must be one of {', '.join(ORIENTATIONS)}")
-    if int(dev.get("colors", 4)) not in (2, 4):
-        raise ConfigError("device.colors must be 2 or 4")
     lv = dev.get("gray_levels") or [0, 85, 170, 255]
     if not (isinstance(lv, list) and len(lv) == 4 and all(0 <= int(v) <= 255 for v in lv)):
         raise ConfigError("device.gray_levels must be four values 0-255")

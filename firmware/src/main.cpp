@@ -139,7 +139,7 @@ static void resetState() {
   st.magic = RTC_MAGIC;
   st.sleepS = DEFAULT_SLEEP_S;
   st.chosenDash = -1;
-  st.holdS = 1800;
+  st.holdS = 300;
   st.clockRate = 1.0f;
 }
 
@@ -1539,8 +1539,8 @@ static bool formatCard() {
   return ok && mounted;
 }
 
-enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_COLORS, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
-static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Colours", "Firmware",
+enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
+static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Firmware",
                                                  "Web UI",     "WiFi setup",  "Format SD card", "Restart",  "Power off"};
 // section headings shown above these items
 static const char* menuSection(uint8_t i) {
@@ -1552,7 +1552,7 @@ static const char* const ORIENT_NAMES[4] = {"Landscape", "Landscape, flipped", "
 struct MenuState {
   uint8_t sel = 0;
   bool haveSettings = false;
-  String colors, offered, server, syncs;
+  String offered, server, syncs;
   String note;
   String installable;  // a firmware version ready to install after "Check for updates"
   bool resync = false;  // a setting changed: sync on the way out
@@ -1566,7 +1566,6 @@ static void loadServerSettings() {
   st.serverOk = code == 200;
   if (code != 200) return;
   menu.haveSettings = true;
-  menu.colors = kvGet(b, "colors");
   menu.offered = kvGet(b, "offered");
   menu.server = kvGet(b, "server");
   menu.syncs = kvGet(b, "syncs");
@@ -1597,8 +1596,6 @@ static String menuValue(uint8_t i) {
       for (uint8_t k = 0; k < 4; k++)
         if (orientation == ORIENTS[k]) return ORIENT_NAMES[k];
       return orientation;
-    case M_COLORS:
-      return !menu.haveSettings ? "-" : menu.colors == "2" ? "Black & white" : "4 grays";
     case M_UPDATE:
       return menu.installable.length() ? "install " + menu.installable : String(FW_VERSION);
     case M_FORMAT: {
@@ -1764,10 +1761,8 @@ static void drawMenu() {
       line("Select syncs now.");
       break;
     case M_ORIENT:
-    case M_COLORS:
       line(menu.haveSettings ? "Select changes it. It's saved on" : "Select connects to the server.");
       if (menu.haveSettings) line("the server, like the web UI's Settings.");
-      if (menu.sel == M_COLORS) line("Black & white reacts faster.");
       break;
     case M_UPDATE:
       line(String("This X4 runs ") + FW_VERSION);
@@ -1837,7 +1832,6 @@ static bool saveDeviceSetting(const String& query) {
     menu.note = "Couldn't save: no server.";
     return false;
   }
-  menu.colors = kvGet(b, "colors");
   setOrientation(kvGet(b, "orientation"));
   menu.resync = true;  // frames are drawn for these settings: fetch them when leaving the menu
   menu.note = "Saved. Syncs when you leave the menu.";
@@ -1968,9 +1962,6 @@ static bool runMenu() {
           if (ensureSettings()) saveDeviceSetting(String("orientation=") + ORIENTS[(k + 1) % 4]);
           break;
         }
-        case M_COLORS:
-          if (ensureSettings()) saveDeviceSetting(menu.colors == "2" ? "colors=4" : "colors=2");
-          break;
         case M_WIFI:
           runSetupPortal();
           break;

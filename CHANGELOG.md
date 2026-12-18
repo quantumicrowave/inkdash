@@ -17,11 +17,13 @@ New
 - **Sync times** (Settings), `06:00, 12:00, 18:00` by default, instead of an interval; no more midnight sync. The new Daily Review arrives with the morning sync.
 - **One Highlights template** (Daily Review is one of its sources): from the Daily Review, favourites or everything; only some kinds (books, articles, tweets, podcasts, supplementals); only those up to N words. Its settings show a **grid of every highlight that passes**, in the X4's order: click to hide one from inkdash for good, or to bring it back.
 - X4 side buttons by template: Highlights hide the one on screen for good (it reaches the server at the next sync) / next; the Daily Review goes back and forth, and past its last highlight shows a *Review complete* screen and syncs at once to mark the review done in Readwise. While the X4 is awake, small icons by the side buttons say what they do; asleep, the screen is just the dashboard.
-- **Weather drawn ahead** every two hours between syncs: the hourly strip starts at the right hour, and today's range and the days move on at midnight. "Today" in a reading session turns into "yesterday" at midnight the same way. Three days by default; bigger text (range, rain, wind, sunset, the hourly strip).
+- **Weather drawn ahead** every two hours between syncs: the hourly strip starts at the right hour, and today's range and the days move on at midnight. The dashboard's settings say how many frames are drawn ahead and what that means. "Today" in a reading session turns into "yesterday" at midnight the same way. Three days by default; bigger text (range, rain, wind, sunset, the hourly strip).
 - The reading streak counts up to yesterday: not having read yet today never breaks it.
+- The button hold (how long a dashboard picked on the X4 stays before the timeline takes over) is 5 minutes by default instead of 30; a setting left at the old 30 becomes 5.
 - Logs download as text files: the server's (☰ → Logs) and the X4's wake log (Device tab).
 
 Changed on the X4
+- The 4-grays / black-and-white setting is gone (Settings tab and the X4's menu): every frame has 4 grays and a quick black-and-white version for browsing, so black and white had nothing left to offer.
 - Browsing is always in quick black and white; the 4 grays are drawn on timed wakes and once, just before it sleeps (no more gray redraw a few seconds after each press).
 - Waking shows the eye and the side-button icons at once, and going back to sleep the moon, by updating just those windows (a full redraw at sleep only where the icons covered gray).
 - Each dashboard remembers where you left it; the server hears of it at the sync, so a dashboard that stays carries on from there.

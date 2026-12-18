@@ -398,9 +398,6 @@
               <option value="landscape_flipped">Landscape, buttons on the left</option>
               <option value="portrait">Portrait, buttons at the bottom</option>
               <option value="portrait_flipped">Portrait, buttons at the top</option></select></div>
-          <div class="field"><label class="f">Colours</label>
-            <select id="s-colors"><option value="4">4 grays (smooth text and photos)</option>
-              <option value="2">Black and white (faster, less flashing)</option></select></div>
           <div class="field"><label class="f">Gray tones the panel shows</label><div class="inline" id="s-gray"></div>
             <div class="help">What dithering aims for: 0, 85, 170, 255 unless the grays look uneven.</div></div>
         </div>
@@ -672,7 +669,10 @@ function renderScreens(d) {
   const per = (S.summary?.dashboards || []).find(x => x.id === d.id);
   const n = per ? per.screens : (S.preview?.id === d.id ? S.pages : 0) || 1;
   const ahead = per?.ahead ? ` · ${per.ahead} drawn ahead` : "";
-  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or the timeline)"}</span>`;
+  const why = !per?.ahead ? "" : (d.widgets || []).includes("weather")
+    ? `<div class="help">Drawn ahead: at each sync the server also draws this dashboard for every two hours until after the next sync, from the hourly forecast (the hours strip starts at that hour, "now" is that hour's forecast, and after midnight the days move along). The X4 swaps them in by itself, without WiFi, so the weather on it keeps up between syncs; it only learns of a changed forecast at the next sync. The preview here always shows it as of now.</div>`
+    : `<div class="help">Drawn ahead: versions of these screens for after midnight (today becomes yesterday), which the X4 swaps in by itself until the next sync. The preview here shows them as of now.</div>`;
+  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or the timeline)"}</span>${why}`;
 }
 
 // ------------------------------------------------------------------ X4 + preview
@@ -1262,9 +1262,9 @@ function drawCrop() {
 async function loadDevice() {
   S.settings = await json("/api/settings"); await loadStatus();
   const d = S.settings.device, st = S.settings;
-  $("#s-orientation").value = d.orientation; $("#s-colors").value = String(d.colors);
+  $("#s-orientation").value = d.orientation; 
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
-  $("#s-syncs").value = (d.sync_times || []).join(", "); $("#hold").value = d.manual_hold_minutes ?? 30;
+  $("#s-syncs").value = (d.sync_times || []).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
   $("#s-tz").value = d.timezone || "";
   $("#s-days").value = (st.locale?.days || []).join(", "); $("#s-months").value = (st.locale?.months || []).join(", ");
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
@@ -1348,7 +1348,7 @@ $("#s-syncs").oninput = drawTimelineBar;
 $("#save-settings").onclick = async () => {
   collectTimeline();
   const st = structuredClone(S.settings), d = st.device;
-  d.orientation = $("#s-orientation").value; d.colors = +$("#s-colors").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
+  d.orientation = $("#s-orientation").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
   d.sync_times = $("#s-syncs").value.split(/[ ,]+/).map(x => x.trim()).filter(Boolean).map(x => x.padStart(5, "0"));
   d.manual_hold_minutes = +$("#hold").value || 0;
   d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
