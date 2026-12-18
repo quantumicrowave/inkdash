@@ -27,7 +27,7 @@ from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, S
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.9.2"
+VERSION = "1.9.3"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
