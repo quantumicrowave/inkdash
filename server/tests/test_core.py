@@ -69,6 +69,13 @@ with TestClient(A.app) as c:
     day = datetime(2026, 12, 18, tzinfo=tz)
     t = schedule.turn_at(A.cfg, day.replace(hour=7, minute=45))
     check(t.dashboard == "review" and t.visit == 1, f"07:45 is the review's 2nd turn: {t}")
+    check(not t.advance and schedule.item_for("daily", t, 5, 0) is None, "the Daily Review stays by default")
+    A.cfg.save_settings(A.cfg.settings | {"timeline": [dict(A.cfg.settings["timeline"][0], stay=[])]
+                                          + A.cfg.settings["timeline"][1:]})
+    t = schedule.turn_at(A.cfg, day.replace(hour=7, minute=45))
+    check(t.advance and schedule.item_for("daily", t, 5, 0) == 1, "...and moves on when not in `stay`")
+    A.cfg.save_settings(A.cfg.settings | {"timeline": [dict(A.cfg.settings["timeline"][0], stay=["review"])]
+                                          + A.cfg.settings["timeline"][1:]})
     t1 = schedule.turn_at(A.cfg, day.replace(hour=10, minute=5))
     t2 = schedule.turn_at(A.cfg, day.replace(hour=11, minute=5))
     t3 = schedule.turn_at(A.cfg, day.replace(hour=12, minute=5))
@@ -102,6 +109,16 @@ with TestClient(A.app) as c:
     weather_n = by_name["Weather"][1]
     check(sum(1 for x in lines if x.startswith(f"v {weather_n} 0 ")) >= 3, "weather drawn ahead")
     check(any(x.startswith("w ") for x in lines) and any(x.startswith("c ") for x in lines), "plan lines")
+    s_lines = {x.split()[1] for x in lines if x.startswith("s ")}
+    check(by_name["Highlights"][1] in s_lines and weather_n not in s_lines, "highlights stay where left; weather doesn't")
+    # the review left at its 2nd highlight on the X4 carries on from there after the sync
+    rv_keys = [x.split()[3] for x in lines if x.startswith(f"i {review_n} ")]
+    r2 = c.get("/api/device/manifest", params={"fw": "1.9.0", "picks": f"{review_n}:{rv_keys[1]}:600"}, headers=H)
+    now_c = [x.split() for x in r2.text.splitlines() if x.startswith(f"c {review_n} ")]
+    check(now_c and now_c[0][3] == "1", f"review carries on at item 1: {now_c[:2]}")
+    r2 = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H)
+    now_c = [x.split() for x in r2.text.splitlines() if x.startswith(f"c {review_n} ")]
+    check(now_c and now_c[0][3] == "1", "...also at the sync after (the server remembers)")
     keys = {x.split()[3] for x in lines if x.startswith("i ")} | {x.split()[4] for x in lines if x.startswith("v ")}
     for k in list(keys)[:3]:
         check(c.get(f"/api/device/item/{k}", headers=H).status_code == 200, "frame downloadable")

@@ -115,7 +115,8 @@ async def _frame(dash: dict, items, ctx, levels, key: str, side) -> None:
         path.touch()
         return
     # drawing is CPU work: off the event loop, so the web UI and the X4 stay answered
-    await asyncio.to_thread(lambda: _write(render.draw(dash, items, ctx, levels, side=side), dash, levels, path))
+    # no side-button icons: the X4 draws them itself while it's awake
+    await asyncio.to_thread(lambda: _write(render.draw(dash, items, ctx, levels), dash, levels, path))
 
 
 async def _done_frame(dash: dict, w, e, ctx, levels) -> str | None:

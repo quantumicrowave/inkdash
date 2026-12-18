@@ -13,17 +13,18 @@ Removed
 - Per-dashboard refresh intervals and side-button settings, schedule rules, `rotate_minutes`, quiet hours, "Sync every" and the black-and-white-first delay. The 1.9 migration turns schedule rules into timeline blocks.
 
 New
-- **Day timeline** (Settings): time blocks, each with a group of dashboards that take turns every N minutes; each time a dashboard comes round it shows its next highlight or artwork (the Daily Review from its first one each morning). One place instead of each dashboard's rotation plus schedule rules. A bar shows the day, the sync times and now.
+- **Day timeline** (Settings): time blocks, each with a group of dashboards that take turns every N minutes. In each block a dashboard either *moves on* (its next highlight or artwork each time it comes round) or *stays* where you left it on the X4; the Daily Review stays unless you change it, and starts from its first highlight each morning. One place instead of each dashboard's rotation plus schedule rules. A bar shows the day, the sync times and now.
 - **Sync times** (Settings), `06:00, 12:00, 18:00` by default, instead of an interval; no more midnight sync. The new Daily Review arrives with the morning sync.
 - **One Highlights template** (Daily Review is one of its sources): from the Daily Review, favourites or everything; only some kinds (books, articles, tweets, podcasts, supplementals); only those up to N words. Its settings show a **grid of every highlight that passes**, in the X4's order: click to hide one from inkdash for good, or to bring it back.
-- X4 side buttons by template: Highlights hide the one on screen for good (it reaches the server at the next sync) / next; the Daily Review goes back and forth, and past its last highlight shows a *Review complete* screen and syncs at once to mark the review done in Readwise. Small icons by the side buttons, drawn into each frame, say what they do.
+- X4 side buttons by template: Highlights hide the one on screen for good (it reaches the server at the next sync) / next; the Daily Review goes back and forth, and past its last highlight shows a *Review complete* screen and syncs at once to mark the review done in Readwise. While the X4 is awake, small icons by the side buttons say what they do; asleep, the screen is just the dashboard.
 - **Weather drawn ahead** every two hours between syncs: the hourly strip starts at the right hour, and today's range and the days move on at midnight. "Today" in a reading session turns into "yesterday" at midnight the same way. Three days by default; bigger text (range, rain, wind, sunset, the hourly strip).
 - The reading streak counts up to yesterday: not having read yet today never breaks it.
 - Logs download as text files: the server's (☰ → Logs) and the X4's wake log (Device tab).
 
 Changed on the X4
 - Browsing is always in quick black and white; the 4 grays are drawn on timed wakes and once, just before it sleeps (no more gray redraw a few seconds after each press).
-- Waking shows the eye at once, and going back to sleep the moon, by updating just that corner.
+- Waking shows the eye and the side-button icons at once, and going back to sleep the moon, by updating just those windows (a full redraw at sleep only where the icons covered gray).
+- Each dashboard remembers where you left it; the server hears of it at the sync, so a dashboard that stays carries on from there.
 - The menu's *Sync every* is gone; *Sync now* shows the sync times.
 
 Fixed

@@ -235,10 +235,11 @@ async def _review_done() -> None:
 
 @app.get("/api/device/manifest", response_class=PlainTextResponse)
 async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago: int = 10 ** 9,
-                          hidden: str = "", review_done: int = 0):
+                          hidden: str = "", review_done: int = 0, picks: str = ""):
     """What the X4 should have and the plan until its next sync. `chosen`/`item`/`ago`: the
     dashboard and item picked on the X4 and how many seconds ago; `hidden`: frame keys of
-    highlights hidden with a side button; `review_done`: the Daily Review was finished."""
+    highlights hidden with a side button; `review_done`: the Daily Review was finished;
+    `picks`: n:key:ago for each dashboard moved on the X4 (where it was left)."""
     cfg.reload()
     now = _now()
     st = state("sync")
@@ -251,6 +252,8 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
         _hide_from_device(keys, old)
     if review_done:
         await _review_done()
+    if picks and old:
+        _note_picks(picks, old)
     # Never keep the X4 waiting long (it gives up after 30 s): a first build of hundreds
     # of frames runs in the background and the X4 is told to come back.
     manifest = await sync.ready(cfg, http, state, wait=15)
@@ -275,6 +278,26 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     return _manifest_text(manifest, extra, plan_lines(now, manifest))
 
 
+def _note_picks(picks: str, manifest: dict) -> None:
+    """Where each dashboard was left on the X4, by frame key: a dashboard the timeline
+    doesn't move on (the Daily Review) carries on from there after the sync."""
+    by_n = {d["n"]: d["id"] for d in manifest.get("dashboards") or [] if d}
+    dev = state("device")
+    kept = dev.setdefault("picks", {})
+    for p in picks.split(","):
+        try:
+            n, key, ago = p.split(":")
+            did = by_n.get(int(n))
+            if did and re.fullmatch(r"[0-9a-f]{16}", key):
+                kept[did] = {"key": key, "at": time.time() - max(0, int(ago))}
+        except ValueError:
+            continue
+    for did in list(kept):
+        if not cfg.visible(did):
+            del kept[did]
+    dev.save()
+
+
 def _manifest_text(manifest: dict, extra: dict, plan: list[str]) -> str:
     """What the X4 reads: key=value lines; per dashboard a `d` line (number, items, current
     item, side buttons, refresh mode, name), its `i` lines (item -> frame key), `e` (the
@@ -290,6 +313,8 @@ def _manifest_text(manifest: dict, extra: dict, plan: list[str]) -> str:
         lines += [f"i {d['n']} {k} {key}" for k, key in enumerate(d["keys"])]
         if d.get("done"):
             lines.append(f"e {d['n']} {d['done']}")
+        if d.get("rotates"):
+            lines.append(f"s {d['n']}")  # stays where it's left on the X4 until the timeline moves it on
         lines += [f"v {d['n']} {k} {t} {key}" for k, t, key in d.get("variants") or []]
     return "\n".join(lines + plan) + "\n"
 
@@ -297,17 +322,30 @@ def _manifest_text(manifest: dict, extra: dict, plan: list[str]) -> str:
 def plan_lines(now: datetime, manifest: dict) -> list[str]:
     """What the timeline shows until the plan runs out: `w epoch n` (from then on the X4
     shows dashboard n, -1: leave the screen as it is) and `c n epoch item` (dashboard n's
-    current item from then on: what a front button shows, and what the timeline shows)."""
+    current item from then on: what a front button shows, and what the timeline shows).
+    A dashboard the timeline doesn't move on keeps the item it was left at on the X4."""
     dashes = [d for d in manifest.get("dashboards") or [] if d and d["keys"]]
     by_id = {d["id"]: d for d in dashes}
     bl = schedule.blocks(cfg)
     cur = {d["n"]: d["current"] for d in dashes}
+    moved: dict[int, float] = {}
     # where each rotating dashboard got to on its most recent turn (up to two days back)
     for t in schedule.changes(cfg, now - timedelta(hours=48), now) + [now]:
         tr = schedule.turn_at(cfg, t, bl)
         if tr and tr.dashboard in by_id:
             d = by_id[tr.dashboard]
-            cur[d["n"]] = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
+            k = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
+            if k is not None:
+                cur[d["n"]], moved[d["n"]] = k, t.timestamp()
+    # ...unless it was moved on the X4 after that
+    for did, p in (state("device").get("picks") or {}).items():
+        d = by_id.get(did)
+        if not d or not d.get("rotates") or p["at"] <= moved.get(d["n"], 0):
+            continue
+        if p["key"] in d["keys"]:
+            cur[d["n"]] = d["keys"].index(p["key"])
+        elif p["key"] == d.get("done"):
+            cur[d["n"]] = len(d["keys"])
     lines = [f"c {n} {int(now.timestamp())} {k}" for n, k in cur.items()]
     last_w = None
     for t in [now] + schedule.changes(cfg, now, schedule.horizon(cfg, now)):
@@ -319,7 +357,7 @@ def plan_lines(now: datetime, manifest: dict) -> list[str]:
             last_w = n
         if d:
             k = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
-            if k != cur[n]:
+            if k is not None and k != cur[n]:
                 lines.append(f"c {n} {int(t.timestamp())} {k}")
                 cur[n] = k
     return lines

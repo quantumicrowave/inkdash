@@ -411,6 +411,7 @@ class Config:
         s = dict(self.settings)
         s["slots"] = [x if x != did else None for x in s.get("slots", [])]
         s["timeline"] = [b | {"dashboards": [x for x in b.get("dashboards") or [] if x != did]}
+                         | ({"stay": [x for x in b["stay"] if x != did]} if isinstance(b.get("stay"), list) else {})
                          for b in s.get("timeline") or []]
         s["timeline"] = [b for b in s["timeline"] if b["dashboards"]]
         self.save_settings(s)
@@ -534,6 +535,8 @@ def validate_settings(s: dict) -> None:
                 raise ConfigError(f"timeline block {i + 1}: `{k}` must be HH:MM")
         if not isinstance(blk.get("dashboards"), list) or not blk["dashboards"]:
             raise ConfigError(f"timeline block {i + 1}: needs at least one dashboard")
+        if "stay" in blk and not isinstance(blk["stay"], list):
+            raise ConfigError(f"timeline block {i + 1}: `stay` must be a list of dashboards")
         if not 5 <= int(blk.get("every", 60) or 0) <= 1440:
             raise ConfigError(f"timeline block {i + 1}: `every` must be 5-1440 minutes")
 

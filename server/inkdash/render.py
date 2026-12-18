@@ -23,7 +23,7 @@ log = logging.getLogger("inkdash.render")
 
 FETCH_TIMEOUT = 20
 STATUS_STRIP_H = 28  # top margin kept clear for the status badge and the side-button hints
-SIDE_ICONS = 1  # version of the side-button hints drawn into frames (part of every frame key)
+SIDE_ICONS = 2  # 2: frames carry no side-button icons (the X4 draws them while awake); part of every key
 
 
 @dataclass

@@ -239,6 +239,8 @@
   .tl-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .tl-dashes .chip { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
   .tl-dashes .chip button { border: none; background: none; padding: 0; color: var(--muted); }
+  .tl-dashes .chip .tl-mode { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+  .tl-dashes .chip .tl-mode.on { border-color: var(--accent); color: var(--accent); }
   .tl-bar { position: relative; height: 34px; border: 1px solid var(--line); border-radius: 8px; margin-top: 12px; overflow: hidden; background: var(--chip); }
   .tl-seg { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 22%, var(--panel)); border-left: 1px solid var(--accent);
     font-size: 11.5px; padding: 3px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -422,7 +424,7 @@
       </div>
       <div class="card">
         <h3>Day timeline</h3>
-        <p class="help">What the X4 shows by itself. In each block its dashboards take turns, each for the minutes set; every time a dashboard comes round it shows its next highlight or artwork (the Daily Review starts from its first one each morning; weather and reading always show their latest). Outside every block the screen stays as it is; where blocks overlap, the upper one wins. A dashboard on the timeline doesn't need a front button.</p>
+        <p class="help">What the X4 shows by itself. In each block its dashboards take turns, each for the minutes set; every time a dashboard comes round it shows its next highlight or artwork, unless you set it to <em>stays</em>: then it shows the one you left it at on the X4 (the Daily Review stays unless you change it, and starts from its first highlight each morning). Weather and reading always show their latest. Outside every block the screen stays as it is; where blocks overlap, the upper one wins. A dashboard on the timeline doesn't need a front button.</p>
         <div id="tl-blocks"></div>
         <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
         <div class="tl-bar" id="tl-bar"></div>
@@ -1289,17 +1291,24 @@ async function loadDevice() {
 const hm = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
 function renderTimeline() {
   const blocks = S.settings.timeline || [];
+  blocks.forEach(b => b.stay = blockStay(b));
   const all = S.status.dashboards;
   $("#tl-blocks").innerHTML = blocks.map((b, i) => `<div class="tl-block" data-blk="${i}">
       <label class="muted">from <input type="time" data-k="from" value="${esc(b.from)}"></label>
       <label class="muted">to <input type="time" data-k="to" value="${esc(b.to)}"></label>
       <label class="muted">each <input type="number" min="5" max="1440" data-k="every" value="${esc(b.every || 60)}"> min</label>
-      <div class="tl-dashes">${(b.dashboards || []).map((id, j) => `<span class="chip">${esc(dashName(id))}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`).join("")}
+      <div class="tl-dashes">${(b.dashboards || []).map((id, j) => {
+        const rot = dashInfo(id)?.rotates, stays = (b.stay || []).includes(id);
+        const mode = rot ? `<button class="tl-mode${stays ? "" : " on"}" data-mode="${i}:${j}" title="${stays ? "Stays where you left it on the X4. Click to move it on each turn." : "Moves on to its next screen each turn. Click to leave it where it is."}">${stays ? "stays" : "moves on"}</button>` : "";
+        return `<span class="chip">${esc(dashName(id))}${mode}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`; }).join("")}
         <select data-addd="${i}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">+ dashboard</option>${all.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
       <button class="small danger" data-rmb="${i}" title="Remove this block">✕</button></div>`).join("")
     || `<p class="muted">No blocks: the X4 only changes when you press a button.</p>`;
   $$("[data-blk] input").forEach(inp => inp.oninput = () => { collectTimeline(); drawTimelineBar(); });
-  $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); if (sel.value) S.settings.timeline[+sel.dataset.addd].dashboards.push(sel.value); renderTimeline(); });
+  $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); const b = S.settings.timeline[+sel.dataset.addd];
+    if (sel.value && !b.dashboards.includes(sel.value)) { b.dashboards.push(sel.value); if (dashInfo(sel.value)?.rotates === "daily") b.stay.push(sel.value); } renderTimeline(); });
+  $$("[data-mode]").forEach(btn => btn.onclick = () => { collectTimeline(); const [i, j] = btn.dataset.mode.split(":").map(Number), b = S.settings.timeline[i], id = b.dashboards[j];
+    b.stay = b.stay.includes(id) ? b.stay.filter(x => x !== id) : [...b.stay, id]; renderTimeline(); });
   $$("[data-rmd]").forEach(b => b.onclick = () => { collectTimeline(); const [i, j] = b.dataset.rmd.split(":").map(Number); S.settings.timeline[i].dashboards.splice(j, 1); renderTimeline(); });
   $$("[data-rmb]").forEach(b => b.onclick = () => { collectTimeline(); S.settings.timeline.splice(+b.dataset.rmb, 1); renderTimeline(); });
   drawTimelineBar();
@@ -1308,7 +1317,14 @@ function collectTimeline() {
   S.settings.timeline = $$("[data-blk]").map(el => ({
     from: el.querySelector("[data-k=from]").value, to: el.querySelector("[data-k=to]").value,
     every: Math.max(5, +el.querySelector("[data-k=every]").value || 60),
-    dashboards: [...(S.settings.timeline[+el.dataset.blk]?.dashboards || [])] }));
+    dashboards: [...(S.settings.timeline[+el.dataset.blk]?.dashboards || [])],
+    stay: blockStay(S.settings.timeline[+el.dataset.blk] || {}) }));
+}
+const dashInfo = id => (S.status.dashboards || []).find(d => d.id === id);
+// which dashboards the timeline leaves where they are; the Daily Review by default
+function blockStay(b) {
+  const ds = b.dashboards || [];
+  return (Array.isArray(b.stay) ? b.stay : ds.filter(id => dashInfo(id)?.rotates === "daily")).filter(id => ds.includes(id));
 }
 function drawTimelineBar() {
   const blocks = S.settings.timeline || [], segs = [];
@@ -1316,7 +1332,7 @@ function drawTimelineBar() {
   [...blocks.entries()].reverse().forEach(([i, b]) => {
     if (!b.dashboards?.length || !b.from || !b.to) return;
     const a = hm(b.from), len = ((hm(b.to) - a + 1440) % 1440) || 1440;
-    const label = `${i + 1}. ` + b.dashboards.map(dashName).join(" ↔ ") + ` · ${b.every || 60} min`;
+    const label = `${i + 1}. ` + b.dashboards.map(id => dashName(id) + ((b.stay || []).includes(id) && dashInfo(id)?.rotates ? " (stays)" : "")).join(" ↔ ") + ` · ${b.every || 60} min`;
     if (a + len <= 1440) segs.push([a, len, label, i]); else { segs.push([a, 1440 - a, label, i]); segs.push([0, a + len - 1440, label, i]); }
   });
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();

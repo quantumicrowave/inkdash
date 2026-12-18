@@ -114,8 +114,10 @@ struct RtcState {
   uint32_t clockSetAt;  // epoch when the server last set the clock
   float clockRate;      // real seconds per second of the X4's sleep clock (measured between syncs)
   uint32_t syncEveryS;  // the time to the next sync when it was set: failed syncs retry sooner, never later
+  int16_t pickItem[12];  // per dashboard: the item it was left at on the X4 ...
+  uint32_t pickAt[12];   // ... and when (0: not moved since the last sync)
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0A;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0B;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -173,6 +175,7 @@ static void setClock(uint32_t real) {
 // /inkdash/plan.txt      the plan until the next sync (see below)
 // /inkdash/hidden.txt    highlights hidden with a side button, until a sync drops them
 static constexpr uint8_t MAX_DASH = 12;
+static_assert(sizeof(RtcState::pickAt) / sizeof(uint32_t) == MAX_DASH, "one pick per dashboard");
 static constexpr const char* SD_ROOT = "/inkdash";
 struct DashInfo {
   bool present = false;
@@ -180,6 +183,7 @@ struct DashInfo {
   char left[10] = "previous", right[10] = "next";  // previous | next | hide | review | -
   bool full = false;  // the dashboard asks for full refreshes (photos)
   char done[17] = "";  // the Daily Review: the screen after its last highlight
+  bool sticky = false;  // stays where it's left on the X4 until the timeline moves it on
 };
 static DashInfo dashes[MAX_DASH];
 
@@ -222,6 +226,8 @@ static bool loadDashInfo() {
 //   v n k epoch key  item k of dashboard n is this frame from then on (the weather's hours,
 //                    "today" after midnight)
 //   e n key          the screen after the last Daily Review highlight
+//   s n              dashboard n stays at the item it was left at on the X4 until a c line
+//                    moves it on (highlights, art); the others go back to their current item
 struct PlanC { uint32_t t; uint8_t n; uint16_t k; };
 struct PlanW { uint32_t t; int8_t n; };
 struct PlanV { uint32_t t; uint8_t n; uint16_t k; char key[17]; };
@@ -252,6 +258,8 @@ static void loadPlan() {
         planV.push_back(v);
       } else if (line[0] == 'e' && sscanf(line + 2, "%u %19s", &a, key) == 2 && a < MAX_DASH && strlen(key) == 16)
         strlcpy(dashes[a].done, key, sizeof dashes[a].done);
+      else if (line[0] == 's' && sscanf(line + 2, "%u", &a) == 1 && a < MAX_DASH)
+        dashes[a].sticky = true;
     }
     f.close();
   }
@@ -282,12 +290,17 @@ static bool isHidden(const char* key) {
 }
 
 // Dashboard n's current item at `now` (the plan, else what the last sync said).
+// A dashboard that stays where it's left (s line) shows the item you left it at, until the
+// plan moves it on after that.
 static int16_t planCurrent(uint8_t n, uint32_t now) {
-  int16_t k = n < MAX_DASH ? dashes[n].current : 0;
+  if (n >= MAX_DASH) return 0;
+  int16_t k = dashes[n].current;
   uint32_t best = 0;
   for (const auto& c : planC)
     if (c.n == n && c.t <= now && c.t >= best) best = c.t, k = c.k;
-  return n < MAX_DASH && dashes[n].count ? k % dashes[n].count : k;
+  if (dashes[n].sticky && st.pickAt[n] && st.pickAt[n] >= best && st.pickAt[n] <= now) k = st.pickItem[n];
+  if (k == dashes[n].count && dashes[n].done[0]) return k;  // the review's last screen
+  return dashes[n].count ? k % dashes[n].count : k;
 }
 
 static bool holdActive(uint32_t now) {
@@ -506,6 +519,85 @@ static void drawBadgeInto(Status s, const String&) {
   }
 }
 
+// ---- side-button icons ----------------------------------------------------------
+// While the X4 is awake, small icons by its side buttons say what they do on this
+// dashboard (previous / next, hide this highlight, the Daily Review). They are drawn here,
+// not into the frames, so asleep the screen is just the dashboard. Where they sit as held:
+// the top edge (landscape), the bottom (flipped), the right or left edge (portrait); the
+// "left" button is the one nearer the top or left.
+static bool sideLive = false;      // awake: icons wanted
+static bool sideOnScreen = false;  // icons are on the panel now
+static constexpr int16_t SIDE_R = 13, SIDE_GAP = 40;
+
+static bool sideSpots(int16_t cx[2], int16_t cy[2]) {
+  if (st.dash >= MAX_DASH || !dashes[st.dash].present) return false;
+  const DashInfo& d = dashes[st.dash];
+  if (!strcmp(d.left, "-") && !strcmp(d.right, "-")) return false;
+  gfx.setRotation(gfxRotation());
+  const int16_t W = gfx.width(), H = gfx.height();
+  if (orientation.startsWith("portrait")) {
+    const int16_t x = orientation == "portrait" ? W - SIDE_R - 2 : SIDE_R + 1;
+    cx[0] = cx[1] = x, cy[0] = H / 2 - SIDE_GAP, cy[1] = H / 2 + SIDE_GAP;
+  } else {
+    const int16_t y = orientation == "landscape" ? SIDE_R + 1 : H - SIDE_R - 2;
+    cy[0] = cy[1] = y, cx[0] = W / 2 - SIDE_GAP, cx[1] = W / 2 + SIDE_GAP;
+  }
+  return true;
+}
+
+// The logical rectangle the icons take (for a windowed update).
+static bool sideRect(int16_t& x, int16_t& y, int16_t& w, int16_t& h) {
+  int16_t cx[2], cy[2];
+  if (!sideSpots(cx, cy)) return false;
+  x = min(cx[0], cx[1]) - SIDE_R - 1, y = min(cy[0], cy[1]) - SIDE_R - 1;
+  w = abs(cx[1] - cx[0]) + 2 * SIDE_R + 3, h = abs(cy[1] - cy[0]) + 2 * SIDE_R + 3;
+  return true;
+}
+
+static void thickLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, bool vertical, uint16_t c) {
+  for (int8_t o = -1; o <= 1; o++)
+    vertical ? gfx.drawLine(x0, y0 + o, x1, y1 + o, c) : gfx.drawLine(x0 + o, y0, x1 + o, y1, c);
+}
+
+static void drawSideInto() {
+  int16_t cx[2], cy[2];
+  if (!sideLive || !sideSpots(cx, cy)) return;
+  const bool portrait = orientation.startsWith("portrait");
+  const DashInfo& d = dashes[st.dash];
+  for (uint8_t i = 0; i < 2; i++) {
+    const char* a = i ? d.right : d.left;
+    const int16_t x = cx[i], y = cy[i];
+    if (!strcmp(a, "-") || !a[0]) continue;
+    gfx.fillCircle(x, y, SIDE_R, 0);  // white
+    if (!strcmp(a, "hide")) {  // an eye, struck through
+      for (int16_t dx = -8; dx <= 8; dx++) {
+        const int16_t dy = lroundf(5.0f * (1.0f - (dx * dx) / 64.0f));
+        for (int16_t t = 0; t < 2; t++) {
+          gfx.drawPixel(x + dx, y - dy - t + 1, 1);
+          gfx.drawPixel(x + dx, y + dy + t - 1, 1);
+        }
+      }
+      gfx.fillCircle(x, y, 2, 1);
+      for (int8_t o = -2; o <= 2; o++) gfx.drawLine(x - 8 + o, y + 8, x + 8 + o, y - 8, o == -2 || o == 2 ? 0 : 1);
+      continue;
+    }
+    // a chevron: back for "previous", on for "next" and the review
+    const int8_t s = !strcmp(a, "previous") ? -1 : 1;
+    if (portrait) {  // up / down
+      thickLine(x - 6, y - 3 * s, x, y + 3 * s, true, 1);
+      thickLine(x, y + 3 * s, x + 6, y - 3 * s, true, 1);
+    } else {  // left / right
+      thickLine(x - 3 * s, y - 6, x + 3 * s, y, false, 1);
+      thickLine(x + 3 * s, y, x - 3 * s, y + 6, false, 1);
+    }
+  }
+}
+
+static void drawOverlays(Status badge, const String& text) {
+  drawBadgeInto(badge, text);
+  drawSideInto();
+}
+
 static void noteStatus(Status s, const String& text) {
   st.status = s;
   strlcpy(st.statusText, text.c_str(), sizeof(st.statusText));
@@ -540,11 +632,12 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, Status bad
     const bool ok = readPlane(f, size == QUICK_FRAME_BYTES ? 3 : 0, fb);
     f.close();
     if (!ok) return false;
-    drawBadgeInto(badge, text);
+    drawOverlays(badge, text);
     refresh(EInkDisplay::FAST_REFRESH);
     st.onScreenIsDash = true;
     st.grayOnScreen = false;
     st.quickOnScreen = true;
+    sideOnScreen = sideLive;
     noteStatus(badge, text);
     return true;
   }
@@ -553,16 +646,16 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, Status bad
     f.close();
     return false;
   }
-  drawBadgeInto(badge, text);
+  drawOverlays(badge, text);
   bool shown = false;
   if (size >= GRAY_FRAME_BYTES && display.grayscaleCapabilities(freeink::GrayscaleMode::Absolute).supported() &&
       display.displayGrayscaleBase(freeink::GrayscaleMode::Absolute)) {
     // SSD1677 shows nothing yet (one combined activation); UC8179 conditions with the B/W base.
     if (readPlane(f, 1, fb)) {
-      drawBadgeInto(badge, text);
+      drawOverlays(badge, text);
       display.copyGrayscaleLsbBuffers(fb);
       if (readPlane(f, 2, fb)) {
-        drawBadgeInto(badge, text);
+        drawOverlays(badge, text);
         display.copyGrayscaleMsbBuffers(fb);
         display.displayGrayBuffer();
         shown = true;
@@ -571,13 +664,14 @@ static bool showFrame(const char* key, EInkDisplay::RefreshMode mode, Status bad
     // Restore the B/W baseline in controller RAM and the framebuffer (also cancels
     // an incomplete pass), so the next ordinary refresh starts from a known image.
     readPlane(f, 0, fb);
-    drawBadgeInto(badge, text);
+    drawOverlays(badge, text);
     display.cleanupGrayscaleBuffers(shown ? fb : nullptr);
   }
   f.close();
   if (!shown) refresh(mode);  // 1-bit frame, or the panel can't do 4 grays: show the B/W plane
   st.onScreenIsDash = true;
   st.grayOnScreen = shown;
+  sideOnScreen = sideLive;
   noteStatus(badge, text);
   return true;
 }
@@ -618,15 +712,19 @@ static void physicalRect(int16_t lx, int16_t ly, int16_t lw, int16_t lh, uint16_
   x = minx, y = miny, w = maxx - minx + 1, h = maxy - miny + 1;
 }
 
-// Changes the badge on the dashboard that is on screen.
+// Changes the badge, and puts the side-button icons on or takes them off, on the dashboard
+// that is on screen: just those windows of the panel are updated.
 static void drawStatus(Status s, const String& label = String()) {
   const String text;  // icons only
   if (s == Status::Awake && WiFi.status() == WL_CONNECTED) s = Status::Loading;  // the WiFi icon
   liveBadge = s;
   liveText = text;
   if (!st.onScreenIsDash) return;
-  if (s == st.status && text == st.statusText) return;
-  // restore the corner from the frame on the card, draw the badge, update just that window
+  const bool badge = !(s == st.status && text == st.statusText);
+  int16_t sx, sy, sw, sh;
+  const bool side = sideLive != sideOnScreen && sideRect(sx, sy, sw, sh);
+  if (!badge && !side) return;
+  // the frame from the card, with the badge and the icons (if awake) drawn on it
   gfx.setRotation(gfxRotation());
   const int16_t lx = gfx.width() - STATUS_W;
   FsFile f = SdMan.open(framePath(st.curKey).c_str(), O_RDONLY);
@@ -636,11 +734,46 @@ static void drawStatus(Status s, const String& label = String()) {
     return;
   }
   f.close();
-  drawBadgeInto(s, text);
+  drawOverlays(s, text);
   uint16_t x, y, w, h;
-  physicalRect(lx, 0, STATUS_W, STATUS_H, x, y, w, h);
-  display.displayWindow(x, y, w, h);
+  if (badge) {
+    physicalRect(lx, 0, STATUS_W, STATUS_H, x, y, w, h);
+    display.displayWindow(x, y, w, h);
+  }
+  if (side) {
+    physicalRect(sx, sy, sw, sh, x, y, w, h);
+    display.displayWindow(x, y, w, h);
+  }
+  sideOnScreen = sideLive;
   noteStatus(s, text);
+}
+
+// Whether the frame on screen is only black and white where the icons are, so taking
+// them off in a black-and-white window gives back exactly what was there.
+static bool sideAreaFlat() {
+  int16_t sx, sy, sw, sh;
+  if (!st.grayOnScreen || !sideRect(sx, sy, sw, sh)) return true;
+  uint16_t x, y, w, h;
+  physicalRect(sx, sy, sw, sh, x, y, w, h);
+  FsFile f = SdMan.open(framePath(st.curKey).c_str(), O_RDONLY);
+  if (!f || f.fileSize() < GRAY_FRAME_BYTES) {
+    if (f) f.close();
+    return true;
+  }
+  uint8_t a[100], b[100];
+  const uint16_t n = w / 8;
+  bool flat = true;
+  for (uint16_t r = y; r < y + h && flat; r++) {  // gray pixels are where LSB and MSB differ
+    const uint32_t off = (uint32_t)r * 100 + x / 8;
+    if (!f.seekSet(FRAME_BYTES + off) || f.read(a, n) != n || !f.seekSet(2 * FRAME_BYTES + off) ||
+        f.read(b, n) != n) {
+      flat = false;
+      break;
+    }
+    flat = !memcmp(a, b, n);
+  }
+  f.close();
+  return flat;
 }
 
 // ---- QR codes ----------------------------------------------------------------------
@@ -931,6 +1064,15 @@ static SyncResult syncNow(bool progress) {
   }
   const bool reviewSent = st.reviewPending;
   if (reviewSent) url += "&review_done=1";
+  {  // where each dashboard was left: the server carries on from there
+    bool first = true;
+    char key[17];
+    for (uint8_t n = 0; n < MAX_DASH; n++) {
+      if (!st.pickAt[n] || st.pickAt[n] > now || !itemKeyAt(n, st.pickItem[n], now, key)) continue;
+      url += (first ? "&picks=" : ",") + String(n) + ":" + key + ":" + (now - st.pickAt[n]);
+      first = false;
+    }
+  }
   if (!http.begin(*client, url)) {
     delete client;
     return SyncResult::NoServer;
@@ -963,6 +1105,7 @@ static SyncResult syncNow(bool progress) {
   }
 
   if (reviewSent) st.reviewPending = false;  // the server has it
+  for (auto& t : st.pickAt) t = 0;          // and these (the new plan starts from them)
 
   // The manifest goes straight to the card: it can list thousands of items.
   const String mpath = String(SD_ROOT) + "/manifest.new";
@@ -1030,7 +1173,8 @@ static SyncResult syncNow(bool progress) {
           dashOut.write(out, strlen(out));
           dashLines++;
         }
-      } else if ((line[0] == 'c' || line[0] == 'w' || line[0] == 'v' || line[0] == 'e') && line[1] == ' ') {
+      } else if ((line[0] == 'c' || line[0] == 'w' || line[0] == 'v' || line[0] == 'e' || line[0] == 's') &&
+                 line[1] == ' ') {
         if (planOut) {
           planOut.write(line, len);
           planOut.write('\n');
@@ -1212,13 +1356,14 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
-  if (st.quickOnScreen || (!st.onScreenIsDash && st.curKey[0])) {
+  sideLive = false;  // asleep, the screen is just the dashboard
+  if (st.quickOnScreen || (!st.onScreenIsDash && st.curKey[0]) || (sideOnScreen && !sideAreaFlat())) {
     // browsing was in quick black and white: asleep it's 4 grays (and never asleep on top
     // of the menu or a message: back to the dashboard)
     showFrame(st.curKey, st.onScreenIsDash ? EInkDisplay::HALF_REFRESH : EInkDisplay::FULL_REFRESH, Status::Asleep,
               String());
   } else {
-    drawStatus(Status::Asleep);  // already in 4 grays: just the moon, in its corner
+    drawStatus(Status::Asleep);  // already in 4 grays: the moon in its corner, the icons off
   }
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
@@ -1970,7 +2115,8 @@ static void interactive(bool wokeByPower) {
   // also taken as "open the menu" (short) or "sleep again" (long).
   if (wokeByPower) freeink::PowerManager::waitForPowerButtonRelease();
   input.update();
-  drawStatus(Status::Awake);  // the eye, at once
+  sideLive = true;
+  drawStatus(Status::Awake);  // the eye and the side-button icons, at once
   if (!loadDashInfo()) {  // nothing on the card yet: the first sync
     liveBadge = Status::Awake;
     if (syncAndShow(EInkDisplay::FULL_REFRESH, true) == SyncResult::NoServer)
@@ -1988,6 +2134,7 @@ static void interactive(bool wokeByPower) {
       st.chosenDash = n;
       st.chosenItem = k;
       st.chosenAt = nowEpoch();
+      if (n < MAX_DASH) st.pickItem[n] = k, st.pickAt[n] = st.chosenAt;
     } else {
       drawStatus(Status::Offline, "not synced");  // that one isn't on the card (yet)
     }

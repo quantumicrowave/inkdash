@@ -24,7 +24,7 @@ The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the s
 | Reading | Your last Readwise Books session (time, progress, words read and pace, what you highlighted) over a heatmap of your reading with your streak up to yesterday | ◀ ▶ earlier sessions |
 | Art | One artwork from a collection, tuned per artwork, with its museum label | ◀ ▶ the collection |
 
-Small icons by the X4's side buttons, in each frame, say what they do on that screen.
+While the X4 is awake, small icons by its side buttons say what they do on that screen; asleep, the screen is just the dashboard.
 
 ## 1. Server on Unraid
 
@@ -84,7 +84,7 @@ The top-right corner of the screen, as you hold it, shows the X4's state with an
 
 Working without WiFi is normal, so nothing marks it. When a sync goes wrong, the menu's *Sync now* and the Device tab's wake log say what happened.
 
-The corner changes by itself, in that corner only: waking up shows the eye at once, and going back to sleep the moon, without redrawing the screen.
+The corner changes by itself, in that corner only: waking up shows the eye and the side-button icons at once, and going back to sleep the moon, without redrawing the screen. Where the icons sat on gray (a portrait artwork, say), the X4 redraws the screen once as it goes to sleep.
 
 | Button | Does |
 |---|---|
@@ -109,11 +109,11 @@ The **day timeline** (Settings tab) is the one place that decides what the X4 sh
 
 ```yaml
 timeline:
-  - {from: "06:30", to: "09:00", dashboards: [review], every: 30}
-  - {from: "09:00", to: "06:30", dashboards: [highlights, art], every: 60}
+  - {from: "06:30", to: "09:00", dashboards: [review, weather], every: 30}
+  - {from: "09:00", to: "06:30", dashboards: [highlights, art], every: 60, stay: [art]}
 ```
 
-Inside a block its dashboards take turns. Each time a dashboard comes round it shows its next item: the next highlight or artwork, carrying on from day to day (the Daily Review starts from its first highlight each morning). Weather and Reading always show their latest. A block whose `to` equals its `from` lasts all day; where blocks overlap the upper one wins; outside every block the screen stays as it is. A dashboard on the timeline doesn't need a front button. The bar under the blocks shows the day, the sync times and now.
+Inside a block its dashboards take turns. Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays** (`stay:`): then it shows the item you left it at on the X4, and only you move it on. The Daily Review stays unless you change it, and starts from its first highlight each morning. A dashboard that moves on still keeps what you picked until its next turn. Weather and Reading always show their latest. A block whose `to` equals its `from` lasts all day; where blocks overlap the upper one wins; outside every block the screen stays as it is. A dashboard on the timeline doesn't need a front button. The bar under the blocks shows the day, the sync times and now.
 
 The X4 **syncs** at the times on the Settings tab (`06:00, 12:00, 18:00` by default): new data, a new forecast, the morning's Daily Review. Between syncs it follows the plan from its card, the weather drawn ahead every two hours and "today" turning into "yesterday" at midnight. *Sync now* in its menu fetches at once. A failed sync is retried after 15 minutes, then 30, 60…, never later than the next sync time. When the battery runs flat it makes one last short connection so the web UI says *battery empty, charge it*.
 

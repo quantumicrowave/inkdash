@@ -3,13 +3,15 @@
 Settings hold a list of blocks:
 
     timeline:
-      - {from: "06:00", to: "10:00", dashboards: [review], every: 45}
+      - {from: "06:00", to: "10:00", dashboards: [review, weather], every: 45, stay: [review]}
       - {from: "10:00", to: "06:00", dashboards: [highlights, art], every: 60}
 
 Inside a block its dashboards take turns, `every` minutes each. Each time a dashboard
 comes round it shows its next item: the next highlight or artwork, carrying on from day
-to day (or, for the Daily Review, from the first one each day). Dashboards whose widgets
-don't rotate (weather, reading) always show their own current item. A block whose `to`
+to day (or, for the Daily Review, from the first one each day), unless it is in `stay`:
+then it shows the item it was left at on the X4 (by default the Daily Review stays).
+Dashboards whose widgets don't rotate (weather, reading) always show their own current
+item. A block whose `to`
 equals its `from` lasts all day. Where blocks overlap the first one wins; outside every
 block the X4 leaves the screen as it is.
 
@@ -37,6 +39,7 @@ class Block:
     length: int  # minutes (1440: all day)
     dashboards: list[str]
     every: int  # minutes
+    stay: frozenset = frozenset()  # dashboards the timeline doesn't move on
 
     def occurrence(self, t: datetime) -> datetime | None:
         """The start of the occurrence of this block that contains t, if any."""
@@ -62,8 +65,17 @@ def blocks(cfg: Config) -> list[Block]:
             continue
         dashes = [d for d in b.get("dashboards") or [] if cfg.visible(d)]
         if dashes:
-            out.append(Block(i, a, (z - a) % 1440 or 1440, dashes, max(5, int(b.get("every", 60) or 60))))
+            stay = b["stay"] if isinstance(b.get("stay"), list) else [d for d in dashes if stays_by_default(cfg, d)]
+            out.append(Block(i, a, (z - a) % 1440 or 1440, dashes, max(5, int(b.get("every", 60) or 60)),
+                             frozenset(stay)))
     return out
+
+
+def stays_by_default(cfg: Config, did: str) -> bool:
+    """The Daily Review isn't moved on by the timeline unless asked: you go through it."""
+    d = cfg.get_dashboard(did) or {}
+    tpl = d.get("_template") or d.get("template")
+    return tpl == "highlights" and (d.get("_variables") or d.get("variables") or {}).get("source") == "review"
 
 
 @dataclass
@@ -72,6 +84,7 @@ class Turn:
     visit: int  # how many times it came round before, in this occurrence of the block
     day_visit: int  # the same counted from a fixed day, for rotations that carry on
     block: int
+    advance: bool = True  # False: the timeline leaves its item where it is
 
 
 def turn_at(cfg: Config, t: datetime, bl: list[Block] | None = None) -> Turn | None:
@@ -82,11 +95,15 @@ def turn_at(cfg: Config, t: datetime, bl: list[Block] | None = None) -> Turn | N
         c = int((t - s).total_seconds() // (b.every * 60))
         n = len(b.dashboards)
         visit = c // n
-        return Turn(b.dashboards[c % n], visit, s.date().toordinal() * b.visits_per_day + visit, b.index)
+        did = b.dashboards[c % n]
+        return Turn(did, visit, s.date().toordinal() * b.visits_per_day + visit, b.index, did not in b.stay)
     return None
 
 
-def item_for(rotates: str | None, turn: Turn, count: int, default: int) -> int:
+def item_for(rotates: str | None, turn: Turn, count: int, default: int) -> int | None:
+    """The item a turn shows; None: it stays where it is (not moved on in this block)."""
+    if rotates and not turn.advance:
+        return None
     if not rotates or count <= 0:
         return default
     v = turn.day_visit if rotates == "continuous" else turn.visit
