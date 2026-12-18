@@ -27,7 +27,7 @@ from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, S
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.9.3"
+VERSION = "1.9.4"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -137,11 +137,6 @@ async def auth(request: Request, call_next):
 @app.exception_handler(ConfigError)
 async def config_error(_, exc: ConfigError):
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-
-
-@app.exception_handler(artlib.HostPaused)
-async def host_paused(_, exc):
-    return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
 
 
 @app.exception_handler(httpx.HTTPError)
@@ -969,56 +964,39 @@ async def firmware_fetch():
 # ---------------------------------------------------------------------- art
 @app.get("/api/art/collections")
 async def art_collections():
-    return {"collections": cfg.collections, "files": artlib.folder_files()}
+    labels = {}
+    for c in (cfg.collections or {}).values():
+        for it in c.get("items") or []:
+            ref = it.get("ref", "")
+            if ref not in labels:
+                try:
+                    m = artlib.resolve(ref)
+                    labels[ref] = {k: m.get(k, "") for k in ("title", "artist", "date", "museum")}
+                except ValueError as e:
+                    labels[ref] = {"error": str(e)}
+    return {"collections": cfg.collections, "labels": labels, "files": artlib.folder_files()}
 
 
 @app.put("/api/art/collections")
 async def put_art_collections(request: Request):
     body = await request.json()
     cfg.save_collections(body.get("collections", body))
-    artlib.prune_saved(cfg.collections)
+    artlib.prune_uploads(cfg.collections)
     return {"ok": True}
 
 
-@app.get("/api/art/search")
-async def art_search(q: str, source: str = "aic", fresh: bool = False):
-    """Searches are kept on the server (a week, the last 40), so going back to a source or
-    repeating a search doesn't ask the museum again."""
-    st = state("art_searches")
-    key = f"{source}|{q.strip().lower()}"
-    hist = st.setdefault("queries", {})
-    hit = hist.get(key)
-    if hit and not fresh and time.time() - hit["at"] < 7 * 86400:
-        results = hit["results"]
-    else:
-        try:
-            results = await artlib.search(http, source, q)
-        except artlib.HostPaused as e:
-            return JSONResponse({"error": str(e)}, status_code=503)
-        except Exception as e:
-            return JSONResponse({"error": f"{source} search failed: {e}"}, status_code=502)
-        hist[key] = {"q": q.strip(), "results": results, "at": time.time()}
-        for k in sorted(hist, key=lambda k: hist[k]["at"])[:-40]:
-            hist.pop(k)
-    st.setdefault("last", {})[source] = key
-    st.save()
-    return {"q": q.strip(), "results": results}
+@app.post("/api/art/fetch")
+async def art_fetch(request: Request):
+    """{url}: the server downloads the picture at a direct link and keeps it, like an upload."""
+    body = await request.json()
+    return {"ok": True, "ref": await artlib.download(http.client, str(body.get("url") or ""))}
 
 
-@app.get("/api/art/last")
-async def art_last(source: str):
-    """The last search made on a source, from the server's cache (nothing is fetched)."""
-    st = state("art_searches")
-    hit = (st.get("queries") or {}).get((st.get("last") or {}).get(source, ""))
-    return {"q": hit["q"], "results": hit["results"]} if hit else {"q": "", "results": None}
-
-
-@app.get("/api/art/thumb")
-async def art_thumb(url: str):
-    if urlparse(url).scheme != "https" or urlparse(url).hostname not in artlib.IMAGE_HOSTS:
-        raise HTTPException(400, "not a museum image URL")
-    data = await artlib.fetch_image(http, url)
-    return Response(artlib.thumbnail(data), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+@app.get("/api/art/label")
+async def art_label(ref: str):
+    """A picture's own label: its sidecar's, else its file name as the title."""
+    m = artlib.resolve(ref)
+    return {k: m.get(k, "") for k in ("title", "artist", "date", "museum")}
 
 
 @app.get("/api/art/source.jpg")
@@ -1046,10 +1024,7 @@ async def art_render(request: Request, w: int = 776, h: int = 436, scale: float 
 
 @app.post("/api/art/upload")
 async def art_upload(file: UploadFile = File(...)):
-    name = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(file.filename or "image").name)[:80]
     data = await file.read()
-    artlib.check_image(data)
-    dest = ART_DIR / "uploads" / name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    return {"ok": True, "ref": f"file:uploads/{name}"}
+    if len(data) > artlib.MAX_DOWNLOAD:
+        raise HTTPException(413, "that picture is over 40 MB")
+    return {"ok": True, "ref": artlib.store_upload(file.filename or "picture.jpg", data)}

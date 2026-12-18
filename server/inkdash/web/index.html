@@ -234,7 +234,9 @@
   .res-card.failed { opacity: .55; }
   .res-card.loading img { opacity: .4; }
   .res-err { height: 130px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--chip); color: var(--muted); font-size: 13px; }
-  .upload-drop { margin-top: 12px; padding: 22px; border: 2px dashed var(--line); border-radius: 12px; }
+  .add-art { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
+  .add-art .inline { min-width: 260px; }
+  .upload-btn .primary-like { display: inline-block; background: var(--accent); color: var(--accent-ink); border-radius: 10px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
   .art-side { display: flex; flex-direction: column; gap: 8px; }
   .side-h { font-weight: 700; font-size: 15px; }
   .art-side .vlist button { border-radius: 10px; padding: 9px 12px; }
@@ -245,7 +247,7 @@
 
   /* art */
   .art-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 22px; align-items: start; }
-  @media (max-width: 800px) { .art-layout { grid-template-columns: 1fr; } }
+  @media (max-width: 1300px) { .art-layout { grid-template-columns: 1fr; } }
   .vlist { display: flex; flex-direction: column; gap: 6px; }
   .vlist button { text-align: left; }
   .artitem .err { aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 12.5px; color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; }
@@ -273,6 +275,7 @@
   /* day timeline */
   .tl-block { display: grid; grid-template-columns: auto auto auto 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   @media (max-width: 760px) { .tl-block { grid-template-columns: 1fr 1fr; } }
+  .tl-time { width: 96px; }
   .tl-block input[type=time] { width: 110px; }
   .tl-block input[type=number] { width: 70px; }
   .tl-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -410,21 +413,16 @@
             <div class="side-h">Collections</div>
             <div class="vlist" id="col-list"></div>
             <div class="inline"><input type="text" id="col-new-name" placeholder="New collection"><button id="col-new" style="flex:0">Add</button></div>
-            <div class="side-h" style="margin-top:18px">Add artworks</div>
-            <div class="vlist" id="art-src-list"></div>
           </aside>
           <div id="art-main">
             <div id="col-view">
               <div class="row"><h2 class="grow" id="col-title"></h2><button id="col-rename" class="small">Rename</button><button id="col-delete" class="small danger">Delete</button></div>
-              <p class="help">Each artwork as the X4 will show it. Click one to crop, rotate, tune and choose the dithering. An <code>art</code> widget (or the Art template) plays one collection.</p>
+              <div class="add-art">
+                <label class="upload-btn"><input type="file" id="art-upload" accept="image/*" multiple hidden><span class="primary-like">Upload pictures</span></label>
+                <div class="inline grow"><input type="url" id="art-link" placeholder="…or paste a direct link to a picture (https://…/painting.jpg)"><button id="art-link-go" style="flex:0">Add</button></div>
+              </div>
+              <p class="help">Pictures stay on your server (in /config/art/uploads); a link is downloaded once. One picture opens so you can set its label (title, artist, date, where it is) and tune it; several are added at once, to label afterwards. Each artwork below is shown as the X4 will show it: click one to change it. An <code>art</code> widget (or the Art template) plays one collection.</p>
               <div class="cards" id="col-items"></div>
-            </div>
-            <div id="res-view" hidden>
-              <div class="row"><h2 class="grow" id="res-title"></h2><button class="small" id="res-close"></button></div>
-              <div class="row" id="art-search-row" style="margin-top:10px"><input type="search" id="art-q" placeholder="Artist, title, subject…" style="max-width:420px"><button class="primary" id="art-go">Search</button></div>
-              <div id="art-upload-row" class="upload-drop" hidden><input type="file" id="art-upload" accept="image/*"><div class="help">A JPEG or PNG from your computer. It's kept in /config/art/uploads.</div></div>
-              <p class="help"><span id="art-src-note"></span> Click a result to preview and adjust it before adding it to <b id="art-target"></b>.</p>
-              <div class="cards results" id="art-results"></div>
             </div>
           </div>
         </div>
@@ -546,7 +544,7 @@
           <label class="muted"><input type="checkbox" id="ae-auto"> stretch contrast automatically</label>
           <div class="field" style="margin-top:10px"><label class="f">Label text (optional overrides)</label>
             <input type="text" id="ae-t" placeholder="Title"><input type="text" id="ae-a" placeholder="Artist" style="margin-top:4px">
-            <div class="inline" style="margin-top:4px"><input type="text" id="ae-d" placeholder="Date"><input type="text" id="ae-m" placeholder="Museum"></div></div>
+            <div class="inline" style="margin-top:4px"><input type="text" id="ae-d" placeholder="Date"><input type="text" id="ae-m" placeholder="Where it is (museum, city)"></div></div>
         </div>
       </div>
     </div>
@@ -990,7 +988,11 @@ async function renderVars(d) {
 function varInput(k, s) {
   const v = S.vars[k];
   if (s.type === "select") return `<select data-v="${esc(k)}">${(s.options || []).map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-  if (s.type === "collection") return `<select data-v="${esc(k)}">${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)}</option>`).join("")}</select>`;
+  if (s.type === "collection") {
+    // a collection that no longer exists: say so, so picking any one is a change that saves
+    const gone = !S.collections[v];
+    return `<select data-v="${esc(k)}">${gone ? `<option value="" selected disabled>${v ? `“${esc(v)}” no longer exists: choose one` : "Choose a collection"}</option>` : ""}${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)} (${(c.items || []).length})</option>`).join("")}</select>`;
+  }
   if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
   if (s.type === "place") {
     const p = v && typeof v === "object" ? v : {};
@@ -1185,31 +1187,29 @@ function fieldHtml(f) {
 }
 // ------------------------------------------------------------------ art (inside Data sources)
 const ART_W = 772, ART_H = 434;
-const ART_SOURCES = [["wmc", "Wikimedia Commons"], ["cma", "Cleveland Museum of Art"], ["aic", "Art Institute of Chicago"], ["met", "The Met"], ["upload", "Your images"]];
-async function openArtPanel() { $("#src-main").hidden = true; $("#art-panel").hidden = false; S.artMode = "col"; await loadArt(); }
+async function openArtPanel() { $("#src-main").hidden = true; $("#art-panel").hidden = false; await loadArt(); }
 $("#art-back").onclick = () => loadSources();
 async function loadArt() {
   const r = await json("/api/art/collections");
-  S.collections = r.collections || {}; S.collectionsLoaded = true;
+  S.collections = r.collections || {}; S.artLabels = r.labels || {}; S.collectionsLoaded = true;
   if (!S.col || !S.collections[S.col]) S.col = Object.keys(S.collections)[0] || null;
-  renderCollections(); renderArtSources();
+  renderCollections();
 }
-async function saveCollections() { await send("PUT", "/api/art/collections", { collections: S.collections }); }
+async function saveCollections() {
+  await send("PUT", "/api/art/collections", { collections: S.collections });
+  S.artLabels = (await json("/api/art/collections")).labels || {};
+}
 function renderCollections() {
   $("#col-list").innerHTML = Object.entries(S.collections).map(([id, c]) => `<button class="${id === S.col ? "on" : ""}" data-col="${esc(id)}">${esc(c.name || id)} <span class="muted">(${(c.items || []).length})</span></button>`).join("") || `<span class="muted">No collections yet.</span>`;
-  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; S.artMode = "col"; renderCollections(); renderArtSources(); });
+  $$("[data-col]").forEach(b => b.onclick = () => { S.col = b.dataset.col; renderCollections(); });
   const c = S.collections[S.col];
-  $("#col-view").hidden = S.artMode === "res"; $("#res-view").hidden = S.artMode !== "res";
-  $$("[data-col]").forEach(b => b.classList.toggle("on", S.artMode !== "res" && b.dataset.col === S.col));
-  $("#art-target").textContent = c ? (c.name || S.col) : "a collection";
-  $("#res-close").textContent = `Back to ${c ? c.name || S.col : "collections"}`;
-  if (S.artMode === "res") return;
+  $("#col-view").hidden = !c;
   $("#col-title").textContent = c ? `${c.name || S.col}` : "";
   const items = c?.items || [];
   $("#col-items").innerHTML = items.map((it, i) => `<div class="card artitem" style="padding:10px"><img data-ai="${i}" alt="" loading="lazy">
-    <div class="help" style="margin-top:6px">${esc(short(it.title || it.name || it.ref, 60))}</div>
+    <div class="help" style="margin-top:6px"><b>${esc(short(it.title || S.artLabels?.[it.ref]?.title || it.name || it.ref, 60))}</b>${(it.artist || S.artLabels?.[it.ref]?.artist) ? "<br>" + esc(short(it.artist || S.artLabels[it.ref].artist, 50)) : ""}</div>
     <div class="row" style="margin-top:6px"><button class="small" data-mv="${i}:-1" ${i ? "" : "disabled"}>◀</button><button class="small" data-mv="${i}:1" ${i < items.length - 1 ? "" : "disabled"}>▶</button>
-      <span class="grow"></span><button class="small danger" data-rmi="${i}">Remove</button></div></div>`).join("") || `<p class="muted">Empty. Pick a source under Add artworks and search.</p>`;
+      <span class="grow"></span><button class="small danger" data-rmi="${i}">Remove</button></div></div>`).join("") || `<p class="muted">Empty: upload a picture or paste a link above.</p>`;
   items.forEach((it, i) => renderArtThumb(it, $(`[data-ai="${i}"]`)));
   $$("[data-ai]").forEach(b => b.onclick = () => openArtEditor(S.collections[S.col].items[+b.dataset.ai], +b.dataset.ai));
   $$("[data-rmi]").forEach(b => b.onclick = async () => { items.splice(+b.dataset.rmi, 1); await saveCollections(); renderCollections(); });
@@ -1220,7 +1220,6 @@ async function renderArtThumb(item, img) {
         img.src = URL.createObjectURL(await r.blob()); }
   catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; d.onclick = img.onclick; img.replaceWith(d); }
 }
-$("#res-close").onclick = () => { S.artMode = "col"; renderCollections(); renderArtSources(); };
 $("#col-new").onclick = async () => {
   const name = $("#col-new-name").value.trim(); if (!name) return;
   let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "collection";
@@ -1230,63 +1229,31 @@ $("#col-new").onclick = async () => {
 };
 $("#col-rename").onclick = async () => { const c = S.collections[S.col]; if (!c) return; const n = await askText("Rename collection", c.name || S.col); if (!n) return; c.name = n; await saveCollections(); renderCollections(); };
 $("#col-delete").onclick = async () => { if (!S.col || !(await ask(`Delete the collection “${S.collections[S.col].name || S.col}”?`, { ok: "Delete", danger: true }))) return; delete S.collections[S.col]; S.col = null; await saveCollections(); loadArt(); };
-function renderArtSources() {
-  $("#art-src-list").innerHTML = ART_SOURCES.map(([k, l]) => `<button data-asrc="${k}" class="${S.artMode === "res" && S.artSrc === k ? "on" : ""}">${l}</button>`).join("");
-  $$("[data-asrc]").forEach(b => b.onclick = () => openArtSource(b.dataset.asrc));
+// add pictures: one opens in the editor to label and tune; several go straight in
+async function addPictures(refs) {
+  if (!S.col) { tell("No collection", "Make a collection first (left column)."); return; }
+  if (refs.length === 1) { openArtEditor({ ref: refs[0].ref, name: refs[0].name }, null); return; }
+  S.collections[S.col].items.push(...refs.map(r => ({ ref: r.ref })));
+  await saveCollections(); renderCollections();
 }
-// A source opens on the right with its search box on top, showing its last search.
-async function openArtSource(src) {
-  S.artSrc = src; S.artMode = "res";
-  renderCollections(); renderArtSources();
-  const label = ART_SOURCES.find(x => x[0] === src)[1];
-  $("#res-title").textContent = label;
-  $("#art-search-row").hidden = src === "upload"; $("#art-upload-row").hidden = src !== "upload";
-  $("#art-src-note").textContent = { wmc: "Free-licensed works; the label shows each one's licence.", met: "The Met's API refuses some servers; if it does, try another source." }[src] || "";
-  $("#art-q").value = ""; showArtResults(null);
-  if (src !== "upload") {
-    // the last search on this source, kept by the server (nothing is fetched from the museum)
-    const last = await json(`/api/art/last?source=${src}`).catch(() => ({}));
-    if (S.artSrc !== src || $("#art-q").value.trim()) return;  // moved on, or already typing
-    $("#art-q").value = last.q || ""; showArtResults(last.results || null);
-    $("#art-q").focus();
-  }
-}
-function showArtResults(results) {
-  if (!results) { $("#art-results").innerHTML = ""; return; }
-  $("#art-results").innerHTML = results.map((a, i) => `<div class="card res-card loading" data-card="${i}" style="padding:10px"><img loading="lazy" data-res="${i}" src="/api/art/thumb?url=${encodeURIComponent(a.thumb)}" alt="">
-    <div class="res-err" hidden>Image unavailable</div>
-    <div style="margin-top:6px"><b>${esc(short(a.title, 60))}</b></div><div class="help">${esc(short([a.artist, a.date].filter(Boolean).join(", "), 70))}</div>
-    <button class="small" data-res="${i}" style="margin-top:6px;width:100%" disabled>Preview and add</button></div>`).join("") || '<div class="muted">Nothing found.</div>';
-  // only artworks whose image actually loads can be previewed and added
-  $$("#art-results img[data-res]").forEach(im => {
-    const card = im.closest("[data-card]");
-    im.onload = () => { card.classList.remove("loading"); card.querySelector("button").disabled = false; };
-    im.onerror = async () => {
-      card.classList.remove("loading"); card.classList.add("failed"); im.hidden = true;
-      const r = await fetch(im.src).catch(() => null), j = r ? await r.json().catch(() => ({})) : {};
-      const err = card.querySelector(".res-err"); err.hidden = false;
-      if (j.error) { err.title = j.error; $("#art-src-note").textContent = j.error + "."; }
-    };
-  });
-  $$("[data-res]").forEach(b => b.onclick = () => b.closest("[data-card]").matches(".failed, .loading") ? null : openArtEditor({ ref: results[+b.dataset.res].ref, name: [results[+b.dataset.res].title, results[+b.dataset.res].artist].filter(Boolean).join(", ") }, null));
-}
-$("#art-go").onclick = async () => {
-  const q = $("#art-q").value.trim(); if (!q) return;
-  const src = S.artSrc;
-  $("#art-results").innerHTML = '<div class="muted">Searching…</div>';
-  try {
-    const r = await json(`/api/art/search?source=${src}&q=${encodeURIComponent(q)}`);
-    if (S.artSrc === src) showArtResults(r.results);
-  } catch (e) { $("#art-results").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
-};
-$("#art-q").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-go").click(); });
 $("#art-upload").onchange = async () => {
-  const f = $("#art-upload").files[0]; if (!f) return;
-  const fd = new FormData(); fd.append("file", f);
-  try { const r = await json("/api/art/upload", { method: "POST", body: fd }); openArtEditor({ ref: r.ref, name: f.name }, null); }
-  catch (e) { tell("Upload failed", e.message); }
-  $("#art-upload").value = "";
+  const files = [...$("#art-upload").files]; $("#art-upload").value = ""; if (!files.length) return;
+  const refs = [];
+  for (const f of files) {
+    const fd = new FormData(); fd.append("file", f);
+    try { refs.push({ ref: (await json("/api/art/upload", { method: "POST", body: fd })).ref, name: f.name }); }
+    catch (e) { tell(`Couldn't add ${f.name}`, e.message); }
+  }
+  if (refs.length) addPictures(refs);
 };
+$("#art-link-go").onclick = async () => {
+  const url = $("#art-link").value.trim(); if (!url) return;
+  const b = $("#art-link-go"); b.disabled = true; b.textContent = "Downloading…";
+  try { const r = await send("POST", "/api/art/fetch", { url }); $("#art-link").value = ""; addPictures([{ ref: r.ref, name: "" }]); }
+  catch (e) { tell("Couldn't download that picture", e.message); }
+  b.disabled = false; b.textContent = "Add";
+};
+$("#art-link").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-link-go").click(); });
 const SLIDERS = [["brightness", 0.5, 1.6, 0.01], ["contrast", 0.5, 2.0, 0.01], ["gamma", 0.4, 2.2, 0.01], ["sharpness", 0, 3, 0.05]];
 $("#ae-sliders").innerHTML = SLIDERS.map(([k, mn, mx, st]) => `<div class="slider"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="range" min="${mn}" max="${mx}" step="${st}" data-adj="${k}"><span class="muted" data-val="${k}"></span></div>`).join("");
 function openArtEditor(item, index) {
@@ -1304,6 +1271,12 @@ function openArtEditor(item, index) {
   $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src"); $("#crop-box").hidden = true;
   $("#ae-status").textContent = "loading…";
   $("#ae-src").src = `/api/art/source.jpg?ref=${encodeURIComponent(it.ref)}`;
+  // the picture's own label (a sidecar, or its file name) shows as each field's placeholder
+  json(`/api/art/label?ref=${encodeURIComponent(it.ref)}`).then(m => {
+    if (S.edit?.item !== it) return;
+    $("#ae-t").placeholder = m.title || "Title"; $("#ae-a").placeholder = m.artist || "Artist";
+    $("#ae-d").placeholder = m.date || "Date"; $("#ae-m").placeholder = m.museum || "Where it is (museum, city)";
+  }).catch(() => {});
   $("#ae-src").onload = drawCrop;
   $("#modal").classList.add("open");
   aePreview(true);
@@ -1390,8 +1363,8 @@ function renderTimeline() {
   blocks.forEach(b => b.stay = blockStay(b));
   const all = S.status.dashboards;
   $("#tl-blocks").innerHTML = blocks.map((b, i) => `<div class="tl-block" data-blk="${i}">
-      <label class="muted">from <input type="time" data-k="from" value="${esc(b.from)}"></label>
-      <label class="muted">to <input type="time" data-k="to" value="${esc(b.to)}"></label>
+      <label class="muted">from <input type="text" class="tl-time" data-k="from" value="${esc(hmStr(b.from))}" placeholder="${esc(hmStr("07:00"))}"></label>
+      <label class="muted">to <input type="text" class="tl-time" data-k="to" value="${esc(hmStr(b.to))}" placeholder="${esc(hmStr("22:00"))}"></label>
       <label class="muted">each <input type="number" min="5" max="1440" data-k="every" value="${esc(b.every || 60)}"> min</label>
       <div class="tl-dashes">${(b.dashboards || []).map((id, j) => {
         const rot = dashInfo(id)?.rotates, stays = (b.stay || []).includes(id);
@@ -1414,7 +1387,8 @@ function renderTimeline() {
 }
 function collectTimeline() {
   S.settings.timeline = $$("[data-blk]").map(el => ({
-    from: el.querySelector("[data-k=from]").value, to: el.querySelector("[data-k=to]").value,
+    from: parseTime(el.querySelector("[data-k=from]").value) || el.querySelector("[data-k=from]").value,
+    to: parseTime(el.querySelector("[data-k=to]").value) || el.querySelector("[data-k=to]").value,
     every: Math.max(5, +el.querySelector("[data-k=every]").value || 60),
     dashboards: [...(S.settings.timeline[+el.dataset.blk]?.dashboards || [])],
     stay: blockStay(S.settings.timeline[+el.dataset.blk] || {}) }));
@@ -1430,7 +1404,7 @@ function drawTimelineBar() {
   $("#tl-hours").innerHTML = [0, 6, 12, 18, 24].map(h => `<span>${h === 24 && !clock12() ? "24:00" : clockText(h % 24)}</span>`).join("");
   // drawn last to first, so where blocks overlap the upper one (which wins) is on top
   [...blocks.entries()].reverse().forEach(([i, b]) => {
-    if (!b.dashboards?.length || !b.from || !b.to) return;
+    if (!b.dashboards?.length || !/^\d\d:\d\d$/.test(b.from || "") || !/^\d\d:\d\d$/.test(b.to || "")) return;
     const a = hm(b.from), len = ((hm(b.to) - a + 1440) % 1440) || 1440;
     const label = `${i + 1}. ` + b.dashboards.map(id => dashName(id) + ((b.stay || []).includes(id) && dashInfo(id)?.rotates ? " (stays)" : "")).join(" ↔ ") + ` · ${b.every || 60} min`;
     if (a + len <= 1440) segs.push([a, len, label, i]); else { segs.push([a, 1440 - a, label, i]); segs.push([0, a + len - 1440, label, i]); }

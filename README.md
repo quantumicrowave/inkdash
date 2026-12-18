@@ -11,7 +11,7 @@ Server-rendered dashboards for the **Xteink X4**: your Readwise highlights, your
 The web UI is built around one distinction: **templates** come with inkdash, **dashboards** are what you put on the X4.
 
 - **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers one of your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in what it asks for (an art collection, where highlights come from, how many days of weather) and its name. It follows the X4's orientation too, with the template's portrait layout when there is one. Change its layout and it becomes **your own**: a different arrangement, or something static like the date. The **Library** holds those. A template dashboard left as it is lives on its button (or the timeline) only. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
-- **Data sources:** one card each for Weather, Readwise and Art, with its settings and key, its widgets and its templates. Art's collections and museum search open from the Art card.
+- **Data sources:** one card each for Weather, Readwise and Art, with its settings and key, its widgets and its templates. Art's collections open from the Art card.
 - **Settings:** display (orientation, the gray tones), the sync times, the button hold, and the **day timeline**.
 - **Device:** firmware updates, the X4's last report (battery and days left, SD card, next sync) and its wake log, and the server URL and token it connects with.
 
@@ -23,7 +23,7 @@ The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the s
 | Readwise Highlights | One highlight, large, from your **favourites** or **all** of them, optionally only some kinds (books, articles, tweets, podcasts, supplementals) and lengths; images, links, stray words and duplicates are left out | Hide this highlight for good, ▶ the next |
 | Readwise Daily Review | Today's **Daily Review**, in Readwise's order | ◀ ▶, and past the last one a *Review complete* screen marks the review done in Readwise |
 | Readwise Books | Your last Readwise Books session (time, progress, words read and pace, what you highlighted) over a heatmap of your reading with your streak up to yesterday | ◀ ▶ earlier sessions |
-| Art | One artwork from a collection, tuned per artwork, with its museum label | ◀ ▶ the collection |
+| Art | One artwork from a collection of your own pictures, tuned per artwork, with its label | ◀ ▶ the collection |
 
 While the X4 is awake, small icons by its side buttons say what they do on that screen; asleep, the screen is just the dashboard.
 
@@ -47,7 +47,7 @@ Everything lives in `/mnt/user/appdata/inkdash`:
 ```
 settings.yaml       device, buttons, timeline, location    (Settings and Data sources tabs)
 dashboards/*.yaml   one file per dashboard                 (Dashboards tab)
-art/                collections.yaml, your own images, saved artworks  (Data sources → Art)
+art/                collections.yaml, uploads/, examples/  (Data sources → Art)
 secrets.yaml        tokens                                 (Data sources tab)
 firmware/           firmware offered to the X4 over WiFi
 data/               caches, Readwise mirrors, hidden highlights, backups of every save
@@ -144,17 +144,17 @@ Widgets: `header` (day, date, battery), `text`, `divider`, `weather`, `readwise_
 
 ## 5. Art
 
-Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks) and, under *Add artworks*, the image sources: Wikimedia Commons, the Cleveland Museum of Art, the Art Institute of Chicago, the Met, or your own images. A source opens on the right with its search box (or the upload) on top and its last search. Clicking a result opens it in the editor, so you can crop and tune it and see it as the X4 will before adding it. The Met's API refuses some servers' addresses; if it does, the other sources still work. Every artwork in a collection is shown as the X4 will show it; click one to change:
+Open **Data sources → Art → Collections and artworks**. The left column lists your collections (playlists of artworks). A collection opens on the right, with two ways to add pictures: **Upload pictures** from your computer, or paste a **direct link** to a picture and the server downloads it. Either way the picture is kept on your server, in `/config/art/uploads`, and nothing is fetched again. One picture opens in the editor so you can give it its label (title, artist, date, where it is) and tune it; several are added at once, to label afterwards. inkdash comes with a **Public domain classics** collection: ten paintings and prints from the Met's Open Access collection (CC0), in `/config/art/examples`.
+
+Every artwork in a collection is shown as the X4 will show it; click one to change:
 
 - **Crop** (drag on the picture) and **rotate**
 - **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (regular, print-like) or none (flat tones)
 - **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch, and a **colour filter**. The panel only shows gray, so saturation has no effect. Instead, a red/orange/yellow/green/blue filter chooses which colours come out light or dark, as in black-and-white photography.
 - **Fit:** the whole picture, or filling the screen
-- **Label:** beside the picture when there's room (using all the height it has), otherwise below it. It gives the title, the artist and date, and where the piece is: the museum for the Met, Chicago and Cleveland (each of their APIs has only its own collection), and for Wikimedia Commons the collection Wikidata gives for the artwork (with the licence only if the picture isn't public domain; just "Wikimedia Commons" when Wikidata doesn't say). You can override any of these.
+- **Label:** beside the picture when there's room (using all the height it has), otherwise below it: the title, the artist and date, and where the piece is. For a picture of your own, its file name is the title until you set one.
 
-Collections are kept on your server: each artwork's picture and label are downloaded once, the first time it is shown or previewed, and stay in `/config/art/saved`, so the museums aren't asked again (after a restart or an update either). Taking an artwork out of every collection deletes its copy.
-
-An `art` widget plays one collection: `options: {collection: favourites}`; the day timeline moves it on.
+Taking a picture out of every collection deletes it from `uploads`. An `art` widget plays one collection: `options: {collection: classics}`; the day timeline moves it on.
 
 ## 6. Readwise
 
@@ -168,5 +168,5 @@ An `art` widget plays one collection: `options: {collection: favourites}`; the d
 - **Four grays:** frames are kept as four planes: the black-and-white image, the absolute LSB and MSB gray planes, and a dithered black-and-white version for quick browsing. The firmware shows the grays through the FreeInk SDK's grayscale path, the one CrossPoint uses for images.
 - **Waking up:** only the power button can wake the X4 from deep sleep. The front and side buttons sit on resistor-ladder pins that can't wake the ESP32-C3.
 - **Timed wakes on battery:** the firmware keeps the battery latch (GPIO13) held high through deep sleep.
-- **Open data:** Open-Meteo is free for non-commercial use. The museum images are public domain (AIC, Met Open Access, CMA Open Access, CC0). Wikimedia Commons files carry their own licences, which the label shows. Requests identify themselves honestly as inkdash.
+- **Open data:** Open-Meteo is free for non-commercial use. The example artworks are from the Met's Open Access collection (CC0); `server/inkdash/example/art/README.md` lists them. Requests identify themselves honestly as inkdash.
 - **Licences:** Inter and Literata are under the SIL OFL, and Material Design Icons under the Pictogrammers Free License. The licence files are in `server/inkdash/fonts/`.

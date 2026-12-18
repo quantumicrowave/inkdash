@@ -1,10 +1,10 @@
 name: Art
-description: "One artwork from a collection, with its museum label. The day timeline moves it on to the next one."
+description: "One artwork from a collection, with its label (title, artist, where it is). The day timeline moves it on to the next one."
 refresh: full
 grid: [1, 1]
 style: {padding: 14}
 variables:
-  collection: {label: Collection, type: collection, default: favourites}
+  collection: {label: Collection, type: collection, default: classics}
 widgets:
   - type: art
     options: {collection: "${collection}"}

@@ -42,8 +42,8 @@ SOURCES: dict[str, dict[str, Any]] = {
     },
     "art": {
         "id": "art", "name": "Art", "icon": "palette-outline",
-        "description": "Public-domain artworks from Wikimedia Commons, the Cleveland Museum of Art, the Art "
-                       "Institute of Chicago and the Met, or your own images, in collections you tune per artwork.",
+        "description": "Your own pictures, in collections you tune per artwork: upload them, or paste a direct "
+                       "link and the server downloads them. A collection of public-domain classics comes with inkdash.",
         "fields": [], "secrets": [], "widgets": ["art"], "templates": ["art"], "panel": "art",
     },
 }

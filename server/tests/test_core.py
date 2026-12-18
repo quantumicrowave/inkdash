@@ -155,30 +155,38 @@ with TestClient(A.app) as c:
           "clock()")
     A.cfg.save_settings(A.cfg.settings | {"clock": "24"})
 
-    # ---- art is kept on disk once fetched
+    # ---- art: the bundled classics, uploads and links
     from inkdash import art as artlib
+    import httpx, asyncio, io as _io
+    from PIL import Image as _Image
     cols = c.get("/api/art/collections").json()["collections"]
-    cid, col = next(iter(cols.items()))
-    ref = col["items"][0]["ref"]
-    check(c.post("/api/art/render.png?w=400&h=240", json={"item": col["items"][0]}).status_code == 200, "art renders")
-    img_p, meta_p = artlib._saved_paths(ref)
-    check(img_p.exists() and meta_p.exists(), "the artwork is saved under /config/art/saved")
-    real = artlib.resolve
-    async def refuse(http, r):
-        raise ValueError("the museum is down")
-    artlib.resolve = refuse
-    check(c.post("/api/art/render.png?w=400&h=240", json={"item": col["items"][0]}).status_code == 200,
-          "and works with the museum unreachable")
-    artlib.resolve = real
-    cols[cid]["items"] = cols[cid]["items"][1:]
+    check(len(cols["classics"]["items"]) == 10, "the public-domain classics come with inkdash")
+    first = cols["classics"]["items"][0]
+    check(c.get("/api/art/label", params={"ref": first["ref"]}).json()["museum"].startswith("The Metropolitan"),
+          "their labels say where they are")
+    check(c.post("/api/art/render.png?w=400&h=240", json={"item": first}).status_code == 200, "art renders")
+    buf = _io.BytesIO(); _Image.new("RGB", (64, 48), "gray").save(buf, "PNG")
+    r = c.post("/api/art/upload", files={"file": ("My Photo!.png", buf.getvalue(), "image/png")})
+    up = r.json()["ref"]
+    check(up == "file:uploads/My Photo_.png", f"upload kept: {up}")
+    check(c.post("/api/art/upload", files={"file": ("x.png", b"not a picture", "image/png")}).status_code == 400,
+          "a file that isn't a picture is refused")
+    def handler(req):
+        if req.url.path.endswith(".jpg"):
+            return httpx.Response(200, content=buf.getvalue(), headers={"content-type": "image/png"})
+        return httpx.Response(200, text="<html>a page</html>", headers={"content-type": "text/html"})
+    mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    got = asyncio.run(artlib.download(mock, "https://example.org/art/Some%20Painting.jpg"))
+    check(got == "file:uploads/Some Painting.jpg", f"a link is downloaded: {got}")
+    try:
+        asyncio.run(artlib.download(mock, "https://example.org/page"))
+        check(False, "a web page link should be refused")
+    except ValueError as e:
+        check("web page" in str(e), str(e))
+    cols["classics"]["items"].append({"ref": up, "title": "Mine", "museum": "My living room"})
     c.put("/api/art/collections", json={"collections": cols})
-    check(not img_p.exists(), "taken out of every collection, it's deleted")
-
-    # ---- where a Wikimedia Commons picture's artwork is
-    r = c.post("/api/art/render.png?w=400&h=240", json={"item": {"ref": "wmc:Night Watch.jpg"}})
-    check(r.status_code == 200, r.text[:200])
-    saved = json.loads(artlib._saved_paths("wmc:Night Watch.jpg")[1].read_text())
-    check(saved["museum"] == "Rijksmuseum", f"label says where the piece is: {saved['museum']}")
+    check(not (artlib.UPLOADS / "Some Painting.jpg").exists() and (artlib.UPLOADS / "My Photo_.png").exists(),
+          "pictures no collection uses are deleted")
 
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),

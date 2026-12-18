@@ -2,6 +2,16 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.9.4] - 2026-12-18
+
+Server only; the X4 stays on firmware 1.9.0.
+
+- **Art is your own pictures now.** The museum and Wikimedia searches are gone (each API kept changing what it allowed). A collection takes pictures you **upload** from your computer, or a **direct link** to a picture that the server downloads once; both are kept in `/config/art/uploads` and labelled by you (title, artist, date, where it is). Pictures no collection uses are deleted. Artworks that came from the museum searches are dropped from collections.
+- A **Public domain classics** collection comes with inkdash: ten paintings and prints from the Met's Open Access collection (CC0), with their labels, in `/config/art/examples`.
+- An Art dashboard whose collection was deleted says so in its settings ("no longer exists: choose one"); before, picking the first collection in the list didn't count as a change and wasn't saved.
+- The day timeline's from/to boxes follow the 12/24-hour setting (they were the browser's own time pickers), and take "22:00", "10pm" or "10:30 pm".
+- Collection cards show each artwork's title and artist instead of its file path.
+
 ## [1.9.3] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.

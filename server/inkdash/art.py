@@ -1,12 +1,10 @@
-"""Artwork sources, image preparation and dithering for the e-paper panel.
+"""Artworks: your own pictures, prepared and dithered for the e-paper panel.
 
-An artwork is referenced as:
-  aic:<id>   Art Institute of Chicago          (public domain works)
-  met:<id>   The Metropolitan Museum of Art    (Open Access)
-  cma:<id>   Cleveland Museum of Art           (Open Access, CC0)
-  wmc:<file name>  Wikimedia Commons             (free licences; the label shows which)
-  file:<path relative to /config/art>          your own images
-  https://…                                    any image URL
+Every artwork is a picture file in /config/art, referenced as `file:<path>`: one you
+uploaded, one the server downloaded from a link you gave it (both in uploads/), or one of
+the public-domain examples inkdash ships with (examples/). Its label (title, artist, date,
+where it is) comes from the collection item, else from a sidecar `<name>.txt` next to the
+picture (four lines: title, artist, date, where it is).
 
 A collection item adds how to show it:
   crop: [left, top, right, bottom]   fractions of the picture (0..1)
@@ -18,36 +16,27 @@ A collection item adds how to show it:
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import json
+import re
+import shutil
 from collections import OrderedDict
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 from .canvas import font as get_font
-from .config import ART_DIR, DATA_DIR
+from .config import ART_DIR
 
-AIC_API = "https://api.artic.edu/api/v1"
-MET_API = "https://collectionapi.metmuseum.org/public/collection/v1"
-MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
-CMA_API = "https://openaccess-api.clevelandart.org/api/artworks"
-WMC_API = "https://commons.wikimedia.org/w/api.php"
-IMAGE_HOSTS = {"www.artic.edu", "images.metmuseum.org", "openaccess-cdn.clevelandart.org", "upload.wikimedia.org"}
-# where the pieces are: each museum's API has only its own collection
-MUSEUMS = {"aic": "Art Institute of Chicago", "met": "The Metropolitan Museum of Art, New York",
-           "cma": "Cleveland Museum of Art", "wmc": "Wikimedia Commons"}
-WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
-
-# Every request identifies itself honestly as inkdash; AIC and Wikimedia ask for that.
-UA = "inkdash/1.5 (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
-AIC_HEADERS = {"AIC-User-Agent": UA}
-IMAGE_HEADERS = {"User-Agent": UA}
-WMC_HEADERS = {"User-Agent": UA}
+UPLOADS = ART_DIR / "uploads"
+EXAMPLES_SRC = Path(__file__).parent / "example" / "art"  # shipped with inkdash
+EXAMPLES = ART_DIR / "examples"
+MAX_DOWNLOAD = 40 * 1024 * 1024
+UA = "inkdash (https://github.com/quantumicrowave/inkdash; self-hosted e-paper dashboard)"
 
 FILTERS = {  # red, green, blue weights for color -> gray, like B&W photography filters
     "none": (0.299, 0.587, 0.114), "red": (0.70, 0.25, 0.05), "orange": (0.55, 0.38, 0.07),
@@ -57,323 +46,103 @@ DEFAULT_ADJUST = {"brightness": 1.05, "contrast": 1.1, "gamma": 1.0, "sharpness"
                   "autocontrast": True}
 
 
-# ---- sources -----------------------------------------------------------------------
-# ---- polite fetching -----------------------------------------------------------------
-# Museums allow a modest rate (the Art Institute: about 60 requests a minute per address)
-# and block addresses that go over it. So every image is fetched once and kept on disk,
-# requests to one host go one or two at a time with a gap, and after a refusal (403/429)
-# inkdash leaves that host alone for a while instead of asking again.
-IMAGE_CACHE = DATA_DIR / "art-cache"
-HOST_GAP = {"www.artic.edu": 1.1, "api.artic.edu": 1.1}  # seconds between requests
-HOST_PAUSE = 20 * 60  # after a refusal
-_host_locks: dict[str, asyncio.Semaphore] = {}
-_host_last: dict[str, float] = {}
-BLOCKED: dict[str, float] = {}  # host -> time it may be asked again
+def install_examples() -> None:
+    """Puts the bundled public-domain works in /config/art/examples (missing ones only)."""
+    EXAMPLES.mkdir(parents=True, exist_ok=True)
+    for p in EXAMPLES_SRC.glob("*"):
+        if p.suffix.lower() in IMG_EXT | {".txt"} and not (EXAMPLES / p.name).exists():
+            shutil.copy(p, EXAMPLES / p.name)
 
 
-class HostPaused(Exception):
-    pass
+def example_collection() -> dict:
+    return {"name": "Public domain classics",
+            "items": [{"ref": f"file:examples/{p.name}"} for p in sorted(EXAMPLES_SRC.glob("*.jpg"))]}
 
 
-def _host(url: str) -> str:
-    from urllib.parse import urlparse
-
-    return urlparse(url).hostname or ""
-
-
-async def polite(url: str, call):
-    """Run call() for a request to url's host, paced and paused as above."""
-    import time
-
-    host = _host(url)
-    until = BLOCKED.get(host, 0)
-    if until > time.time():
-        mins = max(1, round((until - time.time()) / 60))
-        raise HostPaused(f"{host} refused recent requests; inkdash waits {mins} more min before asking again")
-    sem = _host_locks.setdefault(host, asyncio.Semaphore(1 if host in HOST_GAP else 3))
-    async with sem:
-        gap = HOST_GAP.get(host, 0.2)
-        wait = _host_last.get(host, 0) + gap - time.time()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        try:
-            return await call()
-        except Exception as e:
-            code = getattr(getattr(e, "response", None), "status_code", None)
-            if code in (403, 429):
-                BLOCKED[host] = time.time() + HOST_PAUSE
-            raise
-        finally:
-            _host_last[host] = time.time()
-
-
-async def fetch_image(http, url: str) -> bytes:
-    key = IMAGE_CACHE / (hashlib.sha1(url.encode()).hexdigest() + ".img")
-    if key.exists():
-        return key.read_bytes()
-    data = await polite(url, lambda: http.bytes(url, headers=IMAGE_HEADERS, ttl=3600))
-    IMAGE_CACHE.mkdir(parents=True, exist_ok=True)
-    key.write_bytes(data)
-    _trim_cache()
-    return data
-
-
-async def _json(http, url: str, **kw):
-    return await polite(url, lambda: http.json(url, **kw))
-
-
-def _trim_cache(limit: int = 400 * 1024 * 1024) -> None:
-    files = sorted(IMAGE_CACHE.glob("*.img"), key=lambda p: p.stat().st_mtime)
-    total = sum(p.stat().st_size for p in files)
-    while files and total > limit:
-        p = files.pop(0)
-        total -= p.stat().st_size
-        p.unlink(missing_ok=True)
-
-
-def _strip_html(s: str) -> str:
-    import html
-    import re
-    return html.unescape(re.sub(r"<[^>]+>", "", s or "")).strip()
-
-
-def _wmc_meta(page: dict) -> dict | None:
-    ii = (page.get("imageinfo") or [{}])[0]
-    url = ii.get("thumburl") or ii.get("url")
-    if not url:
-        return None
-    m = ii.get("extmetadata") or {}
-
-    def val(k):
-        return _strip_html((m.get(k) or {}).get("value", ""))
-
-    title = val("ObjectName") or page.get("title", "").removeprefix("File:").rsplit(".", 1)[0].replace("_", " ")
-    lic = val("LicenseShortName")
-    return {"title": title, "artist": val("Artist")[:80], "date": val("DateTimeOriginal")[:40],
-            "museum": "Wikimedia Commons" + (f" · {lic}" if lic else ""), "image": url, "licence": lic}
-
-
-def _claim_id(claims: dict, prop: str) -> str | None:
-    """The current value (an item id) of a Wikidata/Commons statement: preferred rank
-    first, and not one that has ended (a work that moved to another collection)."""
-    vals = [c for c in claims.get(prop) or [] if c.get("rank") != "deprecated"
-            and not (c.get("qualifiers") or {}).get("P582")]
-    vals.sort(key=lambda c: c.get("rank") != "preferred")
-    for c in vals:
-        v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
-        if isinstance(v, dict) and v.get("id"):
-            return v["id"]
-    return None
-
-
-async def _wmc_where(http, pageid) -> str:
-    """The collection a Commons picture's artwork is in, from its structured data: the file's
-    "digital representation of" (P6243) artwork on Wikidata, and that artwork's collection
-    (P195, else its location, P276). "" when Commons or Wikidata doesn't say."""
-    if not pageid:
-        return ""
-    try:
-        mid = f"M{pageid}"
-        r = await _json(http, WMC_API, params={"action": "wbgetentities", "ids": mid, "format": "json"},
-                        headers=WMC_HEADERS, ttl=30 * 86400)
-        ent = (r.get("entities") or {}).get(mid) or {}
-        st = ent.get("statements") or {}
-        if not isinstance(st, dict):  # an empty list when the file has none
-            return ""
-        place = _claim_id(st, "P195")
-        if not place and (art := _claim_id(st, "P6243")):
-            r = await _json(http, WIKIDATA_API, params={"action": "wbgetentities", "ids": art, "props": "claims",
-                                                        "format": "json"}, headers=WMC_HEADERS, ttl=30 * 86400)
-            claims = ((r.get("entities") or {}).get(art) or {}).get("claims") or {}
-            place = _claim_id(claims, "P195") or _claim_id(claims, "P276")
-        if not place:
-            return ""
-        r = await _json(http, WIKIDATA_API, params={"action": "wbgetentities", "ids": place, "props": "labels",
-                                                    "languages": "en", "languagefallback": 1, "format": "json"},
-                        headers=WMC_HEADERS, ttl=30 * 86400)
-        labels = ((r.get("entities") or {}).get(place) or {}).get("labels") or {}
-        return (labels.get("en") or next(iter(labels.values()), {})).get("value", "")
-    except Exception:
-        return ""
-
-
-# Wikimedia only serves thumbnails at its standard widths (others get 400/429 since 2026):
-# 1280 for the X4, 500 for search results.
-WMC_PROPS = {"prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280, "format": "json",
-             "iiextmetadatafilter": "ObjectName|Artist|DateTimeOriginal|LicenseShortName"}
-
-
-async def resolve(http, ref: str) -> dict:
-    """Metadata incl. an image URL or local file for a reference."""
+def resolve(ref: str) -> dict:
+    """The label from the sidecar (if any) and the picture's path, for `file:` references."""
     kind, _, key = ref.partition(":")
-    if kind == "aic":
-        r = await _json(http, f"{AIC_API}/artworks/{key}", params={
-            "fields": "id,title,artist_title,artist_display,date_display,image_id"}, headers=AIC_HEADERS,
-            ttl=30 * 86400)
-        d = r["data"]
-        if not d.get("image_id"):
-            raise ValueError(f"AIC {key} has no image")
-        return {"title": d.get("title"), "date": d.get("date_display"), "museum": MUSEUMS["aic"],
-                "artist": d.get("artist_title") or (d.get("artist_display") or "").split("\n")[0],
-                "image": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/843,/0/default.jpg"}
-    if kind == "met":
-        d = await _json(http, f"{MET_API}/objects/{key}", ttl=30 * 86400)
-        img = d.get("primaryImage") or d.get("primaryImageSmall")
-        if not img:
-            raise ValueError(f"Met {key} has no public image")
-        return {"title": d.get("title"), "artist": d.get("artistDisplayName"), "date": d.get("objectDate"),
-                "museum": MUSEUMS["met"], "image": d.get("primaryImageSmall") or img}
-    if kind == "cma":
-        d = (await _json(http, f"{CMA_API}/{key}", ttl=30 * 86400))["data"]
-        img = ((d.get("images") or {}).get("web") or {}).get("url")
-        if not img:
-            raise ValueError(f"Cleveland {key} has no open-access image")
-        creators = d.get("creators") or []
-        artist = (creators[0].get("description") or "").split(" (")[0] if creators else ""
-        return {"title": d.get("title"), "artist": artist, "date": d.get("creation_date"),
-                "museum": MUSEUMS["cma"], "image": img}
-    if kind == "wmc":
-        r = await _json(http, WMC_API, params={"action": "query", "titles": f"File:{key}"} | WMC_PROPS,
-                            headers=WMC_HEADERS, ttl=30 * 86400)
-        page = next(iter((r.get("query") or {}).get("pages", {}).values()), {})
-        meta = _wmc_meta(page)
-        if not meta:
-            raise ValueError(f"Wikimedia Commons has no image called {key}")
-        where = await _wmc_where(http, page.get("pageid"))
-        if where:  # where the piece is, as the museums' own labels say; the licence only if it isn't free
-            lic = meta.get("licence", "")
-            free = not lic or lic.lower().startswith(("public domain", "pd", "cc0"))
-            meta["museum"] = where + ("" if free else f" · {lic}")
-        return meta
-    if kind == "file":
-        p = (ART_DIR / key).resolve()
-        if ART_DIR.resolve() not in p.parents or not p.exists():
-            raise ValueError(f"no such file in /config/art: {key}")
-        meta = {"title": p.stem.replace("_", " ").replace("-", " "), "artist": "", "date": "", "museum": ""}
-        side = p.with_suffix(".txt")
-        if side.exists():  # optional sidecar: title / artist / date / museum, one per line
-            lines = [x.strip() for x in side.read_text(encoding="utf-8").splitlines()] + [""] * 4
-            meta = {"title": lines[0] or meta["title"], "artist": lines[1], "date": lines[2], "museum": lines[3]}
-        return meta | {"file": str(p)}
-    if ref.startswith("http"):
-        return {"title": "", "artist": "", "date": "", "museum": "", "image": ref}
-    raise ValueError(f"unknown artwork reference: {ref}")
-
-
-# Every artwork that has been shown or previewed is kept for good in /config/art/saved
-# (picture + label), so a collection works from disk: no museum is asked again, after a
-# restart or an update, unless the artwork leaves every collection (then it's deleted).
-SAVED_DIR = ART_DIR / "saved"
-SAVED_V = 2  # 2: labels say where the piece is (Wikimedia: from Wikidata); older ones are asked again once
-
-
-def _saved_paths(ref: str) -> tuple[Path, Path]:
-    name = hashlib.sha1(ref.encode()).hexdigest()[:20]
-    return SAVED_DIR / f"{name}.img", SAVED_DIR / f"{name}.json"
+    if kind != "file":
+        raise ValueError(f"not a picture in /config/art: {ref} (pictures come from uploads or links now)")
+    p = (ART_DIR / key).resolve()
+    if ART_DIR.resolve() not in p.parents or not p.exists():
+        raise ValueError(f"no such picture in /config/art: {key}")
+    meta = {"title": p.stem.replace("_", " ").replace("-", " ").capitalize(), "artist": "", "date": "", "museum": ""}
+    side = p.with_suffix(".txt")
+    if side.exists():
+        lines = [x.strip() for x in side.read_text(encoding="utf-8").splitlines()] + [""] * 4
+        meta = {"title": lines[0] or meta["title"], "artist": lines[1], "date": lines[2], "museum": lines[3]}
+    return meta | {"file": str(p)}
 
 
 async def resolve_image(http, ref: str) -> tuple[dict, bytes]:
-    if not ref.startswith("file:"):
-        img_p, meta_p = _saved_paths(ref)
-        if img_p.exists() and meta_p.exists():
-            try:
-                meta = json.loads(meta_p.read_text(encoding="utf-8"))
-            except Exception:
-                meta = None
-            if meta is not None:
-                if meta.get("v") != SAVED_V:
-                    try:
-                        meta = await resolve(http, ref) | {"v": SAVED_V}
-                        meta_p.write_text(json.dumps(meta), encoding="utf-8")
-                    except Exception:
-                        pass  # keep the old label
-                return meta, img_p.read_bytes()
-    meta = await resolve(http, ref)
-    raw = Path(meta["file"]).read_bytes() if "file" in meta else await fetch_image(http, meta["image"])
+    meta = resolve(ref)
+    raw = Path(meta["file"]).read_bytes()
     check_image(raw)
-    if not ref.startswith("file:"):
-        SAVED_DIR.mkdir(parents=True, exist_ok=True)
-        img_p.write_bytes(raw)
-        meta_p.write_text(json.dumps(meta | {"v": SAVED_V}), encoding="utf-8")
     return meta, raw
-
-
-def prune_saved(collections: dict) -> int:
-    """Drop saved artworks that are in no collection any more."""
-    keep = {_saved_paths(it.get("ref", ""))[0].stem for c in (collections or {}).values()
-            for it in c.get("items") or []}
-    n = 0
-    for p in SAVED_DIR.glob("*.img") if SAVED_DIR.exists() else []:
-        if p.stem not in keep:
-            p.unlink(missing_ok=True)
-            p.with_suffix(".json").unlink(missing_ok=True)
-            n += 1
-    return n
 
 
 def check_image(raw: bytes) -> None:
     try:
         Image.open(io.BytesIO(raw)).verify()
     except Exception:
-        raise ValueError("not a readable image")
+        raise ValueError("not a picture inkdash can read (JPEG, PNG, WebP, GIF, BMP or TIFF)")
 
 
-async def search(http, source: str, q: str) -> list[dict]:
-    out = []
-    if source == "aic":
-        r = await _json(http, f"{AIC_API}/artworks/search", params={
-            "q": q, "query[term][is_public_domain]": "true", "limit": 40,
-            "fields": "id,title,artist_title,date_display,image_id"}, headers=AIC_HEADERS, ttl=3600)
-        for d in r.get("data", []):
-            if d.get("image_id"):
-                out.append({"ref": f"aic:{d['id']}", "title": d.get("title"), "artist": d.get("artist_title"),
-                            "date": d.get("date_display"), "museum": MUSEUMS["aic"],
-                            "thumb": f"https://www.artic.edu/iiif/2/{d['image_id']}/full/200,/0/default.jpg"})
-    elif source == "met":
-        try:
-            r = await _json(http, MET_SEARCH, params={"q": q, "hasImages": "true", "limit": 40}, ttl=3600)
-        except Exception as e:
-            if "403" in str(e):
-                raise ValueError("the Met's API refused requests from this server (403). Its bot protection blocks "
-                                 "some addresses; Cleveland, Chicago and Wikimedia Commons cover most of the same "
-                                 "artists.")
-            raise
+def _free_name(name: str) -> Path:
+    stem, ext = Path(name).stem or "picture", Path(name).suffix.lower()
+    stem = re.sub(r"[^A-Za-z0-9._ -]", "_", stem)[:70].strip() or "picture"
+    if ext not in IMG_EXT:
+        ext = ".jpg"
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    p, n = UPLOADS / f"{stem}{ext}", 2
+    while p.exists():
+        p, n = UPLOADS / f"{stem}-{n}{ext}", n + 1
+    return p
 
-        async def one(i):
-            try:
-                d = await _json(http, f"{MET_API}/objects/{i}", ttl=86400)
-                if d.get("isPublicDomain") and d.get("primaryImageSmall"):
-                    return {"ref": f"met:{i}", "title": d.get("title"), "artist": d.get("artistDisplayName"),
-                            "date": d.get("objectDate"), "museum": MUSEUMS["met"], "thumb": d["primaryImageSmall"]}
-            except Exception:
-                return None
 
-        out = [x for x in await asyncio.gather(*[one(i) for i in (r.get("objectIDs") or [])[:30]]) if x]
-    elif source == "cma":
-        r = await _json(http, CMA_API + "/", params={"q": q, "has_image": 1, "cc0": 1, "limit": 40,
-                                                   "fields": "id,title,creators,creation_date,images"}, ttl=3600)
-        for d in r.get("data", []):
-            web = ((d.get("images") or {}).get("web") or {}).get("url")
-            if web:
-                creators = d.get("creators") or []
-                out.append({"ref": f"cma:{d['id']}", "title": d.get("title"), "date": d.get("creation_date"),
-                            "artist": (creators[0].get("description") or "").split(" (")[0] if creators else "",
-                            "museum": MUSEUMS["cma"], "thumb": web})
-    elif source == "wmc":
-        r = await _json(http, WMC_API, params={"action": "query", "generator": "search", "gsrnamespace": 6,
-                                             "gsrsearch": f"{q} filetype:bitmap", "gsrlimit": 40}
-                                     | WMC_PROPS | {"iiurlwidth": 500},
-                            headers=WMC_HEADERS, ttl=3600)
-        pages = sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
-        for p in pages:
-            meta = _wmc_meta(p)
-            if meta:
-                out.append({"ref": "wmc:" + p["title"].removeprefix("File:"), "title": meta["title"],
-                            "artist": meta["artist"], "date": meta["date"], "museum": meta["museum"],
-                            "thumb": meta["image"]})
-    else:
-        raise ValueError("source must be met, cma, aic or wmc")
-    return out
+def store_upload(name: str, data: bytes) -> str:
+    """A picture from your computer: kept in /config/art/uploads. Returns its reference."""
+    check_image(data)
+    p = _free_name(name)
+    p.write_bytes(data)
+    return f"file:uploads/{p.name}"
+
+
+async def download(client, url: str) -> str:
+    """A picture from a direct link, downloaded once into /config/art/uploads."""
+    u = urlparse(url.strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError("give a direct link to a picture, starting with http:// or https://")
+    async with client.stream("GET", url.strip(), headers={"User-Agent": UA}, follow_redirects=True,
+                             timeout=60) as r:
+        if r.status_code >= 400:
+            raise ValueError(f"{u.hostname} answered {r.status_code}")
+        ctype = r.headers.get("content-type", "")
+        if ctype and not ctype.startswith(("image/", "application/octet-stream")):
+            raise ValueError(f"that link is a web page ({ctype.split(';')[0]}), not a picture: "
+                             "open the picture itself and copy its address")
+        data = bytearray()
+        async for chunk in r.aiter_bytes():
+            data += chunk
+            if len(data) > MAX_DOWNLOAD:
+                raise ValueError("that picture is over 40 MB")
+    name = unquote(Path(u.path).name) or "picture.jpg"
+    if Path(name).suffix.lower() not in IMG_EXT:
+        name += ".jpg"
+    return store_upload(name, bytes(data))
+
+
+def prune_uploads(collections: dict) -> int:
+    """Uploaded or downloaded pictures that no collection uses any more are deleted."""
+    used = {it.get("ref", "") for c in (collections or {}).values() for it in c.get("items") or []}
+    n = 0
+    for p in UPLOADS.glob("*") if UPLOADS.exists() else []:
+        if p.suffix.lower() in IMG_EXT and f"file:uploads/{p.name}" not in used:
+            p.unlink(missing_ok=True)
+            p.with_suffix(".txt").unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 def folder_files() -> list[str]:

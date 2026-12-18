@@ -19,7 +19,7 @@ class Art(Widget):
                    "The museum label goes beside the picture when there's room, otherwise under it. The day "
                    "timeline moves it on to the next artwork.")
     options = {
-        "collection": {"default": "favourites", "help": "Collection id from the Art tab."},
+        "collection": {"default": "classics", "help": "Collection id from the Art tab."},
         "source": {"default": "collection", "help": "collection | folder"},
         "folder": {"default": "", "help": "For folder: subfolder of /config/art (empty = all)."},
         "order": {"default": "shuffle", "help": "shuffle (a fixed shuffle) | sequential"},
@@ -48,7 +48,10 @@ class Art(Widget):
     async def fetch(self, ctx):
         items = self._items(ctx)
         if not items:
-            raise ValueError(f"collection '{self.opts['collection']}' is empty or missing: add artworks on the Art tab"
+            raise ValueError((f"the collection '{self.opts['collection']}' is empty: add pictures to it under "
+                              "Data sources > Art" if self.opts["collection"] in (ctx.cfg.collections or {}) else
+                              f"there is no collection '{self.opts['collection']}' any more: choose one in this "
+                              "dashboard's settings")
                              if self.opts["source"] == "collection" else "no images in that folder")
         n = len(items)
         order = list(range(n))

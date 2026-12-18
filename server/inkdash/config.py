@@ -143,8 +143,7 @@ class Config:
                 if t == "weather":  # somewhere to start from; search your own place in its settings
                     d["variables"] = {"place": dict(DEFAULT_SETTINGS["location"]), "units": "metric"}
                 atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml(d))
-        if not COLLECTIONS_FILE.exists():
-            shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
+        self._art_examples()
         sec = read_yaml(SECRETS_FILE)
         if not sec.get("device_token") and not os.environ.get(ENV_SECRETS["device_token"]):
             sec["device_token"] = pysecrets.token_urlsafe(18)
@@ -152,6 +151,29 @@ class Config:
                 sec.setdefault(k, "")
             atomic_write(SECRETS_FILE, dump_yaml(sec))
             os.chmod(SECRETS_FILE, 0o600)
+
+    def _art_examples(self) -> None:
+        """The public-domain works inkdash ships with go to /config/art/examples, and a
+        "Public domain classics" collection plays them when there is nothing else (artworks
+        are pictures on your server only: references to museum APIs are dropped)."""
+        src, dst = EXAMPLE_DIR / "art", ART_DIR / "examples"
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in src.glob("*"):
+            if p.suffix in (".jpg", ".txt") and not (dst / p.name).exists():
+                shutil.copy(p, dst / p.name)
+        classics = {"name": "Public domain classics",
+                    "items": [{"ref": f"file:examples/{p.name}"} for p in sorted(src.glob("*.jpg"))]}
+        cols = (read_yaml(COLLECTIONS_FILE).get("collections") or {}) if COLLECTIONS_FILE.exists() else None
+        if cols is None:
+            new = {"classics": classics}
+        else:
+            new = {cid: c | {"items": [it for it in c.get("items") or [] if str(it.get("ref", "")).startswith("file:")]}
+                   for cid, c in cols.items() if isinstance(c, dict)}
+            if not any(c["items"] for c in new.values()):
+                new["classics"] = classics
+            if new == cols:
+                return
+        atomic_write(COLLECTIONS_FILE, dump_yaml({"collections": new}))
 
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the
