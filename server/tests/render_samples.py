@@ -149,6 +149,24 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
     if "collectionapi.metmuseum.org" in url and "/objects/" in url:
         return {"title": "Cypresses", "artistDisplayName": "Vincent van Gogh", "objectDate": "1889",
                 "primaryImage": "art://1", "primaryImageSmall": "art://1", "isPublicDomain": True}
+    if "commons.wikimedia.org" in url:  # a painting at the Rijksmuseum, as Commons and Wikidata describe it
+        p = params or {}
+        if p.get("action") == "query":
+            return {"query": {"pages": {"42": {"pageid": 42, "title": "File:Night Watch.jpg", "imageinfo": [{
+                "thumburl": "art://1", "url": "art://1", "extmetadata": {
+                    "ObjectName": {"value": "The Night Watch"}, "Artist": {"value": "Rembrandt"},
+                    "DateTimeOriginal": {"value": "1642"}, "LicenseShortName": {"value": "Public domain"}}}]}}}}
+        if p.get("action") == "wbgetentities":
+            return {"entities": {"M42": {"statements": {"P6243": [
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": {"id": "Q219831"}}}}]}}}}
+    if "wikidata.org" in url:
+        ids = (params or {}).get("ids")
+        if ids == "Q219831":
+            return {"entities": {"Q219831": {"claims": {"P195": [
+                {"rank": "normal", "qualifiers": {"P582": [{}]}, "mainsnak": {"datavalue": {"value": {"id": "Q1"}}}},
+                {"rank": "normal", "mainsnak": {"datavalue": {"value": {"id": "Q190804"}}}}]}}}}
+        if ids == "Q190804":
+            return {"entities": {"Q190804": {"labels": {"en": {"value": "Rijksmuseum"}}}}}
     if "open-meteo" in url:
         return meteo()
     if "/v2/review/" in url:

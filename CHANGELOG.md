@@ -2,6 +2,10 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [Unreleased]
+
+- Art labels say where the piece is, not which API it came from: for a Wikimedia Commons picture, the collection Wikidata gives for the artwork (for example "Rijksmuseum"), with the picture's licence only when it isn't public domain; "Wikimedia Commons" only when Wikidata doesn't know. The Met's label adds "New York". Saved artworks get the new label once, at their next showing.
+
 ## [1.9.2] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.

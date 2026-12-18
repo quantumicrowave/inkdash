@@ -2,6 +2,7 @@
 
     python tests/test_core.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -172,6 +173,12 @@ with TestClient(A.app) as c:
     cols[cid]["items"] = cols[cid]["items"][1:]
     c.put("/api/art/collections", json={"collections": cols})
     check(not img_p.exists(), "taken out of every collection, it's deleted")
+
+    # ---- where a Wikimedia Commons picture's artwork is
+    r = c.post("/api/art/render.png?w=400&h=240", json={"item": {"ref": "wmc:Night Watch.jpg"}})
+    check(r.status_code == 200, r.text[:200])
+    saved = json.loads(artlib._saved_paths("wmc:Night Watch.jpg")[1].read_text())
+    check(saved["museum"] == "Rijksmuseum", f"label says where the piece is: {saved['museum']}")
 
     # ---- logs
     check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),

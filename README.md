@@ -150,7 +150,7 @@ Open **Data sources → Art → Collections and artworks**. The left column list
 - **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (regular, print-like) or none (flat tones)
 - **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch, and a **colour filter**. The panel only shows gray, so saturation has no effect. Instead, a red/orange/yellow/green/blue filter chooses which colours come out light or dark, as in black-and-white photography.
 - **Fit:** the whole picture, or filling the screen
-- **Label:** beside the picture when there's room (using all the height it has), otherwise below it. It gives the title, the artist and date, and the museum or licence. You can override any of these.
+- **Label:** beside the picture when there's room (using all the height it has), otherwise below it. It gives the title, the artist and date, and where the piece is: the museum for the Met, Chicago and Cleveland (each of their APIs has only its own collection), and for Wikimedia Commons the collection Wikidata gives for the artwork (with the licence only if the picture isn't public domain; just "Wikimedia Commons" when Wikidata doesn't say). You can override any of these.
 
 Collections are kept on your server: each artwork's picture and label are downloaded once, the first time it is shown or previewed, and stay in `/config/art/saved`, so the museums aren't asked again (after a restart or an update either). Taking an artwork out of every collection deletes its copy.
 

@@ -37,8 +37,10 @@ MET_SEARCH = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
 CMA_API = "https://openaccess-api.clevelandart.org/api/artworks"
 WMC_API = "https://commons.wikimedia.org/w/api.php"
 IMAGE_HOSTS = {"www.artic.edu", "images.metmuseum.org", "openaccess-cdn.clevelandart.org", "upload.wikimedia.org"}
-MUSEUMS = {"aic": "Art Institute of Chicago", "met": "The Metropolitan Museum of Art",
+# where the pieces are: each museum's API has only its own collection
+MUSEUMS = {"aic": "Art Institute of Chicago", "met": "The Metropolitan Museum of Art, New York",
            "cma": "Cleveland Museum of Art", "wmc": "Wikimedia Commons"}
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 
 # Every request identifies itself honestly as inkdash; AIC and Wikimedia ask for that.
@@ -148,7 +150,51 @@ def _wmc_meta(page: dict) -> dict | None:
     title = val("ObjectName") or page.get("title", "").removeprefix("File:").rsplit(".", 1)[0].replace("_", " ")
     lic = val("LicenseShortName")
     return {"title": title, "artist": val("Artist")[:80], "date": val("DateTimeOriginal")[:40],
-            "museum": "Wikimedia Commons" + (f" · {lic}" if lic else ""), "image": url}
+            "museum": "Wikimedia Commons" + (f" · {lic}" if lic else ""), "image": url, "licence": lic}
+
+
+def _claim_id(claims: dict, prop: str) -> str | None:
+    """The current value (an item id) of a Wikidata/Commons statement: preferred rank
+    first, and not one that has ended (a work that moved to another collection)."""
+    vals = [c for c in claims.get(prop) or [] if c.get("rank") != "deprecated"
+            and not (c.get("qualifiers") or {}).get("P582")]
+    vals.sort(key=lambda c: c.get("rank") != "preferred")
+    for c in vals:
+        v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+        if isinstance(v, dict) and v.get("id"):
+            return v["id"]
+    return None
+
+
+async def _wmc_where(http, pageid) -> str:
+    """The collection a Commons picture's artwork is in, from its structured data: the file's
+    "digital representation of" (P6243) artwork on Wikidata, and that artwork's collection
+    (P195, else its location, P276). "" when Commons or Wikidata doesn't say."""
+    if not pageid:
+        return ""
+    try:
+        mid = f"M{pageid}"
+        r = await _json(http, WMC_API, params={"action": "wbgetentities", "ids": mid, "format": "json"},
+                        headers=WMC_HEADERS, ttl=30 * 86400)
+        ent = (r.get("entities") or {}).get(mid) or {}
+        st = ent.get("statements") or {}
+        if not isinstance(st, dict):  # an empty list when the file has none
+            return ""
+        place = _claim_id(st, "P195")
+        if not place and (art := _claim_id(st, "P6243")):
+            r = await _json(http, WIKIDATA_API, params={"action": "wbgetentities", "ids": art, "props": "claims",
+                                                        "format": "json"}, headers=WMC_HEADERS, ttl=30 * 86400)
+            claims = ((r.get("entities") or {}).get(art) or {}).get("claims") or {}
+            place = _claim_id(claims, "P195") or _claim_id(claims, "P276")
+        if not place:
+            return ""
+        r = await _json(http, WIKIDATA_API, params={"action": "wbgetentities", "ids": place, "props": "labels",
+                                                    "languages": "en", "languagefallback": 1, "format": "json"},
+                        headers=WMC_HEADERS, ttl=30 * 86400)
+        labels = ((r.get("entities") or {}).get(place) or {}).get("labels") or {}
+        return (labels.get("en") or next(iter(labels.values()), {})).get("value", "")
+    except Exception:
+        return ""
 
 
 # Wikimedia only serves thumbnails at its standard widths (others get 400/429 since 2026):
@@ -193,6 +239,11 @@ async def resolve(http, ref: str) -> dict:
         meta = _wmc_meta(page)
         if not meta:
             raise ValueError(f"Wikimedia Commons has no image called {key}")
+        where = await _wmc_where(http, page.get("pageid"))
+        if where:  # where the piece is, as the museums' own labels say; the licence only if it isn't free
+            lic = meta.get("licence", "")
+            free = not lic or lic.lower().startswith(("public domain", "pd", "cc0"))
+            meta["museum"] = where + ("" if free else f" · {lic}")
         return meta
     if kind == "file":
         p = (ART_DIR / key).resolve()
@@ -213,6 +264,7 @@ async def resolve(http, ref: str) -> dict:
 # (picture + label), so a collection works from disk: no museum is asked again, after a
 # restart or an update, unless the artwork leaves every collection (then it's deleted).
 SAVED_DIR = ART_DIR / "saved"
+SAVED_V = 2  # 2: labels say where the piece is (Wikimedia: from Wikidata); older ones are asked again once
 
 
 def _saved_paths(ref: str) -> tuple[Path, Path]:
@@ -225,16 +277,24 @@ async def resolve_image(http, ref: str) -> tuple[dict, bytes]:
         img_p, meta_p = _saved_paths(ref)
         if img_p.exists() and meta_p.exists():
             try:
-                return json.loads(meta_p.read_text(encoding="utf-8")), img_p.read_bytes()
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
             except Exception:
-                pass
+                meta = None
+            if meta is not None:
+                if meta.get("v") != SAVED_V:
+                    try:
+                        meta = await resolve(http, ref) | {"v": SAVED_V}
+                        meta_p.write_text(json.dumps(meta), encoding="utf-8")
+                    except Exception:
+                        pass  # keep the old label
+                return meta, img_p.read_bytes()
     meta = await resolve(http, ref)
     raw = Path(meta["file"]).read_bytes() if "file" in meta else await fetch_image(http, meta["image"])
     check_image(raw)
     if not ref.startswith("file:"):
         SAVED_DIR.mkdir(parents=True, exist_ok=True)
         img_p.write_bytes(raw)
-        meta_p.write_text(json.dumps(meta), encoding="utf-8")
+        meta_p.write_text(json.dumps(meta | {"v": SAVED_V}), encoding="utf-8")
     return meta, raw
 
 
