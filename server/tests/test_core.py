@@ -29,7 +29,11 @@ sources: {readwise: {enabled: true}}
 for name, body in {"weather": "template: weather\n", "reading": "template: reading\n",
                    "highlights": "template: highlights\nname: Highlights\nvariables: {limit: 500}\n", "art": "template: art\n",
                    "review": "template: review\nname: Morning review\n", "home": "template: home\n",
-                   "mine": "name: Mine\ngrid: [1, 1]\nside_buttons: {left: random}\nwidgets: [{type: text}]\n"}.items():
+                   "mine": "name: Mine\ngrid: [1, 1]\nside_buttons: {left: random}\nwidgets: [{type: text}]\n",
+                   # a frozen copy the 1.9.1 Library made from the Readwise highlights template
+                   "frozen": "name: Readwise highlights\ngrid: [1, 1]\nstyle: {padding: 36}\nwidgets:\n"
+                             "- type: readwise_highlight\n  options: {source: all, categories: [books], "
+                             "min_words: 6, max_words: 40}\n"}.items():
     Path(CFG, "dashboards", f"{name}.yaml").write_text(body)
 
 import render_samples  # noqa: E402,F401  (installs the canned API responses)
@@ -61,6 +65,9 @@ with TestClient(A.app) as c:
     check(wv.get("units") == "metric" and wv.get("place", {}).get("latitude") is not None,
           f"weather got the place and units: {wv}")
     check("side_buttons" not in A.cfg.raw["mine"], "side_buttons stripped")
+    fz = A.cfg.raw["frozen"]
+    check(fz.get("template") == "highlights" and fz.get("name") == "Readwise Highlights"
+          and fz.get("variables", {}).get("max_words") == 40, f"frozen copy follows its template again: {fz}")
     check(A.cfg.raw["review"].get("name") == "Morning review", "a name of your own is kept")
     check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "Reading is Readwise Books")
     check("limit" not in (A.cfg.raw["highlights"].get("variables") or {}), "old highlight variables dropped")

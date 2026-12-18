@@ -360,7 +360,7 @@
 
       <div id="lib-view" class="card" hidden>
         <div class="row"><h2 class="grow">Your dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
-        <p class="help">Dashboards you drew or changed. One made from a template and left as it is lives on its button (or the timeline) only.</p>
+        <p class="help">Dashboards you drew, changed, or made from a template here. One made from a template keeps its settings form (source, filters, place…); changing its layout makes it your own.</p>
         <div id="lib-own"></div>
       </div>
 
@@ -912,7 +912,8 @@ function renderLibrary() {
   $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
   $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
 }
-$("#lib-fromtpl").onchange = () => { const t = $("#lib-fromtpl").value; if (t) newDashboard({ template: t, own: true }); };
+// a new dashboard that follows the template (its own settings form), kept in the library
+$("#lib-fromtpl").onchange = () => { const t = $("#lib-fromtpl").value; if (t) newDashboard({ template: t, name: (S.templates.find(x => x.id === t) || {}).name }); };
 
 async function openPane(id) {
   if (!id) return;
@@ -1146,7 +1147,7 @@ async function loadSources() {
             <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3></div>
             <div class="help">${esc(t.description)}${Object.keys(t.variables).length ? ` <i>Set ${esc(Object.values(t.variables).map(v => (v.label || "").toLowerCase()).join(", "))} in the dashboard.</i>` : ""}</div>
             ${t.dashboards.length ? `<div class="help">In use: ${esc(t.dashboards.map(dashName).join(", "))}</div>` : ""}
-            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px">${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="own">As a copy to change, in the library</option></select>
+            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px">${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="lib">In the library (not on a button)</option></select>
             <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}">Use it</button></div></div>`).join("")}</div></div>
       </div>
     </div>`;
@@ -1171,7 +1172,8 @@ function bindSourceCard(card, src) {
   };
   card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
     const v = card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value;
-    newDashboard(v === "own" ? { template: b.dataset.add, own: true } : { template: b.dataset.add, slot: v });
+    const name = (S.templates.find(x => x.id === b.dataset.add) || {}).name;
+    newDashboard(v === "lib" ? { template: b.dataset.add, name } : { template: b.dataset.add, slot: v });
   });
 }
 function fieldHtml(f) {

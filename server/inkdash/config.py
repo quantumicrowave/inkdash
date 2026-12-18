@@ -355,10 +355,17 @@ class Config:
                 d = read_yaml(p)
             except Exception:
                 continue
-            t = d.get("template")
-            if t in old and d.get("name") in old[t]:
+            out = d
+            if not d.get("template") and (back := _as_template(d)):
+                # made "as a copy" of a template and never changed: following it again gives
+                # back its settings form (the Library made these frozen copies before 1.9.2)
+                out = back
+            t = out.get("template")
+            if t in old and out.get("name") in old[t]:
+                out = out | {"name": new[t]}
+            if out != d:
                 _backup(p)
-                atomic_write(p, dump_yaml(d | {"name": new[t]}))
+                atomic_write(p, dump_yaml(out))
         (DATA_DIR / MIGRATION_MARK_192).touch()
 
     def tidy(self) -> None:
@@ -567,6 +574,45 @@ class Config:
 
 # ---- validation --------------------------------------------------------------------
 _HHMM = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def _as_template(d: dict) -> dict | None:
+    """A dashboard of your own whose layout is exactly a bundled template's (filled in
+    with some values) as {template, variables, name}; None if it differs anywhere."""
+    from .sources import _PH, substitute, templates
+
+    best = None
+    cands = [(tid, lay) for tid, t in templates().items()
+             for lay in (t["data"], t["data"].get("portrait")) if isinstance(lay, dict)]
+    for tid, t in cands:
+        tw, dw = t.get("widgets") or [], d.get("widgets") or []
+        if len(tw) != len(dw) or t.get("grid") != d.get("grid"):
+            continue
+        values: dict = {}
+        ok = True
+        for a, b in zip(tw, dw):
+            if a.get("type") != b.get("type"):
+                ok = False
+                break
+            for k, v in (a.get("options") or {}).items():
+                m = _PH.fullmatch(str(v).strip()) if isinstance(v, str) else None
+                if m and k in (b.get("options") or {}):
+                    values[m.group(1)] = b["options"][k]
+        if not ok:
+            continue
+        values = {k: v for k, v in values.items() if k in (templates()[tid].get("variables") or {})}
+        filled = substitute({k: t.get(k) for k in ("grid", "style", "widgets")}, values)
+        mine = {k: d.get(k) for k in ("grid", "style", "widgets")}
+        if filled == mine and (best is None or len(values) < len(best[1])):
+            best = (tid, values)  # the closest: the Daily Review over Highlights with source review
+    if best is None:
+        return None
+    out = {"template": best[0]} | ({"variables": best[1]} if best[1] else {})
+    if d.get("name"):
+        out["name"] = d["name"]
+    if d.get("description") and d["description"] != templates()[best[0]]["description"]:
+        out["description"] = d["description"]
+    return out
 
 
 def validate_settings(s: dict) -> None:
