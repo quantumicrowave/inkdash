@@ -2,9 +2,8 @@ name: Reading
 description: "Your last Readwise Books session (words, pace, what you highlighted) above a reading heatmap with your streak."
 grid: [12, 8]
 style: {padding: 16, gap: 16}
-side_buttons: {left: previous, right: next}
 variables:
-  sessions: {label: Reading sessions, type: number, screens: true, default: 3, help: "How many recent sessions the side buttons step through (each is a screen on the X4)."}
+  sessions: {label: Reading sessions, type: number, default: 3, help: "How many recent sessions the side buttons step through (each is a screen on the X4)."}
 widgets:
   - type: reading_session
     area: [0, 0, 12, 4]

@@ -1,4 +1,4 @@
-from ..plugins import Widget, register
+from ..plugins import Widget, midnights, register
 
 
 def battery_icon(pct: int | None) -> str:
@@ -21,9 +21,14 @@ class Header(Widget):
         "date_format": {"default": "%A", "help": "strftime format of the big line."},
         "sub_format": {"default": "%-d %B", "help": "strftime format of the small line."},
         "show_battery": {"default": True, "type": "bool"},
-        "show_updated": {"default": False, "type": "bool", "help": "Show the time this frame was rendered."},
     }
     ttl = 3600
+
+    def stamp(self, ctx):
+        return ctx.now.date().isoformat()
+
+    def changes(self, start, end):
+        return midnights(start, end)
 
     def draw(self, c, data, ctx):
         now = ctx.now
@@ -45,8 +50,6 @@ class Header(Widget):
             c.icon(battery_icon(pct), (right, c.h * 0.32), size=min(30, c.h * 0.45), anchor="rm")
             if pct is not None:
                 c.text((right - 30, c.h * 0.32), f"{pct}%", size=13, anchor="rm")
-        if self.opts["show_updated"]:
-            c.text((right, c.h - 2), now.strftime("%H:%M"), size=13, anchor="rd")
 
 
     def _strip(self, c, ctx, line1, line2, title):
@@ -57,9 +60,6 @@ class Header(Widget):
         c.text((bb[2] + 14, mid + big * 0.06), sub, size=max(13, big * 0.48), anchor="lm",
                max_width=c.w * 0.55)
         x = c.w
-        if self.opts["show_updated"]:
-            bb = c.text((x, mid), ctx.now.strftime("%H:%M"), size=max(12, big * 0.4), anchor="rm")
-            x = bb[0] - 16
         if self.opts["show_battery"]:
             pct = ctx.device.get("battery")
             bb = c.icon(battery_icon(pct), (x, mid), size=min(28, c.h * 0.7), anchor="rm")

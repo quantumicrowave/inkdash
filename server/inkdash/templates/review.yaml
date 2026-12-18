@@ -1,8 +1,0 @@
-name: Daily review
-description: "Today's Readwise Daily Review, one highlight at a time, moving on every 45 minutes."
-tags: [reading, quotes]
-grid: [1, 1]
-style: {padding: 36}
-widgets:
-  - type: readwise_highlight
-    options: {source: review, rotate_minutes: 45}

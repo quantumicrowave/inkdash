@@ -1,12 +1,11 @@
-# inkdash settings: edited on the Device and Data sources tabs (hand edits work too).
+# inkdash settings: edited in the web UI (hand edits work too).
 device:
   orientation: landscape        # landscape = buttons on the right; landscape_flipped = on the left
-  colors: 4                     # 4 grays, or 2 for black/white (faster button presses)
+  colors: 4                     # 4 grays, or 2 for black/white
   gray_levels: [0, 85, 170, 255]
-  refresh_minutes: 30
-  quiet_hours: "00:30-07:00"
   timezone: Europe/Madrid
-  manual_hold_minutes: 30       # after a button press, keep that dashboard this long before the schedule resumes
+  sync_times: ["06:00", "12:00", "18:00"]   # when the X4 turns WiFi on for new data
+  manual_hold_minutes: 30       # a dashboard picked on the X4 stays this long before the timeline resumes
   firmware_auto_update: false
   firmware_repo: quantumicrowave/inkdash
 location:
@@ -17,5 +16,8 @@ units: metric
 locale: {}
 # Dashboards on the four front buttons (ids of files in /config/dashboards)
 slots: [weather, reading, highlights, art]
-# What to show on timed refreshes, first match wins. Nothing matching: the last dashboard stays.
-schedule: []
+# What the X4 shows by itself through the day. Each block's dashboards take turns every
+# `every` minutes; each time one comes round it shows its next highlight or artwork.
+# Outside every block the X4 leaves the screen as it is.
+timeline:
+  - {from: "06:00", to: "06:00", dashboards: [highlights, art], every: 60}

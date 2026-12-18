@@ -1,8 +1,7 @@
 """Configuration on disk, all reloaded automatically when files change:
 
-  /config/settings.yaml        device, sources, buttons (slots), schedule   (Device / Data sources tabs)
+  /config/settings.yaml        device, sources, buttons (slots), timeline   (Settings / Data sources tabs)
   /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
-  /config/templates/<id>.yaml  your own templates                           (Data sources tab)
   /config/art/collections.yaml art collections and per-artwork settings     (Data sources → Art)
   /config/secrets.yaml         keys and tokens                              (Data sources tab)
 
@@ -27,7 +26,6 @@ LEGACY_FILE = CONFIG_DIR / "config.yaml"
 SECRETS_FILE = CONFIG_DIR / "secrets.yaml"
 DASH_DIR = CONFIG_DIR / "dashboards"
 DATA_DIR = CONFIG_DIR / "data"
-PLUGIN_DIR = CONFIG_DIR / "plugins"
 ART_DIR = CONFIG_DIR / "art"
 COLLECTIONS_FILE = ART_DIR / "collections.yaml"
 FIRMWARE_DIR = CONFIG_DIR / "firmware"
@@ -40,35 +38,26 @@ TEMPLATE_DIR = PACKAGE_DIR / "templates"
 ENV_SECRETS = {
     "device_token": "INKDASH_DEVICE_TOKEN",
     "readwise_token": "READWISE_TOKEN",
-    "home_assistant_url": "HA_URL",
-    "home_assistant_token": "HA_TOKEN",
 }
 
 # name -> (help, is_secret). Non-secret values are shown in plain text fields.
 KNOWN_SECRETS = {
     "readwise_token": ("Readwise access token: https://readwise.io/access_token", True),
-    "home_assistant_url": ("e.g. http://192.168.1.10:8123, as reachable from the container.", False),
-    "home_assistant_token": ("Home Assistant long-lived access token (Profile > Security).", True),
 }
 
 DEVICE_W, DEVICE_H = 800, 480
 SLOTS = 4
 ORIENTATIONS = ("landscape", "landscape_flipped", "portrait", "portrait_flipped")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-SIDE_ACTIONS = ("previous", "next", "random", "first", "none")
-DEFAULT_SIDE = {"left": "previous", "right": "next"}
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "device": {
         "orientation": "landscape",
         "colors": 4,
         "gray_levels": [0, 85, 170, 255],
-        "refresh_minutes": 30,  # firmware before 1.8: how often it woke and synced
-        "sync_hours": 3,  # 1.8+: how often the X4 connects (it moves through highlights and art on its own)
-        "quiet_hours": "00:30-07:00",
         "timezone": "Europe/Madrid",
+        "sync_times": ["06:00", "12:00", "18:00"],  # when the X4 turns WiFi on for new data
         "manual_hold_minutes": 30,
-        "quick_browse_seconds": 3,  # buttons show black and white first, 4 grays after this many idle seconds
         "firmware_auto_update": False,
         "firmware_repo": "quantumicrowave/inkdash",
     },
@@ -76,15 +65,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "units": "metric",
     "locale": {},
     "slots": ["weather", "reading", "highlights", "art"],
-    "schedule": [],
-    "sources": {},  # per data source: {enabled: bool}
-    "custom_sources": {},  # id -> {name, description, icon, keys: [secret names], widgets: [plugin widgets]}
+    # what the X4 shows by itself through the day: blocks of dashboards taking turns
+    "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "every": 60}],
 }
-DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art", "review")
+# keys from earlier versions that mean nothing now (dropped when settings are saved)
+OBSOLETE_DEVICE = ("refresh_minutes", "sync_hours", "quiet_hours", "quick_browse_seconds")
+OBSOLETE_TOP = ("schedule", "sources", "custom_sources")
+DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
 MIGRATION_MARK = "migrated-1.4"
 MIGRATION_MARK_15 = "migrated-1.5"
-CUSTOM_KEYS = ("variables", "name", "description", "side_buttons", "refresh_minutes", "refresh")
+MIGRATION_MARK_19 = "migrated-1.9"
+CUSTOM_KEYS = ("variables", "name", "description")
 
 
 class ConfigError(Exception):
@@ -149,7 +141,7 @@ class Config:
 
     # ---- setup / migration ------------------------------------------------------
     def bootstrap(self) -> None:
-        for d in (CONFIG_DIR, DATA_DIR, PLUGIN_DIR, ART_DIR, FIRMWARE_DIR, BACKUP_DIR, DASH_DIR):
+        for d in (CONFIG_DIR, DATA_DIR, ART_DIR, FIRMWARE_DIR, BACKUP_DIR, DASH_DIR):
             d.mkdir(parents=True, exist_ok=True)
         if LEGACY_FILE.exists() and not SETTINGS_FILE.exists():
             self._migrate_v1()
@@ -158,17 +150,16 @@ class Config:
         if not any(DASH_DIR.glob("*.yaml")):
             for t in DEFAULT_DASHBOARDS[:4]:  # the ones on the buttons
                 atomic_write(DASH_DIR / f"{t}.yaml", dump_yaml({"template": t}))
-            (DATA_DIR / MIGRATION_MARK).touch()
-            (DATA_DIR / MIGRATION_MARK_15).touch()
+            for m in (MIGRATION_MARK, MIGRATION_MARK_15, MIGRATION_MARK_19):
+                (DATA_DIR / m).touch()
         if not (DATA_DIR / MIGRATION_MARK).exists():
             self._migrate_13()
         if not (DATA_DIR / MIGRATION_MARK_15).exists():
             self._migrate_14()
+        if not (DATA_DIR / MIGRATION_MARK_19).exists():
+            self._migrate_18()
         if not COLLECTIONS_FILE.exists():
             shutil.copy(EXAMPLE_DIR / "collections.yaml", COLLECTIONS_FILE)
-        example_plugin = PLUGIN_DIR / "_example_plugin.py"
-        if not example_plugin.exists():
-            shutil.copy(EXAMPLE_DIR / "example_plugin.py", example_plugin)
         sec = read_yaml(SECRETS_FILE)
         if not sec.get("device_token") and not os.environ.get(ENV_SECRETS["device_token"]):
             sec["device_token"] = pysecrets.token_urlsafe(18)
@@ -263,10 +254,68 @@ class Config:
             atomic_write(p, dump_yaml(new))
         (DATA_DIR / MIGRATION_MARK_15).touch()
 
+    def _migrate_18(self) -> None:
+        """1.9 is leaner: no plugins, no templates or data sources of your own, no Home
+        Assistant, one Highlights template (Daily Review is one of its sources) and a day
+        timeline instead of per-dashboard rotation and schedule rules."""
+        log = __import__("logging").getLogger("inkdash.config")
+        user_tpl = CONFIG_DIR / "templates"
+        gone_types = ("ha_climate", "ha_sensors", "ha_template", "readwise_book", "image_url", "device_status")
+        for p in sorted(DASH_DIR.glob("*.yaml")):
+            try:
+                d = read_yaml(p)
+            except Exception:
+                continue
+            t, new = d.get("template"), dict(d)
+            if t == "review":
+                new = {"template": "highlights", "name": d.get("name") or "Daily review",
+                       "variables": {"source": "review"}}
+            elif t == "highlights":
+                new = {"template": "highlights"} | {k: d[k] for k in ("name", "description") if k in d}
+            elif t in ("home", "book"):
+                new = None
+            elif t and (user_tpl / f"{t}.yaml").exists():  # followed one of your templates: now your own layout
+                from .sources import substitute, variable_values
+
+                tpl = read_yaml(user_tpl / f"{t}.yaml")
+                new = substitute({k: v for k, v in tpl.items() if k not in ("source", "variables", "tags",
+                                                                             "portrait", "landscape")},
+                                 variable_values(tpl, d.get("variables")))
+                new |= {k: d[k] for k in ("name", "description") if k in d}
+            if new is not None and any(w.get("type") in gone_types for w in new.get("widgets") or []):
+                new = None
+            if new is None:
+                _backup(p)
+                p.unlink()
+                log.info("1.9: %s used something that is gone (Home Assistant, Current book, plugins); "
+                         "a copy is in data/backups", p.name)
+                continue
+            for k in ("side_buttons", "refresh_minutes"):
+                new.pop(k, None)
+            if new != d:
+                _backup(p)
+                atomic_write(p, dump_yaml(new))
+        # settings: schedule rules become timeline blocks; what's obsolete goes
+        raw = read_yaml(SETTINGS_FILE) if SETTINGS_FILE.exists() else {}
+        if raw:
+            dev = raw.setdefault("device", {})
+            for k in OBSOLETE_DEVICE:
+                dev.pop(k, None)
+            blocks = [{"from": r["from"], "to": r["to"], "dashboards": [r["dashboard"]], "every": 60}
+                      for r in raw.get("schedule") or [] if isinstance(r, dict) and r.get("dashboard")
+                      and r.get("from") and r.get("to")]
+            if blocks and "timeline" not in raw:
+                raw["timeline"] = blocks
+            for k in OBSOLETE_TOP:
+                raw.pop(k, None)
+            _backup(SETTINGS_FILE)
+            atomic_write(SETTINGS_FILE, dump_yaml(raw))
+        (DATA_DIR / MIGRATION_MARK_19).touch()
+
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the
         schedule): taken off everywhere, they go. Anything you changed stays in the library."""
-        used = set(self.settings.get("slots") or []) | {r.get("dashboard") for r in self.settings.get("schedule") or []}
+        used = set(self.settings.get("slots") or []) | set(self.timeline_dashboards())
         gone = False
         for did, raw in list(self.raw.items()):
             if raw.get("template") and did not in used and not any(k in raw for k in CUSTOM_KEYS):
@@ -277,9 +326,7 @@ class Config:
 
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
-        tdir = CONFIG_DIR / "templates"
-        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml")),
-                 *(sorted(tdir.glob("*.yaml")) if tdir.exists() else [])]
+        files = [SETTINGS_FILE, SECRETS_FILE, COLLECTIONS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
         return tuple((str(p), p.stat().st_mtime) for p in files if p.exists())
 
     def reload(self, force: bool = False) -> None:
@@ -325,6 +372,12 @@ class Config:
     # ---- writes -------------------------------------------------------------------
     def save_settings(self, data: dict) -> None:
         s = deep_merge(DEFAULT_SETTINGS, data)
+        if "timeline" in data:  # a list: given as a whole, not merged
+            s["timeline"] = data["timeline"]
+        for k in OBSOLETE_DEVICE:
+            s["device"].pop(k, None)
+        for k in OBSOLETE_TOP:
+            s.pop(k, None)
         validate_settings(s)
         _backup(SETTINGS_FILE)
         atomic_write(SETTINGS_FILE, dump_yaml(s))
@@ -357,7 +410,9 @@ class Config:
         p.unlink(missing_ok=True)
         s = dict(self.settings)
         s["slots"] = [x if x != did else None for x in s.get("slots", [])]
-        s["schedule"] = [r for r in s.get("schedule", []) if r.get("dashboard") != did]
+        s["timeline"] = [b | {"dashboards": [x for x in b.get("dashboards") or [] if x != did]}
+                         for b in s.get("timeline") or []]
+        s["timeline"] = [b for b in s["timeline"] if b["dashboards"]]
         self.save_settings(s)
 
     def save_collections(self, collections: dict) -> None:
@@ -392,7 +447,7 @@ class Config:
         out = []
         for n in names:
             env = ENV_SECRETS.get(n) or f"INKDASH_{n.upper()}"
-            help_, is_secret = KNOWN_SECRETS.get(n, ("Custom secret for a plugin: ctx.secret(\"%s\")" % n, True))
+            help_, is_secret = KNOWN_SECRETS.get(n, ("", True))
             val = self.secret(n)
             out.append({"name": n, "help": help_, "secret": is_secret, "set": bool(val),
                         "from_env": bool(os.environ.get(env)), "env": env,
@@ -418,17 +473,25 @@ class Config:
         return self.device.get("timezone") or os.environ.get("TZ") or "UTC"
 
     def visible(self, did: str | None) -> bool:
-        """A dashboard exists and none of its data sources is switched off."""
-        from .sources import blocked_by
-
-        return bool(did) and did in self.dashboards and not blocked_by(self.dashboards[did], self.settings)
+        return bool(did) and did in self.dashboards
 
     def slot_ids(self) -> list[str | None]:
-        """Dashboards on the buttons; a hidden one (source off) leaves its button empty
-        until the source is back on."""
+        """Dashboards on the four front buttons (None: an empty button)."""
         slots = list(self.settings.get("slots") or [])
         slots = (slots + [None] * SLOTS)[:SLOTS]
         return [s if self.visible(s) else None for s in slots]
+
+    @property
+    def timeline(self) -> list[dict]:
+        return [b for b in self.settings.get("timeline") or [] if isinstance(b, dict)]
+
+    def timeline_dashboards(self) -> list[str]:
+        out: list[str] = []
+        for b in self.timeline:
+            for did in b.get("dashboards") or []:
+                if did not in out:
+                    out.append(did)
+        return out
 
     def get_dashboard(self, did: str | None) -> dict | None:
         if not did or did not in self.dashboards:
@@ -452,36 +515,27 @@ def validate_settings(s: dict) -> None:
     lv = dev.get("gray_levels") or [0, 85, 170, 255]
     if not (isinstance(lv, list) and len(lv) == 4 and all(0 <= int(v) <= 255 for v in lv)):
         raise ConfigError("device.gray_levels must be four values 0-255")
-    if not 5 <= int(dev.get("refresh_minutes", 30)) <= 1440:
-        raise ConfigError("device.refresh_minutes must be 5-1440")
-    if not 1 <= int(dev.get("sync_hours", 3) or 3) <= 24:
-        raise ConfigError("device.sync_hours must be 1-24")
-    if not 0 <= int(dev.get("quick_browse_seconds", 3) or 0) <= 60:
-        raise ConfigError("device.quick_browse_seconds must be 0-60")
-    q = dev.get("quiet_hours")
-    if q and not (isinstance(q, str) and "-" in q and all(_HHMM.match(p.strip()) for p in q.split("-"))):
-        raise ConfigError('device.quiet_hours must look like "23:30-07:00" (or be empty)')
+    times = dev.get("sync_times") or []
+    if not (isinstance(times, list) and 1 <= len(times) <= 12 and all(_HHMM.match(str(t)) for t in times)):
+        raise ConfigError('device.sync_times must be 1-12 times like "06:00"')
     if s.get("units", "metric") not in ("metric", "imperial"):
         raise ConfigError("units must be metric or imperial")
     slots = s.get("slots") or []
     if not isinstance(slots, list) or len(slots) > SLOTS:
         raise ConfigError("slots must be a list of up to 4 dashboard ids")
-    cs = s.get("custom_sources") or {}
-    if not isinstance(cs, dict):
-        raise ConfigError("custom_sources must be a mapping")
-    for k, c in cs.items():
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", str(k)) or not isinstance(c, dict):
-            raise ConfigError(f"custom source '{k}': id is lowercase letters, digits, - and _")
-        if any(not re.fullmatch(r"[a-z0-9_]+", str(x)) or x == "device_token" for x in c.get("keys") or []):
-            raise ConfigError(f"custom source '{k}': key names are lowercase letters, digits and _")
-    for i, r in enumerate(s.get("schedule") or []):
-        if not isinstance(r, dict) or not r.get("dashboard"):
-            raise ConfigError(f"schedule rule {i + 1}: needs a dashboard")
+    tl = s.get("timeline") or []
+    if not isinstance(tl, list):
+        raise ConfigError("timeline must be a list of blocks")
+    for i, blk in enumerate(tl):
+        if not isinstance(blk, dict):
+            raise ConfigError(f"timeline block {i + 1}: must be a mapping")
         for k in ("from", "to"):
-            if not _HHMM.match(str(r.get(k, ""))):
-                raise ConfigError(f"schedule rule {i + 1}: `{k}` must be HH:MM")
-        if any(d not in DAYS for d in r.get("days") or []):
-            raise ConfigError(f"schedule rule {i + 1}: days are {', '.join(DAYS)}")
+            if not _HHMM.match(str(blk.get(k, ""))):
+                raise ConfigError(f"timeline block {i + 1}: `{k}` must be HH:MM")
+        if not isinstance(blk.get("dashboards"), list) or not blk["dashboards"]:
+            raise ConfigError(f"timeline block {i + 1}: needs at least one dashboard")
+        if not 5 <= int(blk.get("every", 60) or 0) <= 1440:
+            raise ConfigError(f"timeline block {i + 1}: `every` must be 5-1440 minutes")
 
 
 def validate_dashboard(d: dict, settings: dict | None = None) -> None:
@@ -494,10 +548,6 @@ def validate_dashboard(d: dict, settings: dict | None = None) -> None:
     grid = d.get("grid", [4, 8])
     if not (isinstance(grid, list) and len(grid) == 2 and all(isinstance(v, int) and v > 0 for v in grid)):
         raise ConfigError("grid must be [columns, rows]")
-    sb = d.get("side_buttons") or {}
-    if not isinstance(sb, dict) or any(v not in SIDE_ACTIONS for v in sb.values()) or \
-            any(k not in ("left", "right") for k in sb):
-        raise ConfigError(f"side_buttons: {{left: …, right: …}} with one of {', '.join(SIDE_ACTIONS)}")
     widgets = d.get("widgets") or []
     if not isinstance(widgets, list):
         raise ConfigError("widgets must be a list")

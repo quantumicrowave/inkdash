@@ -1,18 +1,10 @@
 name: Art
-description: "One artwork from a collection, changing every day, with its museum label."
-tags: [art]
+description: "One artwork from a collection, with its museum label. The day timeline moves it on to the next one."
 refresh: full
-refresh_minutes: 180
 grid: [1, 1]
 style: {padding: 14}
-side_buttons: {left: random, right: next}
 variables:
   collection: {label: Collection, type: collection, default: favourites}
-  rotate:
-    label: Change
-    type: select
-    options: [[daily, Every day], [hourly, Every hour], [refresh, Every refresh]]
-    default: daily
 widgets:
   - type: art
-    options: {collection: "${collection}", rotate: "${rotate}"}
+    options: {collection: "${collection}"}

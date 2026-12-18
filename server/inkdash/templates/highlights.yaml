@@ -1,13 +1,29 @@
 name: Highlights
-description: "One of your favourite highlights, large; changes every hour. (Daily Review has its own template.)"
+description: "One highlight at a time, large: from your Daily Review, your favourites or everything, optionally only some kinds and only short ones. The day timeline moves it on."
 grid: [1, 1]
 style: {padding: 36}
-side_buttons: {left: random, right: next}
 variables:
-  limit: {label: Highlights, type: number, screens: true, default: 500, help: "How many the side buttons step through and the X4 keeps (up to 500). Fewer means a lighter first sync."}
+  source:
+    label: From
+    type: select
+    options: [[favorites, Favourites], [all, All highlights], [review, Daily Review]]
+    default: favorites
+    help: "Daily Review: today's, in order, from the first one each morning; the side buttons go back and forth and past the last one the review is marked done in Readwise. The others: one side button hides a highlight for good."
+  categories:
+    label: Kinds
+    type: multi
+    options: [[books, Books], [articles, Articles], [tweets, Tweets], [podcasts, Podcasts], [supplementals, Supplementals]]
+    default: []
+    help: "None ticked: every kind."
+  max_words:
+    label: Longest
+    type: number
+    default: 0
+    unit: words
+    help: "Leave out highlights longer than this (0: any length). The preview grid shows what's left."
 widgets:
   - type: readwise_highlight
     options:
-      limit: "${limit}"
-      source: favorites
-      rotate_minutes: 60
+      source: "${source}"
+      categories: "${categories}"
+      max_words: "${max_words}"

@@ -42,17 +42,6 @@ def meteo():
     }
 
 
-HA_STATES = [
-    {"entity_id": "sensor.bedroom_temperature", "state": "20.6",
-     "attributes": {"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom"}},
-    {"entity_id": "sensor.bedroom_humidity", "state": "48",
-     "attributes": {"unit_of_measurement": "%", "device_class": "humidity"}},
-    {"entity_id": "sensor.living_room_temperature", "state": "21.9",
-     "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}},
-    {"entity_id": "sensor.living_room_humidity", "state": "44.2",
-     "attributes": {"unit_of_measurement": "%", "device_class": "humidity"}},
-]
-
 EXPORT = {"count": 2, "nextPageCursor": None, "results": [
     {"user_book_id": 1, "title": "The Overstory", "author": "Richard Powers", "category": "books",
      "cover_image_url": "cover://1", "highlights": [
@@ -155,12 +144,10 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
                 "primaryImage": "art://1", "primaryImageSmall": "art://1", "isPublicDomain": True}
     if "open-meteo" in url:
         return meteo()
-    if url.endswith("/api/states"):
-        return HA_STATES
     if "/v2/review/" in url:
-        return {"highlights": [{"text": "We are the cosmos made conscious and life is the means by which the "
-                                        "universe understands itself.", "title": "Cosmos", "author": "Carl Sagan"},
-                               {"text": "Short one.", "title": "Book", "author": "Someone"}]}
+        return {"highlights": [{"id": 501, "text": "We are the cosmos made conscious and life is the means by which "
+                                        "the universe understands itself.", "title": "Cosmos", "author": "Carl Sagan"},
+                               {"id": 502, "text": "Short one.", "title": "Book", "author": "Someone"}]}
     if "/v2/export/" in url:
         return EXPORT
     if "/v3/list/" in url:
@@ -187,21 +174,19 @@ async def main(out: Path):
 
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config()
-    cfg.secrets |= {"readwise_token": "x", "home_assistant_url": "http://ha", "home_assistant_token": "x"}
+    cfg.secrets |= {"readwise_token": "x"}
     http, state = Http(), State()
     plugins.load_builtins()
     from inkdash.sources import resolve_dashboard
 
-    sample_vars = {"home": {"rooms": [
-        {"name": "Bedroom", "temperature": "sensor.bedroom_temperature", "humidity": "sensor.bedroom_humidity"},
-        {"name": "Living room", "temperature": "sensor.living_room_temperature",
-         "humidity": "sensor.living_room_humidity"}],
-        "sensors": [{"entity": "sensor.living_room_temperature", "label": "Thermostat"}]}}
-    for p in sorted(TEMPLATE_DIR.glob("*.yaml")):
-        dash = resolve_dashboard({"template": p.stem, "variables": sample_vars.get(p.stem)}, cfg.settings)
+    cases = [(p.stem, p.stem, None) for p in sorted(TEMPLATE_DIR.glob("*.yaml"))]
+    cases += [("highlights-review", "highlights", {"source": "review"}),
+              ("highlights-short", "highlights", {"source": "all", "max_words": 8})]
+    for name, tid, variables in cases:
+        dash = resolve_dashboard({"template": tid, "variables": variables}, cfg.settings)
         dash.setdefault("orientation", cfg.orientation)
         logical, panel, page, n, levels = await render.render(cfg, http, state, dash, 0)
-        logical.save(out / f"{p.stem}.png")
+        logical.save(out / f"{name}.png")
         data = render.pack(panel, levels)
         assert len(data) == (144000 if levels else 48000)
         if levels:  # decode the planes and compare with the panel image
@@ -211,7 +196,22 @@ async def main(out: Path):
             for x, y in [(i * 37 % 800, i * 53 % 480) for i in range(4000)]:
                 idx = (1 if mp[x, y] else 0) * 2 + (1 if lp[x, y] else 0)
                 assert lv[idx] == pp[x, y], (x, y, idx, pp[x, y])
-        print(p.stem, "pages:", n, "format:", "gray4" if levels else "bw")
+        print(name, "pages:", n, "format:", "gray4" if levels else "bw")
+    # the weather drawn ahead: five hours after the fetch, and tomorrow's page
+    dash = resolve_dashboard({"template": "weather"}, cfg.settings)
+    ctx = render.make_context(cfg, http, state, 0, dash, absolute=True)
+    items = await render.fetch_all(dash, ctx)
+    ctx.now = ctx.now + timedelta(hours=5)
+    render.draw(dash, items, ctx, render.tone_levels(cfg, {}), side=("previous", "next")).save(out / "weather-ahead.png")
+    # the screen after the last Daily Review highlight
+    from inkdash.canvas import Canvas
+    w = plugins.REGISTRY["readwise_highlight"]({"source": "review"})
+    rctx = render.make_context(cfg, http, state, 0, {}, absolute=True)
+    data = await w.fetch(rctx)
+    c = Canvas(800, 480, render.tone_levels(cfg, {}))
+    w.draw_done(c, data, rctx)
+    c.img.save(out / "review-done.png")
+    print("weather-ahead, review-done drawn")
     await http.close()
 
 

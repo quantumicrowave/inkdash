@@ -1,8 +1,4 @@
 """Small general-purpose widgets."""
-import io
-
-from PIL import Image
-
 from ..plugins import Widget, register
 
 
@@ -45,50 +41,3 @@ class Divider(Widget):
 
     def draw(self, c, data, ctx):
         c.hline(c.h // 2, 0, c.w, width=int(self.opts["width"]), dotted=bool(self.opts["dotted"]))
-
-
-@register
-class ImageURL(Widget):
-    name = "image_url"
-    title = "Image from URL"
-    description = "Any image on the web or your LAN (camera snapshot, chart PNG…), dithered for e-paper."
-    options = {
-        "url": {"default": "", "help": "http(s) URL of a PNG/JPEG."},
-        "fit": {"default": "contain", "help": "contain | cover"},
-        "dither": {"default": True, "type": "bool", "help": "Off for line art and charts (thresholded instead)."},
-        "refresh_minutes": {"default": 30, "type": "int"},
-    }
-
-    @property
-    def ttl(self):  # type: ignore[override]
-        return int(self.opts.get("refresh_minutes") or 30) * 60
-
-    async def fetch(self, ctx):
-        if not self.opts["url"]:
-            raise ValueError("set the `url` option")
-        return await ctx.http.bytes(self.opts["url"], ttl=max(30, self.ttl - 5))
-
-    def draw(self, c, data, ctx):
-        c.image(Image.open(io.BytesIO(data)), (0, 0, c.w, c.h), fit=self.opts["fit"], dither_it=self.opts["dither"])
-
-
-@register
-class DeviceStatus(Widget):
-    name = "device_status"
-    title = "Device status"
-    description = "Battery, WiFi signal and firmware of the X4, as reported on its last request."
-    ttl = 86400
-
-    def draw(self, c, data, ctx):
-        d = ctx.device
-        rows = [
-            ("battery", f"{d.get('battery', '?')}%  ({d.get('mv', '?')} mV)"),
-            ("wifi", f"{d.get('rssi', '?')} dBm"),
-            ("chip", f"firmware {d.get('fw', '?')}"),
-            ("clock-outline", f"last seen {d.get('last_seen_local', 'never')}"),
-        ]
-        lh = min(c.h / len(rows), 34)
-        for i, (ic, txt) in enumerate(rows):
-            y = i * lh + lh / 2
-            c.icon(ic, (lh * 0.4, y), size=lh * 0.6)
-            c.text((lh, y), txt, size=lh * 0.42, anchor="lm", max_width=c.w - lh)

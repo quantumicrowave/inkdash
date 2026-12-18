@@ -63,14 +63,15 @@ def _day_name(day, today, ctx) -> str:
 @register
 class Weather(Widget):
     name = "weather"
-    side_buttons = "the coming days: tomorrow, then the rest of the week"
+    side = ("previous", "next")
+    side_help = "the coming days: tomorrow, then the day after"
     title = "Weather"
     description = ("Current conditions, today's range and an hourly strip from Open-Meteo, with advice on what to "
                    "wear and whether to take an umbrella. Uses `location:` from the config.")
     options = {
         "variant": {"default": "auto", "help": "auto | full | compact | advice"},
         "hours": {"default": 0, "type": "int", "help": "Points in the hourly strip (0 = as many as fit)."},
-        "days": {"default": 7, "type": "int", "help": "Days the side buttons step through: today plus the next ones (1-7)."},
+        "days": {"default": 3, "type": "int", "help": "Days the side buttons step through: today plus the next ones (1-7)."},
         "step": {"default": 2, "type": "int", "help": "Hours between points in the strip."},
         "day_start": {"default": 7, "type": "int", "help": "Advice covers day_start..day_end today (tomorrow after day_end)."},
         "day_end": {"default": 21, "type": "int"},
@@ -110,8 +111,49 @@ class Weather(Widget):
         ]
 
     def page_count(self, data):
-        n = len((data.get("daily") or {}).get("time") or [])
-        return min(n, max(1, min(7, int(self.opts["days"] or 7)))) or None
+        n = len((data.get("daily") or {}).get("time") or []) - 1  # the last day may be gone after midnight
+        return min(max(1, n), max(1, min(7, int(self.opts["days"] or 3)))) or None
+
+    # The X4 shows the forecast for hours after the sync: frames are drawn ahead every two
+    # hours, each with "now" read from the hourly forecast, so the strip starts at the
+    # right hour and today's range and days move on at midnight.
+    SLOT_HOURS = 2
+
+    def stamp(self, ctx):
+        return f"{ctx.now.date().isoformat()}T{ctx.now.hour // self.SLOT_HOURS}"
+
+    def changes(self, start, end):
+        out = []
+        t = start.replace(minute=0, second=0, microsecond=0)
+        t += timedelta(hours=self.SLOT_HOURS - t.hour % self.SLOT_HOURS)
+        while t <= end:
+            out.append(t)
+            t += timedelta(hours=self.SLOT_HOURS)
+        return out
+
+    @staticmethod
+    def at(data, ctx):
+        """The forecast as seen from ctx.now: "current" from that hour of the hourly
+        forecast, and the days from that date on. Unchanged when now is the fetch time."""
+        try:
+            fetched = datetime.fromisoformat(data["current"]["time"])
+        except Exception:
+            return data
+        now = ctx.now.replace(tzinfo=None)
+        if now < fetched + timedelta(minutes=59):
+            return data
+        hrs = data.get("hourly") or {}
+        target = now.replace(minute=0, second=0, microsecond=0).isoformat(timespec="minutes")
+        times = hrs.get("time") or []
+        if target not in times:
+            return data
+        i = times.index(target)
+        cur = dict(data["current"]) | {k: hrs[k][i] for k in ("temperature_2m", "apparent_temperature", "weather_code",
+                                                               "wind_speed_10m", "is_day") if k in hrs}
+        cur["time"] = target
+        daily = data.get("daily") or {}
+        skip = sum(1 for t in daily.get("time") or [] if t < now.date().isoformat())
+        return data | {"current": cur, "daily": {k: v[skip:] for k, v in daily.items()}}
 
     def advice(self, data, ctx, offset: int = 0) -> dict:
         imperial = ctx.units == "imperial"
@@ -165,6 +207,7 @@ class Weather(Widget):
 
     # ---- drawing ------------------------------------------------------------
     def draw(self, c, data, ctx):
+        data = self.at(data, ctx)
         variant = self.opts["variant"]
         if variant == "auto":
             variant = "compact" if c.h < 150 else ("full" if c.h >= 260 else "medium")
@@ -216,7 +259,7 @@ class Weather(Widget):
         cols = 2 if x0 + w - rx > 300 else 1
         rows = len(stats) // cols
         cw = (x0 + w - rx) / cols
-        rs = max(13, min(20, h / (rows * 2.1)))
+        rs = max(16, min(26, h / (rows * 1.75)))  # readable from across the room
         for i, (ic, txt) in enumerate(stats):
             col, row = (i % cols, i // cols) if cols == 2 else (0, i)
             yy = y0 + h * (row + 0.5) / rows
@@ -267,10 +310,10 @@ class Weather(Widget):
             name = "Tomorrow" if i == 1 else datetime.fromisoformat(d["time"][i]).strftime("%A")
             s = min(lh * 0.62, 34)
             c.icon(ic, (x0 + s / 2, yy), size=s)
-            c.text((x0 + s + 8, yy - 1), name, size=min(15, lh * 0.3), anchor="ls", max_width=w - s - 8)
+            c.text((x0 + s + 8, yy - 1), name, size=min(17, lh * 0.32), anchor="ls", max_width=w - s - 8)
             c.text((x0 + s + 8, yy + 2), f"{round(d['temperature_2m_max'][i])}° / {round(d['temperature_2m_min'][i])}°"
                    + (f"  {d['precipitation_probability_max'][i]}%" if (d['precipitation_probability_max'][i] or 0) >= 30 else ""),
-                   size=min(15, lh * 0.3), weight="bold", anchor="la", max_width=w - s - 8)
+                   size=min(18, lh * 0.34), weight="bold", anchor="la", max_width=w - s - 8)
 
     def _day(self, c, data, ctx, i, variant):
         """A later day (side buttons): its summary, hours and advice."""
@@ -300,7 +343,7 @@ class Weather(Widget):
                 rx, cw, sy, sh = 0, c.w / 2, head_h, top_h - head_h
             else:
                 rx, cw, sy, sh = c.w * 0.56, c.w * 0.22, 0, top_h
-            rs = max(13, min(19, sh / 4.4))
+            rs = max(16, min(24, sh / 3.8))
             for k, (ic, txt) in enumerate(stats):
                 xx, yy = rx + (k % 2) * cw, sy + sh * (k // 2 + 0.5) / 2
                 c.icon(ic, (xx, yy), size=rs * 1.35, anchor="lm")
@@ -323,18 +366,18 @@ class Weather(Widget):
         if day is not None:  # a later day: its daytime hours
             hours = [hh for hh in self._hours(data) if hh["dt"].date() == day and hh["dt"].hour >= 6]
         step = max(1, int(self.opts["step"]))
-        want = int(self.opts["hours"]) or max(4, int(w // 70))
+        want = int(self.opts["hours"]) or max(4, int(w // 96))
         pts = hours[step - 1::step][:max(2, want)]
         if not pts:
             return
         cw = w / len(pts)
-        lab = max(12, min(15, h * 0.12))
+        lab = max(14, min(19, h * 0.14))
         for i, p in enumerate(pts):
             cx = x0 + cw * i + cw / 2
             ic, _ = wmo(p["weather_code"], p.get("is_day", 1))
             c.text((cx, y0 + 2), p["dt"].strftime("%H:00"), size=lab, anchor="ma")
             c.icon(ic, (cx, y0 + h * 0.38), size=min(cw * 0.6, h * 0.34))
-            c.text((cx, y0 + h * 0.68), f"{round(p['temperature_2m'])}°", size=min(22, h * 0.17), weight="bold",
+            c.text((cx, y0 + h * 0.68), f"{round(p['temperature_2m'])}°", size=min(28, h * 0.2), weight="bold",
                    anchor="mm")
             prob = p["precipitation_probability"] or 0
             bar_w = cw * 0.62
@@ -342,7 +385,7 @@ class Weather(Widget):
             if prob:
                 c.gray((cx - bar_w / 2 + 1, y0 + h - 9, max(1, (bar_w - 2) * prob / 100), 6), 0.67, radius=3)
             if prob >= 20:
-                c.text((cx, y0 + h - 13), f"{prob}%", size=11, anchor="md")
+                c.text((cx, y0 + h - 13), f"{prob}%", size=15, weight="medium", anchor="md")
 
     def _advice(self, c, adv, box, big):
         x0, y0, w, h = box

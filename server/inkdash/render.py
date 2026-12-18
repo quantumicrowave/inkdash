@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from . import plugins, sources
+from . import plugins
 from .canvas import GRAY4, Canvas, nearest
 from .config import DEVICE_H, DEVICE_W, Config
 from .store import Http, State
@@ -22,7 +22,8 @@ from .store import Http, State
 log = logging.getLogger("inkdash.render")
 
 FETCH_TIMEOUT = 20
-STATUS_STRIP_H = 22  # top margin kept clear for the device's status line
+STATUS_STRIP_H = 28  # top margin kept clear for the status badge and the side-button hints
+SIDE_ICONS = 1  # version of the side-button hints drawn into frames (part of every frame key)
 
 
 @dataclass
@@ -164,18 +165,10 @@ def instantiate(spec: dict) -> plugins.Widget | None:
     return cls(spec.get("options") or {}) if cls else None
 
 
-def source_off(ctx: Context, spec: dict) -> dict | None:
-    """The data source of a widget, if that source is switched off."""
-    sid = sources.source_of_widget(spec.get("type", ""), ctx.cfg.settings)
-    if sid and not sources.enabled(ctx.cfg.settings, sid):
-        return sources.get_source(ctx.cfg.settings, sid) or {"name": sid}
-    return None
-
-
 async def fetch_all(dash: dict, ctx: Context, wait: bool = True) -> list[tuple[dict, tuple, Any, CacheEntry | None]]:
     items = []
     for spec, box in layout(dash):
-        items.append((spec, box, None if source_off(ctx, spec) else instantiate(spec)))
+        items.append((spec, box, instantiate(spec)))
     entries = await asyncio.gather(*[
         CACHE.get(w, ctx) if w else _none() for _, _, w in items
     ]) if wait else [CACHE.entries.get(DataCache.key(w, ctx)) if w else None for _, _, w in items]
@@ -208,7 +201,7 @@ def tone_levels(cfg: Config, dash: dict) -> tuple | None:
     return tuple(int(v) for v in lv)
 
 
-def draw(dash: dict, items, ctx: Context, levels=GRAY4) -> Image.Image:
+def draw(dash: dict, items, ctx: Context, levels=GRAY4, side=()) -> Image.Image:
     W, H = logical_size(dash)
     page = Canvas(W, H, levels)
     style = dash.get("style") or {}
@@ -227,12 +220,8 @@ def draw(dash: dict, items, ctx: Context, levels=GRAY4) -> Image.Image:
                         dotted=True)
             inner = Canvas(w - (16 if spec.get("border") else 0), h - inner_y - (8 if spec.get("border") else 0),
                            levels)
-            off = source_off(ctx, spec)
-            if off:
-                inner.error(f"{off['name']} is switched off", "Turn it on again on the Data sources tab.")
-            elif widget is None:
-                inner.error(f"Unknown widget '{spec.get('type')}'",
-                            "Not built in and not found in /config/plugins.")
+            if widget is None:
+                inner.error(f"Unknown widget '{spec.get('type')}'", "inkdash has no widget by that name.")
             elif entry is None:
                 inner.error(widget.title or widget.name, "No data yet.")
             elif entry.data is None and entry.error:
@@ -247,7 +236,35 @@ def draw(dash: dict, items, ctx: Context, levels=GRAY4) -> Image.Image:
         page.paste(c, (x, y))
     if style.get("dividers"):
         _dividers(page, items)
+    if side and any(side):
+        side_hints(page, dash.get("orientation", "landscape"), side)
     return page.img
+
+
+SIDE_GLYPHS = {"previous": ("chevron-left", "chevron-up"), "next": ("chevron-right", "chevron-down"),
+               "review": ("chevron-right", "chevron-down"), "hide": ("eye-off-outline", "eye-off-outline")}
+
+
+def side_hints(page: Canvas, orientation: str, side) -> None:
+    """Small icons by the X4's side buttons saying what each does on this screen. The
+    buttons sit on the top edge (landscape), the bottom (landscape, flipped) or the right
+    or left edge (portrait); the "left" one is the one nearer the top or left as held."""
+    W, H = page.w, page.h
+    size, gap = 21, 40
+    r = size / 2 + 3
+    portrait = orientation.startswith("portrait")
+    if portrait:
+        x = W - r - 1 if orientation == "portrait" else r + 1
+        spots = [(x, H / 2 - gap), (x, H / 2 + gap)]
+    else:
+        y = r if orientation == "landscape" else H - r
+        spots = [(W / 2 - gap, y), (W / 2 + gap, y)]
+    for action, (x, y) in zip(side, spots):
+        glyphs = SIDE_GLYPHS.get(action)
+        if not glyphs:
+            continue
+        page.rect((x - r, y - r, 2 * r, 2 * r), outline=None, fill=255, radius=int(r))
+        page.icon(glyphs[1] if portrait else glyphs[0], (x, y), size=size, anchor="mm")
 
 
 def _dividers(page: Canvas, items):
@@ -316,20 +333,23 @@ CACHE = DataCache()
 async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 0, preview: bool = False,
                  allow_gray: bool = True):
     """Returns (logical image snapped to panel tones, panel image, normalised page, page count, levels)."""
-    plugins.sync_plugins_cached()
-    ctx = make_context(cfg, http, state, page, dash, preview)
+    ctx = make_context(cfg, http, state, page, dash, preview, absolute=True)
     items = await fetch_all(dash, ctx)
     n = page_count(items)
     if n:
         ctx.page = page % n
+        if ctx.page != page:
+            items = await fetch_all(dash, ctx)
     levels = tone_levels(cfg, dash) if allow_gray else None
-    img = draw(dash, items, ctx, levels)
+    lead = next((w for _, _, w, e in items if w is not None and e is not None and e.data is not None
+                 and w.page_count(e.data)), None) or next((w for _, _, w, _ in items if w is not None), None)
+    img = draw(dash, items, ctx, levels, side=tuple(lead.side) if lead is not None and lead.side else ())
     return snap(img, levels), to_device(img, dash.get("orientation", "landscape"), levels), ctx.page, n, levels
 
 
 async def warm(cfg: Config, http: Http, state: State) -> None:
     """Refresh every widget's data in the background so device requests are fast."""
-    used = set(cfg.slot_ids()) | {r.get("dashboard") for r in cfg.settings.get("schedule") or []}
+    used = set(cfg.slot_ids()) | set(cfg.timeline_dashboards())
     for did in [d for d in used if d]:
         dash = cfg.get_dashboard(did)
         if not dash:

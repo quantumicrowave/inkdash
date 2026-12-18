@@ -4,11 +4,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
-import hashlib
 import io
 import logging
 import os
-import random
 import re
 import secrets as pysecrets
 import time
@@ -24,21 +22,21 @@ from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import art as artlib
-from . import firmware, plugins, render, sources, sync
-from .config import CONFIG_DIR, PLUGIN_DIR, slugify
-from .config import (ART_DIR, DASH_DIR, DAYS, DEFAULT_SIDE, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
-                     dump_yaml,
-                     validate_dashboard)
+from . import firmware, plugins, render, schedule, sources, sync
+from .config import (ART_DIR, CONFIG_DIR, DASH_DIR, ENV_SECRETS, FIRMWARE_DIR, SLOTS, Config, ConfigError,
+                     dump_yaml, slugify, validate_dashboard)
 from .store import Http, State
+from .widgets import readwise as rw
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+
 class _Ring(logging.Handler):
     """The last log lines, for the web UI's Logs window."""
-    def __init__(self, n=800):
+    def __init__(self, n=2000):
         super().__init__()
         self.lines: list[str] = []
         self.n = n
@@ -69,13 +67,12 @@ async def _background():
     while True:
         try:
             cfg.reload()
-            plugins.sync_plugins_cached(0)
             await render.warm(cfg, http, state)
             if cfg._sig != last_sig:
                 last_sig = cfg._sig
                 sync.mark_dirty()
-            # an X4 that syncs (1.7+) finds its frames ready: rebuild after changes, a little
-            # before it is due back, and every 10 minutes otherwise
+            # the X4 finds its frames ready: rebuilt after changes, shortly before each sync
+            # time, and every 10 minutes otherwise
             if state("sync").get("active"):
                 soon = 0 < (state("device").get("next_wake") or 0) - time.time() < 150
                 if sync.due(600) or (soon and sync.due(120)):
@@ -95,7 +92,6 @@ async def lifespan(app):
     http = Http()
     state = State()
     plugins.load_builtins()
-    plugins.sync_plugins_cached(0)
     task = asyncio.create_task(_background())
     log.info("inkdash %s ready; %d widgets, %d dashboards", VERSION, len(plugins.REGISTRY), len(cfg.dashboards))
     yield
@@ -168,122 +164,18 @@ async def healthz():
     return {"ok": True}
 
 
-# ---------------------------------------------------------------------- scheduling
-def _parse_hhmm(s: str) -> int:
-    h, m = str(s).strip().split(":")
-    return int(h) * 60 + int(m)
-
-
-def _in_range(now: datetime, a: int, b: int) -> bool:
-    m = now.hour * 60 + now.minute
-    return (a <= m < b) if a < b else (m >= a or m < b)
-
-
-def _quiet_until(now: datetime, spec: str | None) -> datetime | None:
-    if not spec:
-        return None
-    try:
-        a, b = (_parse_hhmm(p) for p in spec.split("-"))
-    except Exception:
-        return None
-    if not _in_range(now, a, b):
-        return None
-    end = now.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
-    if end <= now:
-        end += timedelta(days=1)
-    return end
-
-
-def scheduled_dashboard(now: datetime) -> str | None:
-    """First schedule rule matching now (day + time window), if any."""
-    for r in cfg.settings.get("schedule") or []:
-        days = r.get("days") or list(DAYS)
-        try:
-            a, b = _parse_hhmm(r["from"]), _parse_hhmm(r["to"])
-        except Exception:
-            continue
-        # a window that crosses midnight belongs to the day it started on
-        day = now if not (a > b and now.hour * 60 + now.minute < b) else now - timedelta(days=1)
-        if DAYS[day.weekday()] in days and _in_range(now, a, b) and cfg.visible(r.get("dashboard")):
-            return r["dashboard"]
-    return None
-
-
-def _next_wake(now: datetime, minutes: int, quiet: str | None) -> int:
-    minutes = max(1, int(minutes))
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    elapsed = (now - midnight).total_seconds()
-    nxt = midnight + timedelta(seconds=(elapsed // (minutes * 60) + 1) * minutes * 60 + 20)
-    # wake at the start of the next schedule rule too, so a schedule switch is on time
-    for r in cfg.settings.get("schedule") or []:
-        try:
-            a = _parse_hhmm(r["from"])
-        except Exception:
-            continue
-        start = midnight + timedelta(minutes=a, seconds=20)
-        if start <= now:
-            start += timedelta(days=1)
-        nxt = min(nxt, start)
-    q = _quiet_until(nxt, quiet)
-    if q:
-        nxt = q + timedelta(seconds=20)
-    return max(60, int((nxt - now).total_seconds()))
-
-
-def side_action(did: str | None, delta: int) -> str:
-    d = cfg.dashboards.get(did or "") or {}
-    sb = DEFAULT_SIDE | (d.get("side_buttons") or {})
-    return sb["left"] if delta < 0 else sb["right"]
-
-
-def resolve(slot: int, delta: int, wake: str, now: datetime) -> tuple[str | None, int, int]:
-    """Which dashboard the X4 shows: (dashboard id, slot reported back, item offset).
-
-    A button press shows that button's dashboard and holds it for
-    manual_hold_minutes. The X4 reports side-button presses as a page delta
-    (-1 / +1); what they do (previous, next, random, first) is set per dashboard.
-    Timed wakes after the hold follow the schedule, and every dashboard goes
-    back to its automatic selection (offset 0)."""
-    slots = cfg.slot_ids()
-    dev = state("device")
-    nav = dev.setdefault("nav", {})
-    hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
-    if wake == "button":
-        dev["manual_until"] = time.time() + hold
-        dev["manual_slot"] = slot
-        did = slots[slot] if 0 <= slot < SLOTS else dev.get("dashboard") if slot == SLOTS else None
-        dev["manual_dashboard"] = did
-        if did and delta:
-            action = side_action(did, delta)
-            cur = int(nav.get(did, 0))
-            # the X4 sends side presses made while a download ran as one delta (e.g. +3)
-            nav[did] = {"previous": cur - abs(delta), "next": cur + abs(delta),
-                        "random": random.randint(1, 10 ** 6), "first": 0}.get(action, cur)
-        return did, slot, int(nav.get(did or "", 0))
-    if time.time() < dev.get("manual_until", 0):
-        s = int(dev.get("manual_slot", slot))
-        did = slots[s] if 0 <= s < SLOTS else dev.get("manual_dashboard")
-        return did, s, int(nav.get(did or "", 0))
-    dev["nav"] = {}
-    sched = scheduled_dashboard(now)
-    if sched:
-        s = slots.index(sched) if sched in slots else SLOTS
-        return sched, s, 0
-    if 0 <= slot < SLOTS and slots[slot]:
-        return slots[slot], slot, 0
-    first = next((i for i, d in enumerate(slots) if d), None)
-    return (slots[first], first, 0) if first is not None else (None, slot, 0)
+def _now() -> datetime:
+    return render.make_context(cfg, http, state).now
 
 
 # ---------------------------------------------------------------------- device API
-def _record_telemetry(request: Request, q: dict, slot: int, page: int, did: str | None, now: datetime):
+def _record_telemetry(request: Request, q: dict, now: datetime):
     dev = state("device")
     for k in ("bat", "mv", "rssi"):
         if q.get(k, "").lstrip("-").isdigit():
             dev[{"bat": "battery"}.get(k, k)] = int(q[k])
-    dev.update({"fw": q.get("fw", "?"), "wake": q.get("wake", "?"), "slot": slot, "page": page, "dashboard": did,
-                "ip": request.client.host if request.client else "?", "last_seen": time.time(),
-                "last_seen_local": now.strftime("%a %H:%M")})
+    dev.update({"fw": q.get("fw", "?"), "ip": request.client.host if request.client else "?",
+                "last_seen": time.time(), "last_seen_local": now.strftime("%a %H:%M")})
     # SD card: inkdash's frames / the whole card, in MB ("12/30436")
     sd = q.get("sd", "")
     if "/" in sd and all(x.isdigit() for x in sd.split("/", 1)):
@@ -296,66 +188,6 @@ def _record_telemetry(request: Request, q: dict, slot: int, page: int, did: str 
     dev.save()
 
 
-def _slot_names() -> str:
-    names = []
-    for did in cfg.slot_ids():
-        d = cfg.dashboards.get(did) if did else None
-        names.append(quote((d or {}).get("name") or did or "", safe=""))
-    return "|".join(names)
-
-
-@app.get("/api/device/frame")
-async def device_frame(request: Request, slot: int = 0, page: int = 0, wake: str = "timer", fmt: str = "bw"):
-    cfg.reload()
-    now = render.make_context(cfg, http, state).now
-    did, slot_out, page = resolve(slot, page, wake, now)
-    dash = cfg.get_dashboard(did)
-    _record_telemetry(request, dict(request.query_params), slot_out, page, did, now)
-
-    minutes = int((dash or {}).get("refresh_minutes") or cfg.device.get("refresh_minutes", 30))
-    quiet = cfg.device.get("quiet_hours")
-    headers = {
-        "X-Sleep": str(_next_wake(now, minutes, quiet)),
-        "X-Slot": str(slot_out),
-        "X-Slot-Count": str(SLOTS),
-        "X-Slot-Names": _slot_names(),
-        "X-Orientation": cfg.orientation,
-        "X-UI-URL": state("server").get("ui_url", ""),
-        # seconds without a press before a quickly-shown black-and-white frame turns 4-gray (0: always gray)
-        "X-Gray-Delay": str(int(cfg.device.get("quick_browse_seconds", 3) or 0)),
-        "Cache-Control": "no-store",
-    }
-    fw = firmware.local_info()
-    if fw:
-        headers["X-Firmware"] = fw["version"]
-    if dash and dash.get("refresh") in ("full", "half", "fast"):
-        headers["X-Refresh"] = dash["refresh"]
-    if dash is None:
-        dash = _empty_dashboard(slot_out)
-
-    inm = request.headers.get("if-none-match")
-    if wake == "timer" and _quiet_until(now, quiet) and inm:
-        headers["X-Page"] = "0"
-        return Response(status_code=304, headers=headers)
-
-    _, panel, _, _, levels = await render.render(cfg, http, state, dash, page, allow_gray=fmt in ("gray4", "gray4q"))
-    data = render.pack(panel, levels)
-    if levels and fmt == "gray4q":  # firmware 1.6+: a dithered 1-bit plane for quick browsing
-        data += render.quick_plane(panel, levels)
-    etag = hashlib.sha1(data).hexdigest()[:20]
-    # X-Page 0: the X4 counts side-button presses from zero again (they are deltas)
-    headers |= {"ETag": etag, "X-Page": "0", "X-Format": "gray4" if levels else "bw"}
-    if inm and inm.strip('"') == etag:
-        return Response(status_code=304, headers=headers)
-    return Response(content=data, media_type="application/octet-stream", headers=headers)
-
-
-def _empty_dashboard(slot: int) -> dict:
-    return {"name": "Empty", "orientation": cfg.orientation, "grid": [1, 1], "widgets": [{
-        "type": "text", "options": {"text": f"No dashboard on button {slot + 1}.\nPick one on the Dashboards tab.",
-                                    "align": "center", "max_size": 28}}]}
-
-
 @app.get("/api/device/firmware")
 async def device_firmware():
     f = FIRMWARE_DIR / "firmware.bin"
@@ -364,17 +196,61 @@ async def device_firmware():
     return FileResponse(f, media_type="application/octet-stream")
 
 
+def _hide_from_device(keys: list[str], manifest: dict) -> int:
+    """Highlights hidden with a side button on the X4 (it sends their frame keys)."""
+    st = state("highlights")
+    hid = st.setdefault("hidden", {})
+    n = 0
+    for d in manifest.get("dashboards") or []:
+        for key, hl_id in zip((d or {}).get("keys") or [], (d or {}).get("ids") or []):
+            if key in keys and hl_id and hl_id not in hid:
+                hid[hl_id] = {"at": time.time(), "from": "X4", "dashboard": d["id"]}
+                n += 1
+    if n:
+        st.save()
+        sync.mark_dirty()
+        render.CACHE.entries.clear()
+        log.info("hid %d highlight%s from the X4", n, "s" if n != 1 else "")
+    return n
+
+
+async def _review_done() -> None:
+    """Every Daily Review highlight was looked at on the X4: mark the review done in Readwise."""
+    st = state("highlights")
+    today = _now().date().isoformat()
+    if st.get("review_done") == today:
+        return
+    token = cfg.secret("readwise_token")
+    if not token:
+        return
+    try:
+        await http.json("https://readwise.io/api/v2/review/complete/", method="POST",
+                        headers={"Authorization": f"Token {token}"})
+        st["review_done"] = today
+        st.save()
+        log.info("Daily Review marked done in Readwise (finished on the X4)")
+    except Exception as e:
+        log.warning("couldn't mark the Daily Review done in Readwise: %s", e)
+
+
 @app.get("/api/device/manifest", response_class=PlainTextResponse)
 async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago: int = 10 ** 9,
-                          wake: str = "timer"):
-    """What the X4 (1.7+) should have, and what to show now. `chosen`/`item`/`ago`: the
-    dashboard and item picked on the X4 itself (offline) and how many seconds ago."""
+                          hidden: str = "", review_done: int = 0):
+    """What the X4 should have and the plan until its next sync. `chosen`/`item`/`ago`: the
+    dashboard and item picked on the X4 and how many seconds ago; `hidden`: frame keys of
+    highlights hidden with a side button; `review_done`: the Daily Review was finished."""
     cfg.reload()
-    now = render.make_context(cfg, http, state).now
+    now = _now()
     st = state("sync")
     if not st.get("active"):
         st["active"] = True
         st.save()
+    old = st.get("manifest") or {}
+    keys = [k for k in hidden.split(",") if re.fullmatch(r"[0-9a-f]{16}", k)]
+    if keys and old:
+        _hide_from_device(keys, old)
+    if review_done:
+        await _review_done()
     # Never keep the X4 waiting long (it gives up after 30 s): a first build of hundreds
     # of frames runs in the background and the X4 is told to come back.
     manifest = await sync.ready(cfg, http, state, wait=15)
@@ -382,92 +258,71 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
         p = sync.progress
         return PlainTextResponse(f"building={p['done']}/{p['total']}\n", status_code=503,
                                  headers={"Retry-After": "10"})
-    dashes = manifest.get("dashboards") or []
-    valid = [d for d in dashes if d and d["keys"]]
-    by_id = {d["id"]: d for d in valid}
-
-    dev = state("device")
+    _record_telemetry(request, dict(request.query_params), now)
     hold = int(cfg.device.get("manual_hold_minutes", 30)) * 60
-    show = None
-    if 0 <= chosen < len(dashes) and dashes[chosen] and ago < hold:
-        show = (chosen, min(max(0, item), len(dashes[chosen]["keys"]) - 1))  # your choice, for the hold
-        dev["manual_until"] = time.time() - ago + hold
-    else:
-        sched = scheduled_dashboard(now)
-        if sched in by_id:
-            show = (by_id[sched]["n"], by_id[sched]["current"])
-        elif 0 <= chosen < len(dashes) and dashes[chosen]:
-            show = (chosen, dashes[chosen]["current"])
-        elif valid:
-            show = (valid[0]["n"], valid[0]["current"])
-    show = show or (0, 0)
-    shown = dashes[show[0]] if show[0] < len(dashes) else None
-    _record_telemetry(request, dict(request.query_params), show[0], show[1], shown["id"] if shown else None, now)
-    minutes = int((shown or {}).get("minutes") or cfg.device.get("refresh_minutes", 30))
-    fw = firmware.local_info()
-    extra = {"now": int(time.time()), "sleep": _next_wake(now, minutes, cfg.device.get("quiet_hours")),
-             "orientation": cfg.orientation, "gray": int(cfg.device.get("quick_browse_seconds", 3) or 0),
-             "ui": state("server").get("ui_url", ""), "firmware": (fw or {}).get("version", ""),
-             "colors": cfg.device.get("colors", 4)}
-    # 1.8+: the X4 moves through the plan below on its own, without WiFi, and connects
-    # again at `sync`
-    sync_at, plan = _offline_plan(now, manifest)
-    extra |= {"sync": sync_at, "every": sync.sync_hours(cfg) * 3600, "hold": hold}
     dev = state("device")
-    old_fw = str(request.query_params.get("fw", "")).startswith("1.7")
-    dev["next_wake"] = time.time() + extra["sleep"] if old_fw else sync_at
+    if 0 <= chosen and ago < hold:
+        dev["manual_until"] = time.time() - ago + hold
+        dev["manual_dashboard"] = (manifest["dashboards"][chosen] or {}).get("id") \
+            if chosen < len(manifest["dashboards"]) else None
+    nxt = schedule.next_sync(cfg, now)
+    dev["next_wake"] = nxt.timestamp()
     dev.save()
-    return sync.manifest_text(manifest, show, extra) + "".join(f"{line}\n" for line in plan)
+    fw = firmware.local_info()
+    extra = {"now": int(time.time()), "sync": int(nxt.timestamp()), "hold": hold,
+             "orientation": cfg.orientation, "ui": state("server").get("ui_url", ""),
+             "firmware": (fw or {}).get("version", ""), "colors": cfg.device.get("colors", 4)}
+    return _manifest_text(manifest, extra, plan_lines(now, manifest))
 
 
-def _offline_plan(now: datetime, manifest: dict) -> tuple[int, list[str]]:
-    """When the X4 should sync next, and what it needs until then: `c n epoch item` (a
-    dashboard's current item from then on), `s epoch n` (the schedule's dashboard from then
-    on, -1 for none) and `q from to` (quiet hours: no wakes)."""
-    hours = sync.sync_hours(cfg)
-    end = now + timedelta(hours=sync.horizon_hours(cfg))
-    quiet = cfg.device.get("quiet_hours")
-    lines: list[str] = []
+def _manifest_text(manifest: dict, extra: dict, plan: list[str]) -> str:
+    """What the X4 reads: key=value lines; per dashboard a `d` line (number, items, current
+    item, side buttons, refresh mode, name), its `i` lines (item -> frame key), `e` (the
+    screen after the last Daily Review highlight) and `v` lines (frames drawn ahead); then
+    the plan (`w`, `c`). Names are %-escaped (no spaces in a field)."""
+    lines = [f"{k}={v}" for k, v in extra.items()]
+    for d in manifest.get("dashboards") or []:
+        if not d or not d["keys"]:
+            continue
+        left, right = (d.get("side") or ["", ""])[:2]
+        lines.append(f"d {d['n']} {len(d['keys'])} {d['current']} {left or '-'} {right or '-'} "
+                     f"{d['refresh'] or '-'} {quote(d['name'], safe='')}")
+        lines += [f"i {d['n']} {k} {key}" for k, key in enumerate(d["keys"])]
+        if d.get("done"):
+            lines.append(f"e {d['n']} {d['done']}")
+        lines += [f"v {d['n']} {k} {t} {key}" for k, t, key in d.get("variants") or []]
+    return "\n".join(lines + plan) + "\n"
+
+
+def plan_lines(now: datetime, manifest: dict) -> list[str]:
+    """What the timeline shows until the plan runs out: `w epoch n` (from then on the X4
+    shows dashboard n, -1: leave the screen as it is) and `c n epoch item` (dashboard n's
+    current item from then on: what a front button shows, and what the timeline shows)."""
     dashes = [d for d in manifest.get("dashboards") or [] if d and d["keys"]]
-    by_id = {d["id"]: d["n"] for d in dashes}
-    built = int(manifest.get("built") or now.timestamp())
-    for d in dashes:
-        lines.append(f"c {d['n']} {built} {d['current']}")
-        lines += [f"c {d['n']} {t} {k}" for t, k in d.get("timeline") or []]
-    # the schedule, sampled every 5 minutes (rules start and end on the minute)
-    t, last = now, None
-    while t < end:
-        n = by_id.get(scheduled_dashboard(t) or "", -1)
-        if n != last:
-            lines.append(f"s {int(t.timestamp())} {n}")
-            last = n
-        t = (t + timedelta(minutes=5)).replace(second=0, microsecond=0)
-        t -= timedelta(minutes=t.minute % 5)
-    # quiet hours
-    t = now
-    while t < end:
-        q = _quiet_until(t, quiet)
-        if q:
-            lines.append(f"q {int(t.timestamp())} {int(q.timestamp())}")
-            t = q
-        t += timedelta(minutes=10)
-    nxt = now + timedelta(hours=hours)
-    # a new day changes dates, "yesterday" and the forecast: sync just after midnight
-    midnight = (now + timedelta(days=1)).replace(hour=0, minute=1, second=0, microsecond=0)
-    if midnight < nxt and any(_has_dated(d["id"]) for d in dashes):
-        nxt = midnight
-    q = _quiet_until(nxt, quiet)
-    if q:
-        nxt = q + timedelta(seconds=20)
-    return int(nxt.timestamp()), lines
-
-
-def _has_dated(did: str) -> bool:
-    try:
-        dash = cfg.get_dashboard(did)
-    except Exception:
-        return False
-    return any(w.get("type") in sync.DATED for w in (dash or {}).get("widgets") or [])
+    by_id = {d["id"]: d for d in dashes}
+    bl = schedule.blocks(cfg)
+    cur = {d["n"]: d["current"] for d in dashes}
+    # where each rotating dashboard got to on its most recent turn (up to two days back)
+    for t in schedule.changes(cfg, now - timedelta(hours=48), now) + [now]:
+        tr = schedule.turn_at(cfg, t, bl)
+        if tr and tr.dashboard in by_id:
+            d = by_id[tr.dashboard]
+            cur[d["n"]] = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
+    lines = [f"c {n} {int(now.timestamp())} {k}" for n, k in cur.items()]
+    last_w = None
+    for t in [now] + schedule.changes(cfg, now, schedule.horizon(cfg, now)):
+        tr = schedule.turn_at(cfg, t, bl)
+        d = by_id.get(tr.dashboard) if tr else None
+        n = d["n"] if d else -1
+        if n != last_w:
+            lines.append(f"w {int(t.timestamp())} {n}")
+            last_w = n
+        if d:
+            k = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
+            if k != cur[n]:
+                lines.append(f"c {n} {int(t.timestamp())} {k}")
+                cur[n] = k
+    return lines
 
 
 @app.get("/api/sync/summary")
@@ -484,8 +339,10 @@ async def sync_summary():
     for d in manifest.get("dashboards") or []:
         if not d:
             continue
-        keys |= set(d["keys"])
-        per.append({"n": d["n"], "id": d["id"], "screens": len(d["keys"]), "bytes": len(set(d["keys"])) * frame})
+        mine = set(d["keys"]) | {v[2] for v in d.get("variants") or []} | ({d["done"]} if d.get("done") else set())
+        keys |= mine
+        per.append({"n": d["n"], "id": d["id"], "screens": len(d["keys"]), "ahead": len(d.get("variants") or []),
+                    "bytes": len(mine) * frame})
     packed = sum(sync.frame_path(k).stat().st_size for k in keys if sync.frame_path(k).exists())
     return {"frames": len(keys), "bytes": len(keys) * frame, "download": packed, "dashboards": per,
             "built": manifest.get("built"), "synced": state("device").get("last_seen") if st.get("active") else None}
@@ -493,7 +350,7 @@ async def sync_summary():
 
 @app.get("/api/device/item/{key}")
 async def device_item(key: str):
-    """One frame of the manifest, zlib-compressed (the X4 inflates it onto its SD card)."""
+    """One frame, zlib-compressed (the X4 inflates it onto its SD card)."""
     if not re.fullmatch(r"[0-9a-f]{16}", key):
         raise HTTPException(400, "bad key")
     p = sync.frame_path(key)
@@ -512,9 +369,27 @@ async def device_settings_get():
     d = cfg.device
     fw = firmware.local_info()
     return _kv({"orientation": d.get("orientation"), "colors": d.get("colors", 4),
-                "refresh": d.get("refresh_minutes", 30), "sync": d.get("sync_hours", 3),
-                "quiet": d.get("quiet_hours") or "off",
+                "syncs": " ".join(d.get("sync_times") or []),
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
+
+
+@app.post("/api/device/settings")
+async def device_settings_set(request: Request):
+    """Settings changed in the X4's own menu: orientation and colours (form or query)."""
+    q = dict(request.query_params)
+    try:
+        q |= dict(await request.form())
+    except Exception:
+        pass
+    st = copy.deepcopy(cfg.settings)
+    d = st["device"]
+    if q.get("orientation") in ("landscape", "landscape_flipped", "portrait", "portrait_flipped"):
+        d["orientation"] = q["orientation"]
+    if q.get("colors") in ("2", "4"):
+        d["colors"] = int(q["colors"])
+    cfg.save_settings(st)
+    render.CACHE.entries.clear()
+    return await device_settings_get()
 
 
 @app.post("/api/device/battery-empty")
@@ -535,7 +410,7 @@ async def device_battery_empty(request: Request):
 
 @app.post("/api/device/log")
 async def device_log_upload(request: Request):
-    """The X4's own record of its recent wakes (kept on its SD card, sent with each sync)."""
+    """The X4's own record of its recent wakes (kept in its flash, sent with each sync)."""
     body = (await request.body())[-16000:].decode("utf-8", "replace")
     st = state("device_log")
     st["text"], st["at"] = body, time.time()
@@ -543,10 +418,9 @@ async def device_log_upload(request: Request):
     return PlainTextResponse("ok\n")
 
 
-@app.get("/api/device-log")
-async def device_log():
+def _device_log_text() -> str:
     st = state("device_log")
-    tz = render.make_context(cfg, http, state).now.tzinfo
+    tz = _now().tzinfo
     lines = []
     for line in (st.get("text") or "").splitlines():
         stamp, _, rest = line.partition(" ")
@@ -554,30 +428,18 @@ async def device_log():
             t = int(stamp)
             stamp = datetime.fromtimestamp(t, tz).strftime("%a %d %b %H:%M") if t > 1_600_000_000 else "(clock not set)"
         lines.append(f"{stamp}  {rest}")
-    return {"text": "\n".join(lines), "at": st.get("at")}
+    return "\n".join(lines)
 
 
-@app.post("/api/device/settings")
-async def device_settings_set(request: Request):
-    """Settings changed in the X4's own menu: orientation, colors, refresh (form or query)."""
-    q = dict(request.query_params)
-    try:
-        q |= dict(await request.form())
-    except Exception:
-        pass
-    st = copy.deepcopy(cfg.settings)
-    d = st["device"]
-    if q.get("orientation") in ("landscape", "landscape_flipped", "portrait", "portrait_flipped"):
-        d["orientation"] = q["orientation"]
-    if q.get("colors") in ("2", "4"):
-        d["colors"] = int(q["colors"])
-    if str(q.get("refresh", "")).isdigit():
-        d["refresh_minutes"] = max(5, min(1440, int(q["refresh"])))
-    if str(q.get("sync", "")).isdigit():
-        d["sync_hours"] = max(1, min(24, int(q["sync"])))
-    cfg.save_settings(st)
-    render.CACHE.entries.clear()
-    return await device_settings_get()
+@app.get("/api/device-log")
+async def device_log(download: bool = False):
+    if download:
+        return PlainTextResponse(_device_log_text() + "\n", headers=_attachment("inkdash-x4-log"))
+    return {"text": _device_log_text(), "at": state("device_log").get("at")}
+
+
+def _attachment(name: str) -> dict:
+    return {"Content-Disposition": f'attachment; filename="{name}-{time.strftime("%Y%m%d-%H%M")}.txt"'}
 
 
 @app.post("/api/device/update")
@@ -615,45 +477,49 @@ async def icon():
 @app.get("/api/status")
 async def status():
     cfg.reload()
-    plugins.sync_plugins_cached()
-    now = render.make_context(cfg, http, state).now
+    now = _now()
     dev = dict(state("device"))
     manual = dev.get("manual_until", 0) > time.time()
+    tr = schedule.turn_at(cfg, now)
     return {
         "version": VERSION,
         "config_error": cfg.error,
         "dashboard_errors": cfg.dash_errors,
-        "plugin_errors": plugins.PLUGIN_ERRORS,
         "device": dev,
         "slots": cfg.slot_ids(),
         "dashboards": [_dash_view(k, v) for k, v in cfg.dashboards.items()],
-        "now_showing": {"dashboard": dev.get("dashboard"), "manual": manual,
-                        "manual_until": dev.get("manual_until"), "scheduled": scheduled_dashboard(now)},
+        "now_showing": {"dashboard": dev.get("manual_dashboard") if manual else (tr.dashboard if tr else None),
+                        "manual": manual, "manual_until": dev.get("manual_until"), "timeline": bool(tr)},
+        "next_sync": schedule.next_sync(cfg, now).timestamp(),
         "firmware": firmware.local_info(),
         "orientation": cfg.orientation,
     }
 
 
+def _lead(d: dict):
+    for w in d.get("widgets") or []:
+        cls = plugins.REGISTRY.get(w.get("type"))
+        if cls is not None and (cls.side or cls.rotates or w.get("type") == "readwise_highlight"):
+            return cls(w.get("options") or {})
+    return None
+
+
 def _dash_view(did: str, d: dict) -> dict:
     raw = cfg.raw.get(did, {})
     tid = d.get("_template")
-    tpl = sources.templates(cfg.settings).get(tid) if tid else None
-    blocked = sources.blocked_by(d, cfg.settings)
-    names = {s["id"]: s["name"] for s in sources.all_sources(cfg.settings)}
+    tpl = sources.templates().get(tid) if tid else None
+    lead = _lead(d)
     return {"id": did, "name": d.get("name", did), "description": d.get("description", ""),
             "kind": "template" if tid else "personal", "template": tid,
-            "customized": bool(not tid or any(k in raw for k in ("variables", "name", "description", "side_buttons",
-                                                                    "refresh_minutes", "refresh"))),
-            "side_help": [w.side_buttons for w in (plugins.REGISTRY.get(x.get("type")) for x in d.get("widgets") or [])
-                          if w is not None and getattr(w, "side_buttons", "")],
-            "template_name": (tpl or {}).get("name"), "template_source": d.get("_template_source"),
+            "customized": bool(not tid or any(k in raw for k in ("variables", "name", "description"))),
+            "side_help": lead.side_help if lead is not None else "",
+            "side": list(lead.side) if lead is not None and lead.side else [],
+            "rotates": lead.rotates if lead is not None else None,
+            "template_name": (tpl or {}).get("name"),
             "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},
-            "sources": sources.dashboard_sources(d, cfg.settings),
-            "hidden_by": [names.get(x, x) for x in blocked],
+            "sources": sources.dashboard_sources(d),
             "mtime": raw.get("_mtime", 0),
             "orientation": d.get("orientation", cfg.orientation),
-            "side_buttons": DEFAULT_SIDE | (d.get("side_buttons") or {}),
-            "refresh_minutes": d.get("refresh_minutes"),
             "widgets": [w.get("type") for w in d.get("widgets") or []]}
 
 
@@ -679,6 +545,22 @@ async def put_settings(request: Request):
     cfg.save_settings(body)
     render.CACHE.entries.clear()
     return {"ok": True, "settings": cfg.settings}
+
+
+@app.get("/api/timeline/preview")
+async def timeline_preview(day: str = ""):
+    """What the timeline shows through one day, turn by turn (for the Schedule editor)."""
+    now = _now()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    out, last = [], None
+    for t in [start] + schedule.changes(cfg, start, start + timedelta(days=1) - timedelta(seconds=1)):
+        tr = schedule.turn_at(cfg, t)
+        cur = (tr.dashboard, tr.block) if tr else None
+        if cur != last or tr:
+            out.append({"at": t.strftime("%H:%M"), "dashboard": tr.dashboard if tr else None,
+                        "block": tr.block if tr else None})
+            last = cur
+    return {"turns": out, "syncs": cfg.device.get("sync_times") or []}
 
 
 @app.get("/api/timezones")
@@ -726,10 +608,10 @@ async def delete_dashboard(did: str):
 
 @app.patch("/api/dashboards/{did}")
 async def patch_dashboard(did: str, request: Request):
-    """Change a dashboard's top-level settings (name, side buttons, colours…) without the YAML editor."""
+    """Change a dashboard's name, description or template variables without the YAML editor."""
     body = await request.json()
     d = yaml.safe_load(cfg.dashboard_text(did)) or {}
-    for k in ("name", "description", "side_buttons", "refresh_minutes", "refresh", "variables"):
+    for k in ("name", "description", "variables"):
         if k in body:
             if body[k] in (None, ""):
                 d.pop(k, None)
@@ -745,13 +627,14 @@ async def new_dashboard(request: Request):
     {copy: id} duplicates a dashboard. Optional name and slot (0-3)."""
     body = await request.json()
     if body.get("template"):
-        tpls = sources.templates(cfg.settings)
         tid = body["template"]
-        if tid not in tpls:
+        if tid not in sources.templates():
             raise HTTPException(404, "no such template")
         data, base = {"template": tid}, tid
+        if body.get("variables"):
+            data["variables"] = body["variables"]
         if body.get("own"):  # a copy of the layout to change freely: yours from the start
-            d = sources.resolve_dashboard({"template": tid}, cfg.settings)
+            d = sources.resolve_dashboard(data, cfg.settings)
             data = {k: v for k, v in d.items() if not k.startswith("_") and k not in ("orientation",)}
     elif body.get("copy"):
         data = yaml.safe_load(cfg.dashboard_text(body["copy"])) or {}
@@ -779,76 +662,26 @@ async def new_dashboard(request: Request):
 # ---------------------------------------------------------------------- templates
 @app.get("/api/templates")
 async def list_templates():
-    out = []
-    used = {}
+    used: dict[str, list] = {}
     for did, d in cfg.dashboards.items():
         if d.get("_template"):
             used.setdefault(d["_template"], []).append(did)
-    for t in sources.templates(cfg.settings).values():
-        out.append({k: t[k] for k in ("id", "source", "origin", "name", "description", "variables")}
-                   | {"dashboards": used.get(t["id"], []), "enabled": sources.enabled(cfg.settings, t["source"])})
-    return out
+    return [{k: t[k] for k in ("id", "source", "name", "description", "variables")} | {"dashboards": used.get(t["id"], [])}
+            for t in sources.templates().values()]
 
 
 @app.get("/api/templates/{tid}", response_class=PlainTextResponse)
 async def template(tid: str, resolved: bool = False):
     """The template file; resolved=1 fills in the variables' defaults (for previews)."""
     if resolved:
-        t = sources.templates(cfg.settings).get(tid)
-        if not t:
+        if tid not in sources.templates():
             raise HTTPException(404, "no such template")
         d = sources.resolve_dashboard({"template": tid}, cfg.settings)
         return dump_yaml({k: v for k, v in d.items() if not k.startswith("_")})
-    text = sources.template_text(tid, cfg.settings)
+    text = sources.template_text(tid)
     if text is None:
         raise HTTPException(404, "no such template")
     return text
-
-
-@app.put("/api/templates/{tid}")
-async def put_template(tid: str, request: Request):
-    sources.save_user_template(tid, (await request.body()).decode("utf-8"), cfg.settings)
-    cfg.reload(force=True)
-    return {"ok": True, "id": tid}
-
-
-@app.post("/api/templates")
-async def template_from_dashboard(request: Request):
-    """{dashboard: id, source: id, name}: save a dashboard's layout as your own template."""
-    body = await request.json()
-    d = cfg.dashboards.get(body.get("dashboard") or "")
-    if not d:
-        raise HTTPException(404, "no such dashboard")
-    if not sources.get_source(cfg.settings, body.get("source") or ""):
-        raise HTTPException(400, "pick a data source for the template")
-    name = (body.get("name") or d.get("name") or "Template").strip()
-    data = {"name": name, "description": body.get("description", ""), "source": body["source"]}
-    data |= {k: v for k, v in d.items() if not k.startswith("_") and k not in ("id", "name", "description")}
-    tid, n = slugify(name), 2
-    while tid in sources.templates(cfg.settings):
-        tid, n = f"{slugify(name)}-{n}", n + 1
-    sources.save_user_template(tid, dump_yaml(data), cfg.settings)
-    cfg.reload(force=True)
-    return {"ok": True, "id": tid}
-
-
-@app.delete("/api/templates/{tid}")
-async def delete_template(tid: str):
-    t = sources.templates(cfg.settings).get(tid)
-    if not t or t["origin"] != "user":
-        raise HTTPException(400, "only your own templates can be deleted")
-    _detach_template(tid)
-    sources.delete_user_template(tid)
-    cfg.reload(force=True)
-    return {"ok": True}
-
-
-def _detach_template(tid: str) -> None:
-    """Dashboards following a template that goes away keep its layout as their own."""
-    for did, d in list(cfg.dashboards.items()):
-        if d.get("_template") == tid:
-            own = {k: v for k, v in d.items() if not k.startswith("_") and k != "id"}
-            cfg.save_dashboard(did, dump_yaml(own))
 
 
 # ---------------------------------------------------------------------- data sources
@@ -861,119 +694,92 @@ def _source_view(s: dict) -> dict:
         secrets_.append({"name": x["name"], "label": x.get("label", x["name"]), "help": x.get("help", ""),
                          "secret": is_secret, "set": bool(val), "value": "" if is_secret else val,
                          "from_env": bool(env)})
-    widgets_ = [w for w in plugins.describe() if sources.source_of_widget(w["name"], cfg.settings) == s["id"]]
-    tpls = [t for t in sources.templates(cfg.settings).values() if t["source"] == s["id"]]
     used: dict[str, list] = {}
     for did, d in cfg.dashboards.items():
         if d.get("_template"):
             used.setdefault(d["_template"], []).append(did)
-    hidden = [did for did, d in cfg.dashboards.items() if s["id"] in sources.blocked_by(d, cfg.settings)]
+    tpls = [t for t in sources.templates().values() if t["source"] == s["id"]]
     return {
-        "id": s["id"], "name": s["name"], "icon": s["icon"], "description": s["description"], "origin": s["origin"],
-        "enabled": sources.enabled(cfg.settings, s["id"]), "panel": s.get("panel"),
+        "id": s["id"], "name": s["name"], "icon": s["icon"], "description": s["description"], "panel": s.get("panel"),
         "fields": [f | {"value": sources.get_path(cfg.settings, f["key"])} for f in s["fields"]],
-        "secrets": secrets_, "widgets": widgets_, "hidden_dashboards": hidden,
-        "templates": [{"id": t["id"], "name": t["name"], "description": t["description"], "origin": t["origin"],
+        "secrets": secrets_,
+        "widgets": [w for w in plugins.describe() if w["name"] in s["widgets"]],
+        "templates": [{"id": t["id"], "name": t["name"], "description": t["description"],
                        "variables": t["variables"], "dashboards": used.get(t["id"], [])} for t in tpls],
     }
 
 
 @app.get("/api/sources")
 async def list_sources():
-    plugins.sync_plugins_cached()
-    free = [w for w in plugins.describe()
-            if w["origin"] != "builtin" and not sources.source_of_widget(w["name"], cfg.settings)]
-    core = [w for w in plugins.describe() if w["name"] in sources.CORE_WIDGETS or
-            (w["origin"] != "builtin" and not sources.source_of_widget(w["name"], cfg.settings))]
-    return {"sources": [_source_view(s) for s in sources.all_sources(cfg.settings)],
-            "unassigned_widgets": free, "core_widgets": core}
-
-
-@app.post("/api/sources")
-async def new_source(request: Request):
-    """Your own data source: {name}."""
-    body = await request.json()
-    name = str(body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "give the source a name")
-    st = copy.deepcopy(cfg.settings)
-    cs = st.setdefault("custom_sources", {})
-    sid, n = slugify(name).replace("-", "_"), 2
-    while sid in cs or sid in sources.SOURCES:
-        sid, n = f"{slugify(name).replace('-', '_')}_{n}", n + 1
-    cs[sid] = {"name": name, "description": "", "icon": "puzzle-outline", "keys": [], "widgets": []}
-    cfg.save_settings(st)
-    return {"ok": True, "id": sid}
+    core = [w for w in plugins.describe() if w["name"] in sources.CORE_WIDGETS]
+    return {"sources": [_source_view(s) for s in sources.all_sources()], "core_widgets": core}
 
 
 @app.put("/api/sources/{sid}")
 async def put_source(sid: str, request: Request):
-    s = sources.get_source(cfg.settings, sid)
+    s = sources.SOURCES.get(sid)
     if not s:
         raise HTTPException(404, "no such data source")
     body = await request.json()
     settings = copy.deepcopy(cfg.settings)
-    if "enabled" in body:
-        sources.set_path(settings, f"sources.{sid}.enabled", bool(body["enabled"]))
     allowed = {f["key"]: f for f in s["fields"]}
     for k, v in (body.get("fields") or {}).items():
         if k in allowed:
             if allowed[k].get("type") == "number" and v not in (None, ""):
                 v = float(v)
             sources.set_path(settings, k, v)
-    removed_keys = []
-    if s["origin"] == "custom":
-        c = settings["custom_sources"][sid]
-        for k in ("name", "description", "icon"):
-            if body.get(k) is not None:
-                c[k] = str(body[k]).strip() or c.get(k)
-        if body.get("keys") is not None:
-            keys = [str(k).strip().lower() for k in body["keys"] if str(k).strip()]
-            removed_keys = [k for k in c.get("keys") or [] if k not in keys]
-            c["keys"] = list(dict.fromkeys(keys))
-        if body.get("widgets") is not None:
-            c["widgets"] = [str(w) for w in body["widgets"]]
     cfg.save_settings(settings)
-    allowed_secrets = {x["name"] for x in sources.get_source(cfg.settings, sid)["secrets"]}
+    allowed_secrets = {x["name"] for x in s["secrets"]}
     upd = {k: (str(v) if v is not None else None) for k, v in (body.get("secrets") or {}).items()
            if k in allowed_secrets}
-    upd |= {k: "" for k in removed_keys}
     if upd:
         cfg.save_secrets(upd)
     render.CACHE.entries.clear()
     return {"ok": True}
 
 
-@app.delete("/api/sources/{sid}")
-async def delete_source(sid: str):
-    """Remove one of your own sources: its keys and templates go; dashboards made from
-    its templates keep their layout as your own."""
-    s = sources.get_source(cfg.settings, sid)
-    if not s or s["origin"] != "custom":
-        raise HTTPException(400, "only sources you made can be removed")
-    for t in [t for t in sources.templates(cfg.settings).values() if t["source"] == sid]:
-        _detach_template(t["id"])
-        sources.delete_user_template(t["id"])
-    st = copy.deepcopy(cfg.settings)
-    keys = st["custom_sources"].pop(sid, {}).get("keys") or []
-    st.get("sources", {}).pop(sid, None)
-    cfg.save_settings(st)
-    if keys:
-        cfg.save_secrets({k: "" for k in keys})
+# ---------------------------------------------------------------------- highlights
+@app.get("/api/highlights")
+async def highlights(dashboard: str = "", source: str = "", categories: str = "", max_words: int = -1):
+    """The highlights a Highlights dashboard goes through, in its order, with the hidden
+    ones marked: for the preview grid. Query values override the dashboard's settings
+    (so the grid follows the form before it is saved)."""
+    opts: dict = {"source": "favorites", "categories": [], "max_words": 0}
+    d = cfg.get_dashboard(dashboard) if dashboard else None
+    for w in (d or {}).get("widgets") or []:
+        if w.get("type") == "readwise_highlight":
+            opts |= w.get("options") or {}
+            break
+    if source:
+        opts["source"] = source
+    if categories or source:
+        opts["categories"] = [c for c in categories.split(",") if c]
+    if max_words >= 0:
+        opts["max_words"] = max_words
+    ctx = render.make_context(cfg, http, state, 0, d or {})
+    src, items = await rw.highlight_pool(ctx, opts, include_hidden=True)
+    hid = rw.hidden(state)
+    shown = [h for h in items if not h["hidden"]]
+    return {"source": src, "count": len(shown), "hidden_here": len(items) - len(shown), "hidden_total": len(hid),
+            "items": [{"id": h.get("id"), "text": h["text"], "title": h.get("title"), "author": h.get("author"),
+                       "category": h.get("category"), "words": rw.words(h["text"]), "hidden": h["hidden"]}
+                      for h in items]}
+
+
+@app.put("/api/highlights/{hid}")
+async def hide_highlight(hid: str, request: Request):
+    """{hidden: true|false}: hide a highlight from inkdash for good, or bring it back."""
+    body = await request.json()
+    st = state("highlights")
+    hidden = st.setdefault("hidden", {})
+    if body.get("hidden"):
+        hidden[hid] = {"at": time.time(), "from": "web"}
+    else:
+        hidden.pop(hid, None)
+    st.save()
+    sync.mark_dirty()
     render.CACHE.entries.clear()
-    return {"ok": True}
-
-
-@app.get("/api/ha/entities")
-async def ha_entities():
-    """Home Assistant entities for the entity pickers in dashboard settings."""
-    url, token = cfg.secret("home_assistant_url"), cfg.secret("home_assistant_token")
-    if not url or not token:
-        return {"entities": [], "error": "Add the Home Assistant URL and token on the Data sources tab."}
-    states = await http.json(url.rstrip("/") + "/api/states", headers={"Authorization": f"Bearer {token}"}, ttl=60)
-    return {"entities": sorted(({"id": x["entity_id"], "name": x.get("attributes", {}).get("friendly_name", ""),
-                                 "unit": x.get("attributes", {}).get("unit_of_measurement", "")}
-                                for x in states or []), key=lambda e: e["id"])}
+    return {"ok": True, "hidden_total": len(hidden)}
 
 
 @app.get("/api/icon/{name}.png")
@@ -1001,6 +807,8 @@ async def preview_draft(request: Request, page: int = 0, mode: str = "logical", 
         d = yaml.safe_load(text) or {}
         if not isinstance(d, dict):
             raise ConfigError("top level must be a mapping")
+        if d.get("template"):
+            d = sources.resolve_dashboard(d, cfg.settings)
         validate_dashboard(d, cfg.settings)
     except (ConfigError, yaml.YAMLError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
@@ -1023,23 +831,24 @@ async def _preview(d: dict, page: int, mode: str, scale: float):
         img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
     buf = io.BytesIO()
     img.save(buf, "PNG")
+    lead = _lead(d)
     return Response(buf.getvalue(), media_type="image/png",
                     headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
-                             "X-Side-Buttons": ",".join((DEFAULT_SIDE | (d.get("side_buttons") or {})).values()),
-                             "X-Side-Help": quote(" · ".join(dict.fromkeys(
-                                 w.side_buttons for w in (plugins.REGISTRY.get(x.get("type")) for x in d.get("widgets") or [])
-                                 if w is not None and getattr(w, "side_buttons", "")))),
+                             "X-Side": ",".join(lead.side) if lead is not None and lead.side else "",
+                             "X-Side-Help": quote(lead.side_help if lead is not None else ""),
                              "X-Boxes": ";".join(f"{w.get('type')},{x},{y},{bw},{bh}"
                                                  for w, (x, y, bw, bh) in render.layout(d))})
 
 
-# ---------------------------------------------------------------------- logs, about, plugins
+# ---------------------------------------------------------------------- logs, about
 @app.get("/api/logs", response_class=PlainTextResponse)
-async def logs(lines: int = 300, level: str = ""):
+async def logs(lines: int = 300, level: str = "", download: bool = False):
     out = LOG_RING.lines
     if level:
         out = [x for x in out if f" {level.upper()} " in x]
-    return "\n".join(out[-max(1, min(lines, 800)):])
+    if download:
+        return PlainTextResponse("\n".join(out) + "\n", headers=_attachment("inkdash-server-log"))
+    return "\n".join(out[-max(1, min(lines, 2000)):])
 
 
 @app.get("/api/about")
@@ -1052,69 +861,10 @@ async def about():
             "device_firmware": state("device").get("fw")}
 
 
-@app.get("/api/plugins")
-async def list_plugins():
-    plugins.sync_plugins_cached(0)
-    out = []
-    for p in sorted(PLUGIN_DIR.glob("*.py")):
-        if p.name.startswith("_"):
-            continue
-        out.append({"file": p.name, "widgets": [n for n, o in plugins._ORIGIN.items() if o == str(p)],
-                    "sources": [k for k, v in sources.SOURCES.items() if v.get("_file") == str(p)],
-                    "error": plugins.PLUGIN_ERRORS.get(str(p))})
-    return out
-
-
-@app.post("/api/plugins")
-async def upload_plugin(file: UploadFile = File(...), source: str = ""):
-    """A widget plugin (.py) from the browser. With ?source=<your source>, its widgets
-    are added to that source."""
-    name = Path(file.filename or "").name
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py", name):
-        raise HTTPException(400, "a plugin is a .py file named with letters, digits, - and _")
-    data = await file.read()
-    try:
-        compile(data, name, "exec")
-    except SyntaxError as e:
-        raise HTTPException(400, f"{name} line {e.lineno}: {e.msg}")
-    dest = PLUGIN_DIR / name
-    dest.write_bytes(data)
-    plugins.sync_plugins(PLUGIN_DIR)
-    widgets_ = [n for n, o in plugins._ORIGIN.items() if o == str(dest)]
-    err = plugins.PLUGIN_ERRORS.get(str(dest))
-    if source and not err and widgets_:
-        st = copy.deepcopy(cfg.settings)
-        c = (st.get("custom_sources") or {}).get(source)
-        if c is not None:
-            c["widgets"] = list(dict.fromkeys((c.get("widgets") or []) + widgets_))
-            cfg.save_settings(st)
-    log.info("plugin %s uploaded: widgets %s", name, ", ".join(widgets_) or "none")
-    return {"ok": not err, "file": name, "widgets": widgets_, "error": err}
-
-
-@app.delete("/api/plugins/{name}")
-async def delete_plugin(name: str):
-    p = PLUGIN_DIR / Path(name).name
-    if p.suffix != ".py" or not p.exists():
-        raise HTTPException(404, "no such plugin")
-    _backup_plugin(p)
-    p.unlink()
-    plugins.sync_plugins(PLUGIN_DIR)
-    return {"ok": True}
-
-
-def _backup_plugin(p: Path) -> None:
-    from .config import BACKUP_DIR
-
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    (BACKUP_DIR / f"{p.stem}-{time.strftime('%Y%m%d-%H%M%S')}.py").write_bytes(p.read_bytes())
-
-
 # ---------------------------------------------------------------------- widgets & secrets
 @app.get("/api/widgets")
 async def widgets():
-    plugins.sync_plugins_cached()
-    return {"widgets": plugins.describe(), "errors": plugins.PLUGIN_ERRORS}
+    return {"widgets": plugins.describe(), "errors": plugins.LOAD_ERRORS}
 
 
 @app.get("/api/secrets")

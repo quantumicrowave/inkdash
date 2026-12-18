@@ -1,4 +1,4 @@
-"""Readwise (highlights) and Readwise Books (books, sessions, stats): highlights, last book + recap, reading streak.
+"""Readwise (highlights) and Readwise Books (sessions, stats): highlights, the last reading session, the streak.
 
 Highlights are mirrored locally (/config/data/state/readwise.json) through the
 export API, incrementally, so a random or favourite highlight never needs a
@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from PIL import Image
 
-from ..plugins import Widget, register
+from ..plugins import Widget, midnights, register
 from . import bookwise
 
 API = "https://readwise.io/api"
@@ -117,50 +117,77 @@ def open_image(data: bytes | None):
         return None
 
 
-DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+SOURCES = {"review": "Daily Review", "favorites": "Favourites", "all": "All highlights"}
+CATEGORIES = {"books": "Books", "articles": "Articles", "tweets": "Tweets", "podcasts": "Podcasts",
+              "supplementals": "Supplementals"}
+SOURCE_LABELS = {"review": "Daily review", "favorites": "Favourite", "all": ""}
+MAX_POOL = 500
+SEED = "inkdash"  # the rotation's order is a fixed shuffle: no runs of one book
 
 
-def rule_matches(rule: dict, now: datetime) -> bool:
-    days = rule.get("days") or list(DAY_KEYS)
-    if DAY_KEYS[now.weekday()] not in days:
-        return False
-    if not rule.get("from") and not rule.get("to"):
-        return True
-    a = _hhmm(rule.get("from", "00:00"))
-    b = _hhmm(rule.get("to", "24:00"))
-    m = now.hour * 60 + now.minute
-    return (a <= m < b) if a < b else (m >= a or m < b)
+def words(text: str) -> int:
+    return len((text or "").split())
 
 
-def _hhmm(s: str) -> int:
-    h, m = str(s).split(":")
-    return int(h) * 60 + int(m)
+def hidden(state) -> dict:
+    """Highlights hidden from inkdash (on the X4 or in the web UI): id -> what it said."""
+    return state("highlights").get("hidden") or {}
 
 
-SOURCE_LABELS = {"review": "Daily review", "random": "From your library", "favorites": "Favourite",
-                 "recent": "Recently highlighted", "book": "From this book", "tag": "Tagged"}
+def hidden_version(state) -> str:
+    return hashlib.sha1(",".join(sorted(hidden(state))).encode()).hexdigest()[:10]
+
+
+async def highlight_pool(ctx, opts: dict, include_hidden: bool = False) -> tuple[str, list[dict]]:
+    """The highlights a Highlights dashboard goes through, in its order: (source, items).
+    The Daily Review keeps Readwise's order; the others are a fixed shuffle of everything
+    that passes the filters, so the rotation carries on through all of them."""
+    src = opts.get("source") or "favorites"
+    cats = [c for c in opts.get("categories") or [] if c in CATEGORIES]
+    max_w = int(opts.get("max_words") or 0)
+    hid = hidden(ctx.state)
+    if src == "review":
+        r = None
+        try:
+            r = await ctx.http.json(f"{API}/v2/review/", headers=_auth(ctx), ttl=3600)
+        except Exception as e:
+            if "404" not in str(e):
+                raise
+        items = [{"id": str(h.get("id") or ""), "text": h.get("text", ""), "note": h.get("note") or "",
+                  "title": h.get("title"), "author": h.get("author"), "cover": h.get("image_url"),
+                  "category": (h.get("source_type") or h.get("category") or "")}
+                 for h in (r or {}).get("highlights", []) if not is_heading(h) and h.get("text")]
+    else:
+        st = await sync_mirror(ctx)
+        items = [h for h in all_highlights(st) if h["text"]]
+        if src == "favorites":
+            items = [h for h in items if h["fav"]]
+        items.sort(key=lambda h: h["id"])
+        random.Random(SEED).shuffle(items)
+    if cats and src != "review":
+        items = [h for h in items if h.get("category") in cats]
+    if max_w:
+        items = [h for h in items if words(h["text"]) <= max_w]
+    for h in items:
+        h["hidden"] = h.get("id") in hid
+    if not include_hidden:
+        items = [h for h in items if not h["hidden"]]
+    return src, items[:MAX_POOL]
 
 
 @register
 class ReadwiseHighlight(Widget):
     name = "readwise_highlight"
-    side_buttons = "previous / next highlight"
-    title = "Readwise highlight"
-    description = ("One highlight at a time. It changes by itself every `rotate_minutes`; `rules` choose what to "
-                   "show when (e.g. the Daily Review in the morning, favourites at night, one book on weekends). "
-                   "The side buttons only nudge it one step forward or back; that offset resets when the device's "
-                   "button hold expires.")
+    title = "Readwise highlights"
+    description = ("One highlight at a time from your Daily Review, your favourites or everything, optionally only "
+                   "some kinds (books, articles…) and only those up to a length. The day timeline moves it on; "
+                   "on the X4 one side button hides a highlight for good (the Daily Review: previous / next, and "
+                   "past the last one the review is marked done in Readwise).")
     options = {
-        "source": {"default": "random", "help": "When no rule matches: review | random | favorites | recent | book | tag"},
-        "rules": {"default": [], "type": "list",
-                  "help": "First match wins: {days: [mon..sun], from: '07:00', to: '11:00', source: review, "
-                          "book: 'title part', tag: name}"},
-        "rotate_minutes": {"default": 60, "type": "int", "help": "How often the highlight changes on its own."},
-        "limit": {"default": 500, "type": "int", "help": "Most highlights to step through (and keep on the X4), up to 500."},
-        "book": {"default": "", "help": "For source=book: part of the book title."},
-        "tag": {"default": "", "help": "For source=tag: highlight tag name."},
-        "categories": {"default": [], "type": "list", "help": "Only these: books, articles, tweets, podcasts…"},
-        "max_chars": {"default": 700, "type": "int", "help": "Skip highlights longer than this."},
+        "source": {"default": "favorites", "help": "review | favorites | all"},
+        "categories": {"default": [], "type": "list", "help": "Only these kinds: books, articles, tweets, podcasts, "
+                                                              "supplementals (empty: all)."},
+        "max_words": {"default": 0, "type": "int", "help": "Skip highlights longer than this many words (0: any)."},
         "show_cover": {"default": True, "type": "bool"},
         "show_note": {"default": True, "type": "bool"},
         "show_source": {"default": True, "type": "bool", "help": "Small label saying where it came from."},
@@ -168,88 +195,39 @@ class ReadwiseHighlight(Widget):
     secrets = ["readwise_token"]
     ttl = 900
 
-    def _rule(self, ctx) -> dict:
-        for r in self.opts["rules"] or []:
-            if isinstance(r, dict) and rule_matches(r, ctx.now):
-                return {"source": r.get("source", self.opts["source"]), "book": r.get("book", self.opts["book"]),
-                        "tag": r.get("tag", self.opts["tag"])}
-        return {"source": self.opts["source"], "book": self.opts["book"], "tag": self.opts["tag"]}
-
-    def _bucket(self, ctx) -> int:
-        return int(ctx.now.timestamp() // (max(1, int(self.opts["rotate_minutes"])) * 60))
-
-    def _limit(self) -> int:
-        return max(1, min(500, int(self.opts["limit"] or 500)))
+    def __init__(self, opts=None):
+        super().__init__(opts)
+        review = self.opts["source"] == "review"
+        self.side = ("previous", "review") if review else ("hide", "next")
+        self.side_help = "previous / next highlight; past the last one the review is done" if review \
+            else "hide this highlight for good / next highlight"
+        self.rotates = "daily" if review else "continuous"
 
     def cache_key(self, ctx):
-        if ctx.absolute:  # the item doesn't depend on the hour, only which one is current does
-            return json.dumps([ctx.page, self._rule(ctx), ctx.now.date().isoformat(), self._bucket(ctx)])
-        return json.dumps([ctx.page, self._bucket(ctx), self._rule(ctx), ctx.now.date().isoformat()])
-
-    async def _pool(self, ctx, rule) -> tuple[str, list[dict]]:
-        src = rule["source"]
-        if src == "review":
-            try:
-                r = await ctx.http.json(f"{API}/v2/review/", headers=_auth(ctx), ttl=3600)
-                items = [{"text": h.get("text", ""), "note": h.get("note") or "", "title": h.get("title"),
-                          "author": h.get("author"), "cover": h.get("image_url")} for h in r.get("highlights", [])
-                         if not is_heading(h)]
-                if items:
-                    return src, items
-            except Exception as e:
-                if "404" not in str(e):
-                    raise
-            src = "random"
-        st = await sync_mirror(ctx)
-        pool = [h for h in all_highlights(st) if h["text"] and len(h["text"]) <= int(self.opts["max_chars"])]
-        if self.opts["categories"]:
-            pool = [h for h in pool if h.get("category") in self.opts["categories"]]
-        if src == "favorites":
-            pool = [h for h in pool if h["fav"]]
-        elif src == "book" and rule.get("book"):
-            needle = rule["book"].lower()
-            pool = [h for h in pool if needle in (h.get("title") or "").lower()]
-        elif src == "tag" and rule.get("tag"):
-            pool = [h for h in pool if rule["tag"] in h.get("tags", [])]
-        if src == "recent":
-            pool.sort(key=lambda h: h.get("at") or "", reverse=True)
-            return src, pool[:self._limit()]
-        pool.sort(key=lambda h: h["id"])
-        random.Random(ctx.now.date().isoformat() + src).shuffle(pool)
-        return src, pool[:self._limit()]
+        return json.dumps([ctx.page, ctx.now.date().isoformat() if self.opts["source"] == "review" else "",
+                           hidden_version(ctx.state)])
 
     async def fetch(self, ctx):
-        rule = self._rule(ctx)
-        src, items = await self._pool(ctx, rule)
+        src, items = await highlight_pool(ctx, self.opts)
         if not items:
-            return {"item": None, "source": src}
+            return {"item": None, "source": src, "count": 0}
         n = len(items)
-        if ctx.absolute:
-            # items in a stable order (so a saved frame stays valid); the rotation only
-            # moves which one is current
-            stable = sorted(range(n), key=lambda k: str(items[k].get("id") or items[k].get("text", "")))
-            pos = {orig: k for k, orig in enumerate(stable)}
-            current = 0 if src == "recent" else pos[self._bucket(ctx) % n]
-            sel = items[stable[ctx.page % n]]
-        else:
-            # recent: newest first, stepping back with the buttons; others rotate on their own
-            sel = items[(ctx.page if src == "recent" else self._bucket(ctx) + ctx.page) % n]
-            current = 0
+        sel = items[ctx.page % n]
         cover = await cover_bytes(ctx, sel.get("cover")) if self.opts["show_cover"] else None
-        return {"item": {k: sel.get(k) for k in ("text", "note", "title", "author")}, "cover": cover, "source": src,
-                "count": n, "current": current}
+        return {"item": {k: sel.get(k) for k in ("id", "text", "note", "title", "author")}, "cover": cover,
+                "source": src, "count": n}
 
     def page_count(self, data):
-        return data.get("count")
+        return data.get("count") or None
 
-    def current_item(self, data):
-        return int(data.get("current") or 0)
+    def item_id(self, data):
+        return str((data.get("item") or {}).get("id") or "")
 
     def draw(self, c, data, ctx):
         h = data.get("item")
         if not h:
-            msg = {"favorites": "No favourite highlights yet.", "review": "No Daily Review today."}
-            c.error("Readwise", msg.get(data["source"], "No highlights matched."))
+            msg = {"favorites": "No favourite highlights match.", "review": "No Daily Review today."}
+            c.error("Readwise", msg.get(data["source"], "No highlights match."))
             return
         img = open_image(data.get("cover"))
         big = c.h > 330 and img is not None
@@ -284,164 +262,26 @@ class ReadwiseHighlight(Widget):
             c.text((0, c.h - foot / 2 + 4), attrib, size=min(16, foot * 0.4), weight="medium", anchor="lm",
                    max_width=c.w - label_w - 8)
 
-
-@register
-class ReadwiseBook(Widget):
-    name = "readwise_book"
-    side_buttons = "previous / next book"
-    title = "Last book + recap"
-    description = ("The book you most recently read in Readwise Books: cover, progress, last session and a recap "
-                   "(the book's publisher summary, or your review). Side buttons go back through recent books.")
-    options = {
-        "recap": {"default": "summary", "help": "summary (publisher description) | review (yours, "
-                                                "falls back to summary)"},
-        "books": {"default": 5, "type": "int", "help": "How many recent books the side buttons step through."},
-    }
-    secrets = ["readwise_token"]
-    ttl = 1800
-
-    def cache_key(self, ctx):
-        return str(ctx.page)
-
-    async def _bookwise_books(self, ctx):
-        st = await bookwise.sync_sessions(ctx)
-        sessions = sorted(st.get("sessions", {}).values(), key=lambda s: s.get("started_at") or "", reverse=True)
-        last: dict[int, dict] = {}
-        for sess in sessions:
-            if sess.get("book_id") is not None:
-                last.setdefault(int(sess["book_id"]), sess)
-        order = list(last)[:30]
-        current = await bookwise.books_on_shelf(ctx, "currently_reading")
-        for b in current:  # on the shelf but no session yet
-            if int(b["id"]) not in last:
-                order.append(int(b["id"]))
-        books = await bookwise.books_by_ids(ctx, order)
-        out = []
-        for bid in order:
-            b = books.get(bid)
-            if not b or b.get("status") == "deleted":
-                continue
-            p = b.get("product") or {}
-            sess = last.get(bid) or {}
-            recap = p.get("summary") or ""
-            if self.opts["recap"] == "review" and b.get("review"):
-                recap = b["review"]
-            out.append({
-                "title": b.get("title") or p.get("title"), "author": b.get("author") or p.get("author"),
-                "recap": recap, "progress": b.get("progress"), "words": p.get("word_count"),
-                "cover": p.get("cover_thumbnail_url") or p.get("cover_url"), "kind": "books",
-                "when": sess.get("ended_at") or sess.get("started_at") or b.get("status_changed_at"),
-                "session_min": round((sess.get("total_time_seconds") or 0) / 60) or None,
-                "status": b.get("status"), "rating": b.get("rating"),
-            })
-        return out
-
-    async def fetch(self, ctx):
-        books = await self._bookwise_books(ctx)
-        books = books[:max(1, int(self.opts["books"] or 5))]
-        if not books:
-            return {"books": []}
-        i = ctx.page_index(len(books))
-        cover = await cover_bytes(ctx, books[i].get("cover"))
-        return {"books": books, "index": i, "cover": cover}
-
-    def page_count(self, data):
-        return len(data["books"]) or None
-
-    def draw(self, c, data, ctx):
-        if not data["books"]:
-            c.error("No books", "Read something in Readwise Books and it will show up here.")
-            return
-        b = data["books"][data["index"]]
-        img = open_image(data.get("cover"))
-        if c.w > c.h * 1.25:
-            self._wide(c, b, img, data["index"], ctx)
-            return
-        cover_w = min(c.w * 0.34, c.h * 0.42) if img else 0
-        cover_h = cover_w * 1.5
-        if img:
-            c.image(img, (0, 0, cover_w, cover_h), fit="contain", align="left")
-        x = cover_w + 16 if img else 0
-        tw = c.w - x
-        c.text((x, 0), _label(b, data["index"]).upper(), size=12, weight="bold")
-        c.text_box((x, 20, tw, cover_h * 0.45 if img else 70), b.get("title") or "Untitled", max_size=30,
-                          min_size=16, family="serif", weight="bold", line_spacing=1.15)
-        y = 20 + (cover_h * 0.45 if img else 70) + 4
-        if b.get("author"):
-            c.text((x, y), b["author"], size=16, max_width=tw)
-            y += 26
-        if b["kind"] == "books" and b.get("progress") is not None:
-            pct = b["progress"]
-            c.rect((x, y + 4, tw, 12), radius=6)
-            c.gray((x + 2, y + 6, max(2, (tw - 4) * pct), 8), 1.0, radius=4)
-            words = f" · {b['words']:,} words" if b.get("words") else ""
-            c.text((x, y + 24), f"{round(pct * 100)}% read{words}", size=13)
-            y += 44
-        elif b["kind"] == "readwise":
-            c.text((x, y), f"{b['count']} highlights", size=13)
-            y += 24
-        if b.get("when"):
-            c.text((x, y), "Last read " + _ago(b["when"], ctx.now), size=13)
-        top = max(cover_h, y + 20) + 14
-        if top >= c.h - 40:
-            return
-        c.hline(top - 7, 0, c.w, dotted=True)
-        c.text((0, top), "RECAP", size=12, weight="bold")
-        recap = b.get("recap") or "\n".join(f"“{t.strip()}”" for t in b.get("recap_items", []))
-        if not recap:
-            recap = "No summary available for this book."
-        c.text_box((0, top + 20, c.w, c.h - top - 20), recap, max_size=22, min_size=12, family="serif",
-                   line_spacing=1.3)
-
-
-    def _wide(self, c, b, img, index, ctx):
-        """Landscape: cover down the left, details and recap to its right."""
-        x = 0
-        if img:
-            cw = min(c.h / 1.5, c.w * 0.32)
-            _, _, w, _ = c.image(img, (0, 0, cw, c.h), fit="contain", align="left", valign="top")
-            x = w + 22
-        tw = c.w - x
-        c.text((x, 0), _label(b, index).upper(), size=12, weight="bold")
-        title_h = min(84, c.h * 0.24)
-        c.text_box((x, 18, tw, title_h), b.get("title") or "Untitled", max_size=32, min_size=16, family="serif",
-                   weight="bold", line_spacing=1.12)
-        y = 18 + title_h + 4
-        meta = []
-        if b.get("author"):
-            c.text((x, y), b["author"], size=17, max_width=tw)
-            y += 28
-        if b["kind"] == "books" and b.get("progress") is not None:
-            pct = b["progress"]
-            bar_w = tw * 0.55
-            c.rect((x, y + 3, bar_w, 12), radius=6)
-            c.gray((x + 2, y + 5, max(2, (bar_w - 4) * pct), 8), 1.0, radius=4)
-            c.text((x + bar_w + 10, y + 9), f"{round(pct * 100)}%", size=14, weight="bold", anchor="lm")
-            y += 24
-            if b.get("words"):
-                meta.append(f"{b['words']:,} words")
-        elif b["kind"] == "readwise":
-            meta.append(f"{b['count']} highlights")
-        if b.get("when"):
-            meta.append("last read " + _ago(b["when"], ctx.now)
-                        + (f" for {b['session_min']} min" if b.get("session_min") else ""))
-        if meta:
-            c.text((x, y), " · ".join(meta), size=13, max_width=tw)
-            y += 22
-        y += 10
-        c.hline(y, x, c.w, dotted=True)
-        y += 10
-        c.text((x, y), "RECAP", size=12, weight="bold")
-        recap = b.get("recap") or "\n".join(f"“{t.strip()}”" for t in b.get("recap_items", [])) \
-            or "No summary available for this book."
-        c.text_box((x, y + 20, tw, c.h - y - 20), recap, max_size=21, min_size=12, family="serif",
-                   line_spacing=1.3)
+    def draw_done(self, c, data, ctx):
+        """After the last Daily Review highlight: a quiet, finished page."""
+        n = int(data.get("count") or 0)
+        cx, cy = c.w / 2, c.h / 2
+        r = min(c.w, c.h) * 0.13
+        c.draw.ellipse((cx - r, cy - r * 1.9 - r, cx + r, cy - r * 1.9 + r), outline=0, width=3)
+        c.icon("check", (cx, cy - r * 1.9), size=r * 1.25, anchor="mm")
+        c.text((cx, cy - r * 0.35), "Review complete", size=min(46, c.w * 0.075), family="serif", anchor="mm")
+        line = f"{n} highlight{'s' if n != 1 else ''} · {ctx.now.strftime('%A %-d %B')}"
+        c.text((cx, cy + r * 0.45), line, size=16, anchor="mm", fill=85 if c.gray4 else 0)
+        c.hline(cy + r * 0.95, cx - 40, cx + 40)
+        c.text((cx, cy + r * 1.45), "Marked as done in Readwise.", size=15, anchor="mm",
+               fill=85 if c.gray4 else 0)
 
 
 @register
 class ReadingSession(Widget):
     name = "reading_session"
-    side_buttons = "earlier / later reading sessions"
+    side = ("previous", "next")
+    side_help = "earlier / later reading sessions"
     title = "Last reading session"
     description = ("Your most recent Readwise Books session: the book, when and how long you read, how far you got, "
                    "words and words per minute (how far you got times the book's word count: the edition's in "
@@ -461,6 +301,12 @@ class ReadingSession(Widget):
 
     def cache_key(self, ctx):
         return str(ctx.page)
+
+    def stamp(self, ctx):
+        return ctx.now.date().isoformat()  # "today 14:58" becomes "yesterday" at midnight
+
+    def changes(self, start, end):
+        return midnights(start, end)
 
     def page_count(self, data):
         return data.get("count") or None
@@ -617,34 +463,12 @@ def _when(iso: str | None, now: datetime) -> str:
     return f"{day} {dt.strftime('%H:%M')}"
 
 
-def _label(b: dict, index: int) -> str:
-    status = b.get("status")
-    if status == "finished":
-        return "Finished"
-    if status == "paused":
-        return "Paused"
-    if status == "currently_reading" or (index == 0 and status is None):
-        return "Reading now"
-    return "Recently read"
-
-
-def _ago(iso: str, now: datetime) -> str:
-    try:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    days = (now.date() - dt.astimezone(now.tzinfo).date()).days
-    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago"
-
-
-# ---------------------------------------------------------------- reading streak
-
 @register
 class ReadingStreak(Widget):
     name = "reading_streak"
     title = "Reading streak"
     description = ("Calendar of the last few weeks of reading (any day with a session is shaded, darker for more), "
-                   "your current streak and this year's book goal. From the Readwise Books API: words per day are estimated from each session's start "
+                   "your streak up to yesterday (today's reading can't break it yet) and this year's book goal. From the Readwise Books API: words per day are estimated from each session's start "
                    "and end position times the book's length; minutes and XP come straight from its stats. "
                    "The highlights metric counts Readwise highlights per day instead.")
     options = {
@@ -657,6 +481,12 @@ class ReadingStreak(Widget):
     }
     secrets = ["readwise_token"]
     ttl = 1800
+
+    def stamp(self, ctx):
+        return ctx.now.date().isoformat()  # the streak and "this week" move on at midnight
+
+    def changes(self, start, end):
+        return midnights(start, end)
 
     DEFAULT_THRESHOLDS = {"words": [1, 2000, 6000, 12000], "minutes": [1, 15, 35, 70],
                           "xp": [1, 4000, 12000, 25000], "sessions": [1, 2, 3, 5], "highlights": [1, 3, 8, 15]}
@@ -694,9 +524,8 @@ class ReadingStreak(Widget):
             lv = sum(1 for t in th if v >= t)
             return max(lv, 1) if active.get(day, 0) > 0 or v > 0 else 0
 
-        streak, d = 0, today
-        if not active.get(d.isoformat()):
-            d -= timedelta(1)
+        # up to yesterday: today's reading (usually before bed) can't break it yet
+        streak, d = 0, today - timedelta(1)
         while active.get(d.isoformat(), 0) > 0:
             streak += 1
             d -= timedelta(1)

@@ -1,0 +1,135 @@
+"""End-to-end checks of the server with canned API responses (no network).
+
+    python tests/test_core.py
+"""
+import os
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+CFG = tempfile.mkdtemp(prefix="inkdash-core-")
+os.environ["INKDASH_CONFIG"] = CFG
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# an old (1.8) configuration to migrate
+Path(CFG, "dashboards").mkdir(parents=True)
+Path(CFG, "settings.yaml").write_text("""device:
+  refresh_minutes: 30
+  sync_hours: 3
+  quiet_hours: "00:30-07:00"
+  timezone: Europe/Madrid
+slots: [weather, reading, highlights, art]
+schedule:
+  - {from: "07:00", to: "09:00", dashboard: review}
+sources: {readwise: {enabled: true}}
+""")
+for name, body in {"weather": "template: weather\n", "reading": "template: reading\n",
+                   "highlights": "template: highlights\nvariables: {limit: 500}\n", "art": "template: art\n",
+                   "review": "template: review\nname: Morning review\n", "home": "template: home\n",
+                   "mine": "name: Mine\ngrid: [1, 1]\nside_buttons: {left: random}\nwidgets: [{type: text}]\n"}.items():
+    Path(CFG, "dashboards", f"{name}.yaml").write_text(body)
+
+import render_samples  # noqa: E402,F401  (installs the canned API responses)
+from fastapi.testclient import TestClient  # noqa: E402
+
+from inkdash import app as A  # noqa: E402
+from inkdash import schedule  # noqa: E402
+
+ok = 0
+
+
+def check(cond, what):
+    global ok
+    assert cond, what
+    ok += 1
+
+
+with TestClient(A.app) as c:
+    A.cfg.save_secrets({"readwise_token": "x"})
+    # ---- migration
+    st = A.cfg.settings
+    check("schedule" not in st and "refresh_minutes" not in st["device"], "obsolete settings dropped")
+    check(st["timeline"] == [{"from": "07:00", "to": "09:00", "dashboards": ["review"], "every": 60}],
+          f"schedule rule became a block: {st['timeline']}")
+    check(not Path(CFG, "dashboards", "home.yaml").exists(), "Home Assistant dashboard removed")
+    rv = A.cfg.raw["review"]
+    check(rv.get("template") == "highlights" and rv.get("variables") == {"source": "review"}, f"review merged: {rv}")
+    check("side_buttons" not in A.cfg.raw["mine"], "side_buttons stripped")
+    check("limit" not in (A.cfg.raw["highlights"].get("variables") or {}), "old highlight variables dropped")
+
+    # ---- timeline maths
+    A.cfg.save_settings(A.cfg.settings | {"timeline": [
+        {"from": "07:00", "to": "09:00", "dashboards": ["review"], "every": 30},
+        {"from": "09:00", "to": "07:00", "dashboards": ["highlights", "art"], "every": 60}],
+        "device": A.cfg.device | {"sync_times": ["06:00", "12:00", "18:00"]}})
+    tz = A._now().tzinfo
+    day = datetime(2026, 12, 18, tzinfo=tz)
+    t = schedule.turn_at(A.cfg, day.replace(hour=7, minute=45))
+    check(t.dashboard == "review" and t.visit == 1, f"07:45 is the review's 2nd turn: {t}")
+    t1 = schedule.turn_at(A.cfg, day.replace(hour=10, minute=5))
+    t2 = schedule.turn_at(A.cfg, day.replace(hour=11, minute=5))
+    t3 = schedule.turn_at(A.cfg, day.replace(hour=12, minute=5))
+    check((t1.dashboard, t2.dashboard, t3.dashboard) == ("art", "highlights", "art"), "block 2 alternates hourly")
+    check(t3.day_visit == t1.day_visit + 1, "art moves on one item each time it comes round")
+    t_night = schedule.turn_at(A.cfg, day.replace(hour=3))
+    check(t_night is not None and t_night.block == 1, "the 09:00-07:00 block covers the night")
+    check(schedule.next_sync(A.cfg, day.replace(hour=12, minute=30)).hour == 18, "next sync 18:00")
+    check(schedule.next_sync(A.cfg, day.replace(hour=19)).hour == 6, "after 18:00 the next is 06:00")
+    ch = schedule.changes(A.cfg, day.replace(hour=6), day.replace(hour=10))
+    check([x.strftime("%H:%M") for x in ch] == ["07:00", "07:30", "08:00", "08:30", "09:00", "10:00"],
+          f"changes: {[x.strftime('%H:%M') for x in ch]}")
+
+    # ---- the manifest
+    H = {"Authorization": f"Bearer {A.cfg.secret('device_token')}"}
+    r = c.get("/api/device/manifest", params={"fw": "1.9.0", "bat": 80}, headers=H)
+    while r.status_code == 503:
+        time.sleep(1)
+        r = c.get("/api/device/manifest", params={"fw": "1.9.0", "bat": 80}, headers=H)
+    check(r.status_code == 200, r.text[:200])
+    lines = r.text.splitlines()
+    kv = dict(x.split("=", 1) for x in lines if "=" in x and not x[1:2] == " ")
+    check(int(kv["sync"]) > time.time(), "sync time in the future")
+    d_lines = [x.split() for x in lines if x.startswith("d ")]
+    by_name = {x[7]: x for x in d_lines}
+    check(by_name["Highlights"][4:6] == ["hide", "next"], f"highlights side: {by_name['Highlights']}")
+    check(by_name["Morning%20review"][4:6] == ["previous", "review"], "review side")
+    check(by_name["Weather"][4:6] == ["previous", "next"] and by_name["Weather"][2] == "2", "weather: 3 days, the canned forecast has 3 (one kept back for after midnight)")
+    review_n = by_name["Morning%20review"][1]
+    check(any(x.startswith(f"e {review_n} ") for x in lines), "review has its done screen")
+    weather_n = by_name["Weather"][1]
+    check(sum(1 for x in lines if x.startswith(f"v {weather_n} 0 ")) >= 3, "weather drawn ahead")
+    check(any(x.startswith("w ") for x in lines) and any(x.startswith("c ") for x in lines), "plan lines")
+    keys = {x.split()[3] for x in lines if x.startswith("i ")} | {x.split()[4] for x in lines if x.startswith("v ")}
+    for k in list(keys)[:3]:
+        check(c.get(f"/api/device/item/{k}", headers=H).status_code == 200, "frame downloadable")
+
+    # ---- hiding a highlight on the X4
+    hl_n = by_name["Highlights"][1]
+    hl_keys = [x.split()[3] for x in lines if x.startswith(f"i {hl_n} ")]
+    before = int(by_name["Highlights"][2])
+    r = c.get("/api/device/manifest", params={"fw": "1.9.0", "hidden": hl_keys[0]}, headers=H)
+    time.sleep(2)
+    r = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H)
+    after = int({x.split()[7]: x.split() for x in r.text.splitlines() if x.startswith("d ")}["Highlights"][2])
+    check(after == before - 1, f"hidden highlight left the rotation ({before} -> {after})")
+    g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
+    check(g["hidden_here"] == 1 and len(g["items"]) == before, "grid shows the hidden one, marked")
+    hid = next(x["id"] for x in g["items"] if x["hidden"])
+    c.put(f"/api/highlights/{hid}", json={"hidden": False})
+    g = c.get("/api/highlights", params={"dashboard": "highlights"}).json()
+    check(g["hidden_here"] == 0, "restored from the web UI")
+    g = c.get("/api/highlights", params={"dashboard": "highlights", "source": "all", "max_words": 8}).json()
+    check(g["count"] > 0 and all(x["words"] <= 8 for x in g["items"]), "length filter")
+
+    # ---- logs
+    check("attachment" in c.get("/api/logs", params={"download": 1}).headers.get("content-disposition", ""),
+          "server log downloads")
+    check("attachment" in c.get("/api/device-log", params={"download": 1}).headers.get("content-disposition", ""),
+          "X4 log downloads")
+    tl = c.get("/api/timeline/preview").json()
+    check(len(tl["turns"]) > 10, "timeline preview")
+
+print(f"core checks passed: {ok}")
