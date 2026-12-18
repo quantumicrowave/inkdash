@@ -86,7 +86,8 @@
   .x4 .rock button + button { border-left: 1px solid var(--x4-edge); }
   .x4 .rock button:hover { background: color-mix(in srgb, var(--x4-btn-ink) 12%, transparent); }
   .x4 .front .rock button:hover { background: transparent; }
-  .x4 .rock button.cur { background: var(--accent); color: var(--accent-ink); }
+  /* after :hover, so a tapped button stays green on phones (where hover sticks) */
+  .x4 .rock button.cur, .x4 .front .rock button.cur:hover { background: var(--accent); color: var(--accent-ink); }
   .x4 .side-rock { height: 11px; width: 120px; margin: 0 auto; }
   .x4 .side-rock button { flex: 1; line-height: 11px; }
   .x4 .mid { display: flex; align-items: stretch; gap: 14px; padding: 4px 14px 16px 18px; }
@@ -222,7 +223,28 @@
   #crop-wrap img { max-width: 100%; max-height: 58vh; }
   #crop-box { position: absolute; border: 2px solid #f5c542; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); pointer-events: none; }
   .slider { display: grid; grid-template-columns: 100px 1fr 46px; gap: 8px; align-items: center; margin: 6px 0; }
-  .days button { width: 34px; padding: 4px 0; }
+  /* highlights grid */
+  .hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
+  .hl { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+  .hl:hover { border-color: var(--muted); }
+  .hl q { font: 14px/1.45 Georgia, "Iowan Old Style", serif; quotes: none; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
+  .hl .help { margin: 0; }
+  .hl.hidden { opacity: .45; border-style: dashed; }
+  .hl.hidden q { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); }
+  /* day timeline */
+  .tl-block { display: grid; grid-template-columns: auto auto auto 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  @media (max-width: 760px) { .tl-block { grid-template-columns: 1fr 1fr; } }
+  .tl-block input[type=time] { width: 110px; }
+  .tl-block input[type=number] { width: 70px; }
+  .tl-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .tl-dashes .chip { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
+  .tl-dashes .chip button { border: none; background: none; padding: 0; color: var(--muted); }
+  .tl-bar { position: relative; height: 34px; border: 1px solid var(--line); border-radius: 8px; margin-top: 12px; overflow: hidden; background: var(--chip); }
+  .tl-seg { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 22%, var(--panel)); border-left: 1px solid var(--accent);
+    font-size: 11.5px; padding: 3px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tl-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--bad); }
+  .tl-sync { position: absolute; bottom: 0; width: 1px; height: 8px; background: var(--ink); }
+  .tl-hours { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -231,7 +253,6 @@
   <span id="chip-config" class="chip">config</span>
   <span id="chip-device" class="chip">X4: never seen</span>
   <span id="chip-showing" class="chip" hidden></span>
-  <span id="chip-plugins" class="chip bad" hidden></span>
   <span class="grow"></span>
   <div class="menu-wrap"><button id="menu-btn" class="iconbtn" title="Menu" aria-haspopup="true">☰</button>
     <div id="menu" class="dropdown" hidden>
@@ -249,7 +270,7 @@
     <div class="muted" id="preview-title">Preview</div>
     <div class="x4" id="x4">
       <div class="edge">
-        <div class="pwr" title="Power (wake / sleep; hold for the device menu)"></div>
+        <div class="pwr" title="Power: wakes the X4; while it's awake, press for the menu, hold to sleep"></div>
         <div class="rock side-rock"><button id="side-l" title="Side button">◀</button><button id="side-r" title="Side button">▶</button></div>
       </div>
       <div class="mid">
@@ -296,27 +317,28 @@
 
       <div id="lib-view" class="card" hidden>
         <div class="row"><h2 class="grow">Your dashboards</h2><select id="lib-fromtpl" style="width:auto"></select><button id="lib-new">New blank dashboard</button></div>
-        <p class="help">Dashboards you drew or changed. One made from a template and left as it is lives on its button only.</p>
+        <p class="help">Dashboards you drew or changed. One made from a template and left as it is lives on its button (or the timeline) only.</p>
         <div id="lib-own"></div>
-        <h2 style="margin-top:22px">Your templates</h2>
-        <p class="help">Templates you wrote or saved from a dashboard; each also shows under its data source.</p>
-        <div id="lib-tpl"></div>
       </div>
 
       <div id="dash-pane" class="card" hidden>
         <div class="row"><h2 class="grow" id="pane-title"></h2>
-          <button class="small" id="pane-dup">Duplicate</button><button class="small" id="pane-astpl">Save as template</button>
+          <button class="small" id="pane-dup">Duplicate</button>
           <button class="small danger" id="pane-del">Delete</button></div>
         <div id="pane-origin" class="help"></div>
         <div id="pane-screens" style="margin-top:8px"></div>
         <div id="vars" style="margin-top:12px"></div>
         <div class="grid2" style="margin-top:12px">
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
-          <div class="field" id="side-field"><label class="f">Side buttons</label>
-            <div class="inline"><select id="m-left" title="Left side button"></select><select id="m-right" title="Right side button"></select></div>
-            <div class="help" id="side-help"></div></div>
+          <div class="field" id="side-field"><label class="f">Side buttons</label><div class="help" id="side-help" style="margin-top:6px"></div></div>
         </div>
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
+        <div id="hl-panel" style="margin-top:16px" hidden>
+          <div class="row"><h3 class="grow">Highlights in the rotation</h3><span class="muted" id="hl-count"></span>
+            <label class="muted"><input type="checkbox" id="hl-show-hidden"> show hidden</label></div>
+          <p class="help">What passes the settings above, in the order the X4 goes through them. Click one to hide it from inkdash for good, or a hidden one to bring it back. The side button on the X4 hides one too; it shows up here after the next sync.</p>
+          <div id="hl-grid" class="hl-grid"></div>
+        </div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">(YAML: widgets, grid, areas)</span></summary>
           <div id="ed-note" class="msg" style="margin-top:10px" hidden></div>
           <div class="row" style="margin:10px 0"><span class="muted" id="ed-dirty"></span><span class="grow"></span>
@@ -324,7 +346,7 @@
           <div id="ed-msg"></div>
           <div class="ed-wrap">
             <div class="editor"><div class="gutter" id="ed-gutter">1</div><textarea id="ed-yaml" spellcheck="false"></textarea></div>
-            <div class="card" id="wref"><b>Widgets</b><p class="help">From the data sources that are on. Insert adds one at the cursor; click a dashed area in the preview to jump to its YAML.</p><div id="wref-list"></div></div>
+            <div class="card" id="wref"><b>Widgets</b><p class="help">Insert adds one at the cursor; click a dashed area in the preview to jump to its YAML.</p><div id="wref-list"></div></div>
           </div>
           <p class="help"><code>grid: [columns, rows]</code>; each widget has <code>area: [column, row, width, height]</code> counted from 0. Ctrl/⌘+S saves.</p>
         </details>
@@ -334,17 +356,8 @@
     <!-- ============================================== data sources -->
     <div class="tab" id="sources">
       <div id="src-main">
-        <p class="muted" style="margin:0 0 12px">Each source bundles its settings, keys, widgets and templates. Switch one off and everything made from it is put away: its dashboards leave the Dashboards tab and their buttons go blank, until you switch it back on.</p>
+        <p class="muted" style="margin:0 0 12px">Each source bundles its settings, keys, widgets and templates.</p>
         <div id="src-list" class="src"></div>
-        <div class="card" style="margin-top:12px">
-          <h3>Add your own data source</h3>
-          <p class="help">For your plugins (<code>/config/plugins</code>): give it a name, its keys (API tokens and the like, read with <code>ctx.secret("name")</code>), the widgets it provides, and templates.</p>
-          <div class="inline" style="max-width:520px"><input type="text" id="src-new-name" placeholder="e.g. Plants"><button id="src-new" style="flex:0">Add</button></div>
-          <h3 style="margin-top:18px">Plugin files</h3>
-          <p class="help">Widgets written in Python, kept in <code>/config/plugins</code>. Start from <code>_example_plugin.py</code> there; it can also register a data source of its own.</p>
-          <div id="plugin-list"></div>
-          <div class="row" style="margin-top:8px"><input type="file" id="plugin-file" accept=".py" style="width:auto"><button id="plugin-up">Upload plugin</button><span id="plugin-msg"></span></div>
-        </div>
       </div>
       <div id="art-panel" hidden>
         <div class="row"><button class="small" id="art-back">← Data sources</button><h2 class="grow">Art</h2></div>
@@ -391,18 +404,12 @@
         </div>
         <div class="card">
           <h3>Syncing</h3>
-          <div class="field" style="margin-top:10px"><label class="f">Sync every</label>
-            <div class="inline"><input type="number" id="s-sync" min="1" max="24"><span class="muted">hours</span></div>
-            <div class="help">How often the X4 turns on WiFi for new data. In between it moves on by itself, without WiFi: the next highlight, today's artwork, the schedule. It also syncs just after midnight for the new day's dates and forecast. Sync now in its menu fetches at once.</div></div>
-          <div class="field"><label class="f">Quiet hours (no timed wakes)</label>
-            <div class="inline"><input type="time" id="s-quiet-from"><span class="muted" style="flex:0">to</span><input type="time" id="s-quiet-to"></div>
-            <label class="muted"><input type="checkbox" id="s-quiet-off"> none</label></div>
-          <div class="field"><label class="f">While browsing, show black and white first</label>
-            <div class="inline"><input type="number" id="s-quick" min="0" max="60"><span class="muted">seconds before the 4 grays</span></div>
-            <div class="help">Button presses show a quick dithered black-and-white frame; after this many seconds without a press it turns 4-gray. 0 shows 4 grays straight away (slower). Needs firmware 1.6.</div></div>
-          <div class="field"><label class="f">After a button press, keep that dashboard for</label>
+          <div class="field" style="margin-top:10px"><label class="f">Sync at</label>
+            <input type="text" id="s-syncs" placeholder="06:00, 12:00, 18:00">
+            <div class="help">When the X4 turns WiFi on for new data and the weather forecast. In between it follows the day timeline from its SD card, with the forecast drawn ahead every two hours. <b>Sync now</b> in its menu fetches at once.</div></div>
+          <div class="field"><label class="f">After a front button press, keep that dashboard for</label>
             <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div>
-            <div class="help">Then the schedule takes over again and side-button choices reset.</div></div>
+            <div class="help">Then the day timeline takes over again.</div></div>
         </div>
         <div class="card">
           <h3>Time and language</h3>
@@ -414,10 +421,13 @@
         </div>
       </div>
       <div class="card">
-        <h3>Schedule</h3>
-        <p class="help">What timed refreshes show, first match wins. With no rule matching, the X4 keeps its last dashboard. A scheduled dashboard doesn't need a button.</p>
-        <table id="rules"></table>
-        <div class="row" style="margin-top:10px"><button id="add-rule">Add rule</button><span class="grow"></span><span class="muted" id="sched-now"></span></div>
+        <h3>Day timeline</h3>
+        <p class="help">What the X4 shows by itself. In each block its dashboards take turns, each for the minutes set; every time a dashboard comes round it shows its next highlight or artwork (the Daily Review starts from its first one each morning; weather and reading always show their latest). Outside every block the screen stays as it is; where blocks overlap, the upper one wins. A dashboard on the timeline doesn't need a front button.</p>
+        <div id="tl-blocks"></div>
+        <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
+        <div class="tl-bar" id="tl-bar"></div>
+        <div class="tl-hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        <p class="help">Ticks along the bottom: sync times. Red: now.</p>
       </div>
       <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save settings</button></div>
     </div>
@@ -430,7 +440,7 @@
           <div id="fw-latest" style="margin:8px 0"></div>
           <div class="row"><button id="fw-check">Check GitHub</button><button class="primary" id="fw-fetch" disabled>Download and offer to the X4</button></div>
           <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto"> Download new releases automatically</label>
-          <div class="help">The X4 installs offered firmware on its next wake with ≥30% battery.</div>
+          <div class="help">The X4 installs offered firmware at its next sync with ≥30% battery.</div>
           <details style="margin-top:8px"><summary class="muted">More</summary>
             <div class="field" style="margin-top:8px"><label class="f">Release repository</label><input type="text" id="s-fw-repo"></div>
             <div class="row"><input type="file" id="fw-file" accept=".bin"><button id="fw-upload">Upload .bin</button><button id="fw-delete" class="danger">Stop offering</button></div></details>
@@ -442,7 +452,7 @@
           <div id="battery-graph" style="margin-top:10px"></div>
         </div>
         <div class="card">
-          <h3>The X4's recent wakes</h3>
+          <div class="row"><h3 class="grow">The X4's recent wakes</h3><a class="btn small" href="/api/device-log?download=1" download>Download</a></div>
           <p class="help">The X4 notes each sync and timed wake in its internal flash and sends the notes when it syncs, so the newest wakes show up after the next sync.</p>
           <pre id="device-log" class="devlog"></pre>
         </div>
@@ -466,7 +476,7 @@
 </div></div>
 <div id="logs" class="modal"><div class="dialog" style="max-width:1100px">
   <div class="row"><h2 class="grow">Logs</h2><select id="log-level" style="width:auto"><option value="">Everything</option><option value="warning">Warnings</option><option value="error">Errors</option></select>
-    <label class="muted"><input type="checkbox" id="log-follow" checked> follow</label><button id="logs-close">Close</button></div>
+    <label class="muted"><input type="checkbox" id="log-follow" checked> follow</label><a class="btn" href="/api/logs?download=1" download>Download</a><button id="logs-close">Close</button></div>
   <pre id="log-text" style="height:65vh;margin-top:12px;white-space:pre-wrap"></pre>
 </div></div>
 <div id="about" class="modal"><div class="dialog small-dlg">
@@ -475,15 +485,6 @@
   <p class="help">Server-rendered dashboards for the Xteink X4. Open source:
     <a id="about-repo" target="_blank" rel="noopener"></a> (<a id="about-changes" target="_blank" rel="noopener">changelog</a>).
     Fonts: Inter and Literata (SIL OFL). Icons: Material Design Icons (Pictogrammers Free License).</p>
-</div></div>
-
-<!-- ============================================== template editor -->
-<div id="tmodal" class="modal"><div class="dialog" style="max-width:900px">
-  <div class="row"><h2 class="grow" id="tm-title">Template</h2><button id="tm-preview">Preview</button><button id="tm-cancel">Cancel</button><button class="primary" id="tm-save">Save</button></div>
-  <div class="field" style="margin-top:12px"><label class="f">Id</label><input type="text" id="tm-id" placeholder="lowercase-with-dashes" style="max-width:320px"></div>
-  <div id="tm-msg"></div>
-  <div class="editor" style="height:58vh"><textarea id="tm-yaml" spellcheck="false"></textarea></div>
-  <p class="help"><code>source:</code> says which data source it belongs to. <code>variables:</code> become fields in each dashboard's settings (types: text, number, select, entity, entities, list, collection), used as <code>${name}</code> in widget options.</p>
 </div></div>
 
 <!-- ============================================== artwork editor -->
@@ -527,9 +528,8 @@
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 const S = { status: null, settings: null, view: 0, cur: null, saved: "", page: 0, timer: null, preview: null,
-            sources: null, collections: {}, col: null, edit: null, artSrc: "wmc", side: ["previous", "next"] };
-const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["random", "random"], ["first", "back to the start"], ["none", "nothing"]];
+            sources: null, collections: {}, col: null, edit: null, artSrc: "wmc", side: [] };
+const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "hide it for good"], ["review", "▶ next (after the last: review done)"]];
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
@@ -648,10 +648,8 @@ async function loadStatus() {
     : "X4: " + (d.last_seen ? `synced ${ago(d.last_seen)}${next} · fw ${d.fw}` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
   $("#chip-device").title = "Changes you make here reach the X4 at its next sync, or at once with Sync now in its menu.";
   const ns = s.now_showing || {}, sh = $("#chip-showing");
-  if (ns.dashboard) { sh.hidden = false; sh.textContent = `showing ${dashName(ns.dashboard)}` + (ns.manual ? " (button)" : ns.scheduled ? " (schedule)" : ""); }
-  const pe = Object.keys(s.plugin_errors || {});
-  $("#chip-plugins").hidden = !pe.length; $("#chip-plugins").textContent = `${pe.length} plugin error${pe.length > 1 ? "s" : ""}`;
-  $("#chip-plugins").title = Object.entries(s.plugin_errors || {}).map(([k, v]) => k + "\n" + v).join("\n\n");
+  sh.hidden = !ns.dashboard;
+  if (ns.dashboard) sh.textContent = `showing ${dashName(ns.dashboard)}` + (ns.manual ? " (button)" : ns.timeline ? " (timeline)" : "");
   layoutX4();
 }
 
@@ -671,10 +669,8 @@ function renderScreens(d) {
   if (!d) return;
   const per = (S.summary?.dashboards || []).find(x => x.id === d.id);
   const n = per ? per.screens : (S.preview?.id === d.id ? S.pages : 0) || 1;
-  const setting = Object.entries(d.variable_specs || {}).find(([, v]) => v.screens);
-  const what = !d.side_help.length ? "" : setting ? ` · set with “${setting[1].label}” below`
-    : " · follows what it shows, not a setting";
-  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or scheduled)"}</span><span class="help">${esc(what)}</span>`;
+  const ahead = per?.ahead ? ` · ${per.ahead} drawn ahead` : "";
+  $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 (not on a button or the timeline)"}</span>`;
 }
 
 // ------------------------------------------------------------------ X4 + preview
@@ -724,13 +720,13 @@ async function refreshPreview() {
     const scale = previewScale(img.naturalWidth, img.naturalHeight);
     img.style.width = img.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
     $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
-    S.side = (r.headers.get("X-Side-Buttons") || "previous,next").split(",");
+    S.side = (r.headers.get("X-Side") || "").split(",").filter(Boolean);
     S.sideHelp = decodeURIComponent(r.headers.get("X-Side-Help") || "");
     const pages = +(r.headers.get("X-Page-Count") || 0), at = +(r.headers.get("X-Page") || 0);
     S.pages = pages;
-    $("#side-legend").textContent = S.sideHelp && pages > 1
-      ? `Screen ${at + 1} of ${pages} · side buttons: ${S.sideHelp} (left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])})`
-      : S.sideHelp ? `One screen for now · side buttons: ${S.sideHelp}` : "One screen · side buttons do nothing here";
+    $("#side-legend").textContent = S.side.length
+      ? `Screen ${at + 1} of ${pages || 1} · side buttons: left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])}`
+      : "One screen · the side buttons do nothing here";
     const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
     const el = $("#boxes"); el.innerHTML = "";
     if ($("#show-boxes").checked) boxes.forEach((b, i) => {
@@ -743,9 +739,9 @@ async function refreshPreview() {
   finally { scr.classList.remove("loading"); }
 }
 function sidePress(which) {
-  if (!S.sideHelp) return;
   const a = S.side[which];
-  if (a === "previous") S.page--; else if (a === "next") S.page++; else if (a === "random") S.page = Math.floor(Math.random() * 1e6); else if (a === "first") S.page = 0; else return;
+  // the preview only steps through; hiding happens on the X4 or in the grid below
+  if (a === "previous") S.page = Math.max(0, S.page - 1); else if (["next", "hide", "review"].includes(a)) S.page++; else return;
   refreshPreview();
 }
 $("#side-l").onclick = () => sidePress(0);
@@ -754,7 +750,7 @@ $("#show-boxes").onchange = refreshPreview;
 window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(refreshPreview, 300); });
 
 // ------------------------------------------------------------------ dashboards
-const visibleDash = () => S.status.dashboards.filter(d => !d.hidden_by.length);
+const visibleDash = () => S.status.dashboards;
 function renderSeg() {
   const slots = S.status.slots || [];
   $("#dash-seg").innerHTML = [0, 1, 2, 3].map(i => `<button data-view="${i}" class="${S.view === i ? "active" : ""}">Button ${i + 1}<span class="muted" style="font-size:11.5px"> · ${esc(short(slots[i] ? dashName(slots[i]) : "empty", 18))}</span></button>`).join("");
@@ -763,7 +759,7 @@ function renderSeg() {
 }
 $("#lib-btn").onclick = () => selectView("lib");
 async function renderDashboards() { await loadStatus(); if (!S.sources) await loadSourceData(); renderSeg(); await selectView(S.view, true); }
-async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.freeWidgets = r.unassigned_widgets; S.templates = await json("/api/templates"); }
+async function loadSourceData() { const r = await json("/api/sources"); S.sources = r.sources; S.coreWidgets = r.core_widgets; S.templates = await json("/api/templates"); }
 function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
 async function selectView(v, keepCur) {
   if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return;
@@ -792,10 +788,10 @@ function renderEmptySlot(v) {
   $("#empty-pick").innerHTML = own.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("") || `<option value="">(none yet)</option>`;
   $("#empty-pick-go").disabled = !own.length;
   const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
-  const tpls = S.templates.filter(t => t.enabled);
+  const tpls = S.templates;
   $("#empty-templates").innerHTML = tpls.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tthumb="${esc(t.id)}" alt="">
     <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3><span class="chip">${esc(names[t.source] || t.source)}</span></div>
-    <div class="help">${esc(short(t.description, 110))}</div><button class="small primary" data-use="${esc(t.id)}" style="margin-top:8px">Use on button ${v + 1}</button></div>`).join("") || `<p class="muted">No templates: every data source is off.</p>`;
+    <div class="help">${esc(short(t.description, 110))}</div><button class="small primary" data-use="${esc(t.id)}" style="margin-top:8px">Use on button ${v + 1}</button></div>`).join("");
   tpls.forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
   $$("[data-use]").forEach(b => b.onclick = () => newDashboard({ template: b.dataset.use, slot: v }));
 }
@@ -822,35 +818,21 @@ async function thumbTemplate(t, im) {
 }
 function libRow(d, sub) {
   const slots = S.status.slots || [];
-  const sched = new Set((S.settings.schedule || []).map(r => r.dashboard));
+  const onTl = new Set((S.settings.timeline || []).flatMap(b => b.dashboards || []));
   return `<div class="lib-row ${d.id === S.cur ? "cur" : ""}"><div><b>${esc(d.name)}</b>
-      ${slots.map((x, i) => x === d.id ? ` <span class="badge">button ${i + 1}</span>` : "").join("")}${sched.has(d.id) ? ` <span class="chip">scheduled</span>` : ""}
+      ${slots.map((x, i) => x === d.id ? ` <span class="badge">button ${i + 1}</span>` : "").join("")}${onTl.has(d.id) ? ` <span class="chip">on the timeline</span>` : ""}
       <div class="help">${esc(sub)}</div>
       ${S.status.dashboard_errors?.[d.id] ? `<div class="msg bad">${esc(S.status.dashboard_errors[d.id])}</div>` : ""}</div>
       <div class="row"><button class="small" data-open="${esc(d.id)}">Open</button>
         <select data-put="${esc(d.id)}" style="width:auto"><option value="">Put on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select></div></div>`;
 }
 function renderLibrary() {
-  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
   const own = visibleDash().filter(d => d.customized).sort((a, b) => b.mtime - a.mtime);
   $("#lib-own").innerHTML = own.map(d => libRow(d, d.kind === "template" ? `${d.template_name} template, with your settings` : d.description || `${d.widgets.length} widget${d.widgets.length === 1 ? "" : "s"}`)).join("")
     || `<p class="muted">None yet. Start a blank one, or change a dashboard on one of the buttons.</p>`;
-  const tpls = S.templates.filter(t => t.origin === "user" && t.enabled);
-  $("#lib-tpl").innerHTML = tpls.map(t => `<div class="lib-row"><div><b>${esc(t.name)}</b> <span class="chip">${esc(names[t.source] || t.source)}</span>
-      <div class="help">${esc(t.description || "")}${t.dashboards.length ? ` In use: ${esc(t.dashboards.map(dashName).join(", "))}` : ""}</div></div>
-      <div class="row"><select data-tuse="${esc(t.id)}" style="width:auto"><option value="">Use on button…</option>${[0, 1, 2, 3].map(i => `<option value="${i}">Button ${i + 1}</option>`).join("")}</select>
-        <button class="small" data-tprev="${esc(t.id)}">Preview</button><button class="small" data-tedit="${esc(t.id)}">Edit</button><button class="small danger" data-tdel="${esc(t.id)}">Delete</button></div></div>`).join("")
-    || `<p class="muted">None yet. Use “Save as template” on one of your dashboards, or “New template” on a data source.</p>`;
-  $("#lib-fromtpl").innerHTML = `<option value="">New from a template…</option>` + S.templates.filter(t => t.enabled).map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(names[t.source] || t.source)})</option>`).join("");
+  $("#lib-fromtpl").innerHTML = `<option value="">New from a template…</option>` + S.templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
   $$("[data-open]").forEach(b => b.onclick = () => openPane(b.dataset.open).then(renderLibrary));
   $$("[data-put]").forEach(sel => sel.onchange = async () => { await setSlots(s => s[+sel.value] = sel.dataset.put); renderSeg(); renderLibrary(); });
-  $$("[data-tuse]").forEach(sel => sel.onchange = () => newDashboard({ template: sel.dataset.tuse, slot: sel.value }));
-  $$("[data-tprev]").forEach(b => b.onclick = async () => { const t = S.templates.find(x => x.id === b.dataset.tprev); setPreview({ id: t.id, text: await (await api(`/api/templates/${t.id}?resolved=1`)).text(), name: t.name }); });
-  $$("[data-tedit]").forEach(b => b.onclick = () => openTemplateEditor(b.dataset.tedit, S.templates.find(x => x.id === b.dataset.tedit).source));
-  $$("[data-tdel]").forEach(b => b.onclick = async () => {
-    if (!(await ask("Delete this template?", { body: "Dashboards made from it keep their layout as your own.", ok: "Delete", danger: true }))) return;
-    await json(`/api/templates/${b.dataset.tdel}`, { method: "DELETE" }); await loadSourceData(); await loadStatus(); renderLibrary();
-  });
 }
 $("#lib-fromtpl").onchange = () => { const t = $("#lib-fromtpl").value; if (t) newDashboard({ template: t, own: true }); };
 
@@ -859,15 +841,11 @@ async function openPane(id) {
   S.cur = id; const d = dash(id);
   $("#dash-pane").hidden = false;
   $("#pane-title").textContent = d?.name || id;
-  const names = Object.fromEntries(S.sources.map(s => [s.id, s.name]));
-  $("#pane-origin").innerHTML = d.kind === "template" ? `Made from the <b>${esc(d.template_name)}</b> template (${esc(names[d.template_source] || d.template_source)}). It follows the template; its own settings are below.`
+  $("#pane-origin").innerHTML = d.kind === "template" ? `Made from the <b>${esc(d.template_name)}</b> template. It follows the template; its own settings are below.`
     : `Your own dashboard.`;
-  $("#pane-astpl").hidden = d.kind === "template";
   $("#m-name").value = d?.name || "";
-  const opt = v => ACTIONS.map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
-  $("#m-left").innerHTML = opt(d?.side_buttons?.left || "previous"); $("#m-right").innerHTML = opt(d?.side_buttons?.right || "next");
-  $("#side-field").hidden = !d.side_help.length;
-  $("#side-help").textContent = d.side_help.length ? `Here they step through ${[...new Set(d.side_help)].join(" and ")}.` : "";
+  $("#side-field").hidden = !d.side.length;
+  $("#side-help").textContent = d.side.length ? `Left: ${actionLabel(d.side[0])}. Right: ${actionLabel(d.side[1])}.` : "";
   S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
   $("#ed-note").hidden = d.kind !== "template";
@@ -876,36 +854,59 @@ async function openPane(id) {
   renderScreens(d);
   setPreview({ id });
   renderWref();
+  $("#hl-panel").hidden = !d.widgets.includes("readwise_highlight");
+  if (!$("#hl-panel").hidden) loadHighlights();
 }
 
-// ---- template variables (entities, collections, text) as a form
+// ---- the highlights a Highlights dashboard goes through (with the form's unsaved values)
+async function loadHighlights() {
+  const d = dash(S.cur); if (!d) return;
+  const v = S.vars || d.variables || {};
+  const q = new URLSearchParams({ dashboard: d.id });
+  if (v.source) q.set("source", v.source);
+  q.set("categories", (v.categories || []).join(","));
+  if (v.max_words !== undefined && v.max_words !== "") q.set("max_words", +v.max_words || 0);
+  const grid = $("#hl-grid");
+  grid.innerHTML = `<p class="muted">Loading…</p>`;
+  let r;
+  try { r = await json(`/api/highlights?${q}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  if (S.cur !== d.id) return;
+  const showHidden = $("#hl-show-hidden").checked;
+  const items = r.items.filter(h => showHidden || !h.hidden);
+  $("#hl-count").textContent = `${r.count} in the rotation` + (r.hidden_here ? ` · ${r.hidden_here} hidden` : "");
+  grid.innerHTML = items.slice(0, 300).map(h => `<div class="hl ${h.hidden ? "hidden" : ""}" data-hl="${esc(h.id)}" title="${h.hidden ? "Hidden: click to bring it back" : "Click to hide it from inkdash"}">
+      <q>${esc(h.text)}</q><div class="help">${esc(short([h.title, h.author].filter(Boolean).join(" · "), 70))}</div>
+      <div class="help">${h.words} words${h.category ? " · " + esc(h.category) : ""}${h.hidden ? ' · <b>hidden</b>' : ""}</div></div>`).join("")
+    + (items.length > 300 ? `<p class="muted">…and ${items.length - 300} more.</p>` : "")
+    || `<p class="muted">${r.source === "review" ? "No Daily Review today (or nothing in it passes the settings)." : "Nothing passes these settings."}</p>`;
+  $$("[data-hl]").forEach(el => el.onclick = async () => {
+    const hidden = !el.classList.contains("hidden");
+    el.classList.toggle("hidden", hidden);
+    await send("PUT", `/api/highlights/${encodeURIComponent(el.dataset.hl)}`, { hidden });
+    clearTimeout(S.hlt); S.hlt = setTimeout(() => { loadHighlights(); refreshPreview(); setTimeout(loadSummary, 4000); }, 900);
+  });
+}
+$("#hl-show-hidden").onchange = loadHighlights;
+
+// ---- template variables (a collection, a source, numbers) as a form
 async function renderVars(d) {
   const specs = d.variable_specs || {};
   const box = $("#vars");
   if (!Object.keys(specs).length) { box.innerHTML = ""; return; }
   S.vars = JSON.parse(JSON.stringify(d.variables || {}));
-  const types = Object.values(specs).flatMap(s => [s.type, ...Object.values(s.fields || {}).map(f => f.type)]);
-  if (types.some(t => t === "entity" || t === "entities") && !S.entities) {
-    try { const r = await json("/api/ha/entities"); S.entities = r.entities; S.entErr = r.error; } catch (e) { S.entities = []; S.entErr = e.message; }
-  }
+  const types = Object.values(specs).map(s => s.type);
   if (types.includes("collection") && !S.collectionsLoaded) { S.collections = (await json("/api/art/collections")).collections || {}; S.collectionsLoaded = true; }
-  box.innerHTML = `<datalist id="ents">${(S.entities || []).map(e => `<option value="${esc(e.id)}">${esc(e.name)}${e.unit ? " (" + esc(e.unit) + ")" : ""}</option>`).join("")}</datalist>`
-    + (S.entErr ? `<div class="msg bad">${esc(S.entErr)}</div>` : "")
-    + Object.entries(specs).map(([k, s]) => `<div class="field var" data-var="${esc(k)}"><label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("");
+  box.innerHTML = Object.entries(specs).map(([k, s]) => `<div class="field var" data-var="${esc(k)}"><label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("");
   bindVars(specs);
 }
 function varInput(k, s) {
   const v = S.vars[k];
   if (s.type === "select") return `<select data-v="${esc(k)}">${(s.options || []).map(([o, l]) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   if (s.type === "collection") return `<select data-v="${esc(k)}">${Object.entries(S.collections).map(([id, c]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(c.name || id)}</option>`).join("")}</select>`;
-  if (s.type === "entity") return `<input type="text" list="ents" data-v="${esc(k)}" value="${esc(v)}" placeholder="sensor.…">`;
-  if (s.type === "number") return `<input type="number" data-v="${esc(k)}" value="${esc(v)}">`;
-  if (s.type === "entities" || s.type === "list") {
-    const fields = s.type === "entities" ? { "": { type: "entity", label: "Entity" } } : (s.fields || {});
-    const rows = Array.isArray(v) ? v : [];
-    return `<table class="vtable"><tr>${Object.values(fields).map(f => `<th>${esc(f.label || "")}</th>`).join("")}<th></th></tr>`
-      + rows.map((r, i) => `<tr>${Object.entries(fields).map(([fk, f]) => `<td><input type="text" ${f.type === "entity" ? 'list="ents" placeholder="sensor.…"' : ""} data-row="${i}" data-fk="${esc(fk)}" value="${esc(fk ? r?.[fk] : r)}"></td>`).join("")}<td><button class="small danger" data-rmrow="${i}">✕</button></td></tr>`).join("")
-      + `</table><button class="small" data-addrow style="margin-top:6px">Add</button>`;
+  if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
+  if (s.type === "multi") {
+    const on = new Set(Array.isArray(v) ? v : []);
+    return `<div class="wchips">${(s.options || []).map(([o, l]) => `<label><input type="checkbox" data-m="${esc(k)}" value="${esc(o)}" ${on.has(o) ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>`;
   }
   return `<input type="text" data-v="${esc(k)}" value="${esc(v)}">`;
 }
@@ -913,30 +914,25 @@ function bindVars(specs) {
   $$("#vars [data-var]").forEach(el => {
     const k = el.dataset.var, s = specs[k];
     el.querySelectorAll("[data-v]").forEach(i => i.oninput = () => { S.vars[k] = s.type === "number" ? +i.value : i.value; varsChanged(); });
-    el.querySelectorAll("[data-row]").forEach(i => i.oninput = () => {
-      const rows = S.vars[k] = Array.isArray(S.vars[k]) ? S.vars[k] : [];
-      if (i.dataset.fk) (rows[+i.dataset.row] ||= {})[i.dataset.fk] = i.value; else rows[+i.dataset.row] = i.value;
-      varsChanged();
+    el.querySelectorAll("[data-m]").forEach(i => i.onchange = () => {
+      S.vars[k] = Array.from(el.querySelectorAll("[data-m]")).filter(c => c.checked).map(c => c.value); varsChanged();
     });
-    el.querySelectorAll("[data-rmrow]").forEach(b => b.onclick = () => { S.vars[k].splice(+b.dataset.rmrow, 1); redrawVar(el, k, s, specs); varsChanged(); });
-    const add = el.querySelector("[data-addrow]");
-    if (add) add.onclick = () => { (S.vars[k] = Array.isArray(S.vars[k]) ? S.vars[k] : []).push(s.type === "entities" ? "" : Object.fromEntries(Object.keys(s.fields || {}).map(f => [f, ""]))); redrawVar(el, k, s, specs); };
   });
 }
-function redrawVar(el, k, s, specs) { el.innerHTML = `<label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}`; bindVars(specs); }
-function varsChanged() { $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.vt); S.vt = setTimeout(previewVars, 600); }
+function varsChanged() {
+  $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.vt);
+  S.vt = setTimeout(() => { previewVars(); if (!$("#hl-panel").hidden) loadHighlights(); }, 600);
+}
 async function previewVars() {
   // preview with the new values before saving: the template layout with them filled in
   const d = dash(S.cur); if (!d || d.kind !== "template") return;
-  const t = await (await api(`/api/templates/${d.template}`)).text();
-  let text = t;
-  for (const [k, v] of Object.entries(S.vars)) text = text.split("${" + k + "}").join(typeof v === "string" ? v : JSON.stringify(v));
-  setPreview({ id: S.cur, text: text.replace(/^variables:[\s\S]*?(?=^\S)/m, ""), name: d.name, draft: true });
+  // the server fills the template in (JSON is YAML too)
+  setPreview({ id: S.cur, text: JSON.stringify({ template: d.template, name: d.name, variables: S.vars }), name: d.name, draft: true });
 }
 
 $("#m-save").onclick = async () => {
   try {
-    const body = { name: $("#m-name").value.trim(), side_buttons: { left: $("#m-left").value, right: $("#m-right").value } };
+    const body = { name: $("#m-name").value.trim() };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
     flash($("#m-msg"), "saved"); await loadStatus(); renderSeg(); setTimeout(loadSummary, 4000);
@@ -947,14 +943,6 @@ $("#m-save").onclick = async () => {
 $("#pane-dup").onclick = async () => {
   const r = await send("POST", "/api/dashboards", { copy: S.cur });
   await loadStatus(); S.cur = null; S.saved = ""; await selectView("lib"); await openPane(r.id); renderLibrary();
-};
-$("#pane-astpl").onclick = async () => {
-  const opts = S.sources.map(s => s.id);
-  const src = await choose(`Save “${dashName(S.cur)}” as a template`, "Templates belong to a data source. Which one?",
-    S.sources.map(s => [s.id, s.name]), dash(S.cur).sources[0] || opts[0], "Save template");
-  if (!src) return;
-  try { await send("POST", "/api/templates", { dashboard: S.cur, source: src.trim(), name: dashName(S.cur) }); S.templates = await json("/api/templates"); flash($("#m-msg"), "saved to Your templates"); if (S.view === "lib") renderLibrary(); }
-  catch (e) { flash($("#m-msg"), e.message, "bad"); }
 };
 $("#pane-del").onclick = async () => {
   if (!(await ask(`Delete “${dashName(S.cur)}”?`, { body: "A backup stays in /config/data/backups.", ok: "Delete", danger: true }))) return;
@@ -978,7 +966,7 @@ async function saveYaml() {
   try {
     await api(`/api/dashboards/${S.cur}`, { method: "PUT", body: $("#ed-yaml").value });
     S.saved = $("#ed-yaml").value; updateGutter();
-    $("#ed-msg").innerHTML = `<div class="msg good">Saved. The X4 shows it on its next refresh, or straight away when you press its button.</div>`;
+    $("#ed-msg").innerHTML = `<div class="msg good">Saved. The X4 gets it at its next sync (or Sync now in its menu).</div>`;
     setTimeout(() => $("#ed-msg").innerHTML = "", 4000);
     await loadStatus(); renderSeg(); await openPane(S.cur); $("#yaml-details").open = true;
     if (S.view === "lib") renderLibrary();
@@ -1002,7 +990,7 @@ function undoableInsert(ta, start, text, end = start) {
   if (!document.execCommand || !document.execCommand("insertText", false, text)) ta.setRangeText(text, start, end, "end");
 }
 function renderWref() {
-  const groups = [["Always available", S.coreWidgets], ...S.sources.filter(s => s.enabled).map(s => [s.name, s.widgets])].filter(([, w]) => w.length);
+  const groups = [["General", S.coreWidgets], ...S.sources.map(s => [s.name, s.widgets])].filter(([, w]) => w.length);
   $("#wref-list").innerHTML = groups.map(([name, ws]) => `<div style="margin-top:8px"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em">${esc(name)}</div>`
     + ws.map(w => `<details><summary>${esc(w.title)} <code>${esc(w.name)}</code></summary>
       <p class="help">${esc(w.description)}</p>
@@ -1030,59 +1018,40 @@ async function loadSources() {
   $("#src-main").hidden = false; $("#art-panel").hidden = true;
   await loadSourceData(); await loadStatus();
   const slots = S.status.slots || [];
-  const freeFor = src => [...src.widgets, ...S.freeWidgets];
   $("#src-list").innerHTML = S.sources.map(src => {
-    const open = S.open.has(src.id), custom = src.origin === "custom";
-    const hidden = src.hidden_dashboards.map(dashName);
-    return `<div class="card src-card ${src.enabled ? "" : "off"} ${open ? "open" : ""}" data-src="${src.id}">
-      <div class="src-head" data-toggle><img src="/api/icon/${esc(src.icon)}.png?size=64" alt=""><div class="grow"><h3>${esc(src.name)} ${src.origin === "plugin" ? `<span class="chip">plugin</span>` : custom ? `<span class="chip">yours</span>` : ""}</h3>
-        <div class="help">${esc(src.description)}</div></div>
-        <label class="switch" title="Switch this source on or off"><input type="checkbox" data-enable ${src.enabled ? "checked" : ""}><span></span></label><span class="chev">▸</span></div>
+    const open = S.open.has(src.id);
+    return `<div class="card src-card ${open ? "open" : ""}" data-src="${src.id}">
+      <div class="src-head" data-toggle><img src="/api/icon/${esc(src.icon)}.png?size=64" alt=""><div class="grow"><h3>${esc(src.name)}</h3>
+        <div class="help">${esc(src.description)}</div></div><span class="chev">▸</span></div>
       <div class="src-body">
-        ${!src.enabled && hidden.length ? `<div class="msg" style="margin-top:12px">Put away while this is off: ${esc(hidden.join(", "))}.</div>` : ""}
         ${src.panel === "art" ? `<div class="row" style="margin-top:12px"><button class="primary" data-art>Collections and artworks</button><span class="muted">Build collections, search the museums, tune each artwork.</span></div>` : ""}
-        ${custom ? `<div class="grid2" style="margin-top:12px"><div class="field"><label class="f">Name</label><input type="text" data-cname value="${esc(src.name)}"></div>
-          <div class="field"><label class="f">Description</label><input type="text" data-cdesc value="${esc(src.description)}"></div></div>` : ""}
-        ${src.fields.length || src.secrets.length || custom ? `<div class="grid2" style="margin-top:12px">
+        ${src.fields.length || src.secrets.length ? `<div class="grid2" style="margin-top:12px">
           ${src.fields.map(fieldHtml).join("")}
-          ${src.secrets.map(x => `<div class="field" data-keyrow="${esc(x.name)}"><label class="f">${esc(x.label)} ${x.secret ? (x.set ? `<span class="chip good">set</span>` : `<span class="chip">not set</span>`) : ""}
-              ${custom ? `<button class="small danger" data-rmkey="${esc(x.name)}" style="float:right">Remove</button>` : ""}</label>
+          ${src.secrets.map(x => `<div class="field"><label class="f">${esc(x.label)} ${x.secret ? (x.set ? `<span class="chip good">set</span>` : `<span class="chip">not set</span>`) : ""}</label>
             <input type="${x.secret ? "password" : "text"}" data-secret="${esc(x.name)}" ${x.secret ? "" : `data-plain="1" value="${esc(x.value)}"`}
               ${x.from_env ? `disabled placeholder="set by an environment variable"` : x.secret && x.set ? `placeholder="unchanged"` : ""}>
             <div class="help">${esc(x.help)}</div></div>`).join("")}
-          ${custom ? `<div class="field"><label class="f">Add a key</label><div class="inline"><input type="text" data-newkey placeholder="name, e.g. plants_api_key"><input type="password" data-newval placeholder="value"></div></div>` : ""}
-        </div>` : ""}
-        ${custom ? `<div class="field"><label class="f">Upload a plugin for this source</label><div class="row"><input type="file" accept=".py" data-pfile style="width:auto"><button class="small" data-pup>Upload</button><span data-pmsg></span></div>
-          <div class="help">Its widgets are added to this source.</div></div>` : ""}
-        ${custom ? `<div class="field"><label class="f">Widgets from your plugins</label><div class="wchips">${freeFor(src).map(w => `<label><input type="checkbox" data-cw="${esc(w.name)}" ${src.widgets.find(x => x.name === w.name) ? "checked" : ""}> ${esc(w.title)}</label>`).join("") || `<span class="muted">No plugin widgets found in /config/plugins.</span>`}</div></div>` : ""}
-        ${src.fields.length || src.secrets.length || custom ? `<div class="row"><button class="primary" data-save>Save</button><span data-msg></span>${custom ? `<span class="grow"></span><button class="danger" data-delsrc>Remove this source</button>` : ""}</div>` : ""}
-        ${!custom && src.widgets.length ? `<div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>` : ""}
-        <div style="margin-top:14px"><div class="row"><span class="muted grow" style="font-size:12px">TEMPLATES</span><button class="small" data-newtpl>New template</button></div>
+        </div>
+        <div class="row"><button class="primary" data-save>Save</button><span data-msg></span></div>` : ""}
+        ${src.widgets.length ? `<div style="margin-top:12px"><span class="muted" style="font-size:12px">WIDGETS</span><div class="wchips" style="margin-top:4px">${src.widgets.map(w => `<span title="${esc(w.description)}">${esc(w.title)}</span>`).join("")}</div></div>` : ""}
+        <div style="margin-top:14px"><span class="muted" style="font-size:12px">TEMPLATES</span>
           <div class="cards" style="margin-top:6px">${src.templates.map(t => `<div class="card" style="padding:10px"><img class="thumb" data-tpl="${esc(t.id)}" alt="" title="Show on the preview">
-            <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3>${t.origin === "user" ? `<span class="chip">yours</span>` : ""}</div>
+            <div class="row" style="margin-top:8px"><h3 class="grow">${esc(t.name)}</h3></div>
             <div class="help">${esc(t.description)}${Object.keys(t.variables).length ? ` <i>Set ${esc(Object.values(t.variables).map(v => (v.label || "").toLowerCase()).join(", "))} in the dashboard.</i>` : ""}</div>
             ${t.dashboards.length ? `<div class="help">In use: ${esc(t.dashboards.map(dashName).join(", "))}</div>` : ""}
-            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px" ${src.enabled ? "" : "disabled"}>${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="own">As a copy to change, in the library</option></select>
-            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}" ${src.enabled ? "" : "disabled"}>Use it</button>
-              ${t.origin === "user" ? `<span class="grow"></span><button class="small" data-edtpl="${esc(t.id)}">Edit</button><button class="small danger" data-deltpl="${esc(t.id)}">Delete</button>` : ""}</div></div>`).join("") || `<p class="muted">No templates yet.</p>`}</div></div>
+            <select data-add-slot="${esc(t.id)}" style="margin-top:8px;padding:4px 8px;font-size:12.5px">${[0, 1, 2, 3].map(i => `<option value="${i}">On button ${i + 1}${slots[i] ? " (replaces " + esc(short(dashName(slots[i]), 14)) + ")" : ""}</option>`).join("")}<option value="own">As a copy to change, in the library</option></select>
+            <div class="row" style="margin-top:6px"><button class="small primary" data-add="${esc(t.id)}">Use it</button></div></div>`).join("")}</div></div>
       </div>
     </div>`;
   }).join("");
-  loadPlugins();
   for (const src of S.sources) if (S.open.has(src.id)) src.templates.forEach(t => thumbTemplate(t, $(`[data-tpl="${t.id}"]`)));
   $$("[data-src]").forEach(card => bindSourceCard(card, S.sources.find(s => s.id === card.dataset.src)));
 }
 function bindSourceCard(card, src) {
   const sid = src.id;
-  card.querySelector("[data-toggle]").onclick = e => {
-    if (e.target.closest(".switch")) return;
+  card.querySelector("[data-toggle]").onclick = () => {
     card.classList.toggle("open"); card.classList.contains("open") ? S.open.add(sid) : S.open.delete(sid); rememberOpen();
     if (card.classList.contains("open")) src.templates.forEach(t => { const im = card.querySelector(`[data-tpl="${t.id}"]`); if (im && !im.src) thumbTemplate(t, im); });
-  };
-  card.querySelector("[data-enable]").onchange = async e => {
-    await send("PUT", `/api/sources/${sid}`, { enabled: e.target.checked });
-    await loadSources(); await loadStatus(); S.sources && renderSeg();
-    if (S.preview && S.preview.id && !dash(S.preview.id)?.hidden_by?.length) refreshPreview();
   };
   const art = card.querySelector("[data-art]"); if (art) art.onclick = openArtPanel;
   const save = card.querySelector("[data-save]");
@@ -1090,35 +1059,14 @@ function bindSourceCard(card, src) {
     const body = { fields: {}, secrets: {} };
     card.querySelectorAll("[data-field]").forEach(i => body.fields[i.dataset.field] = i.value);
     card.querySelectorAll("[data-secret]").forEach(i => { if (!i.disabled && (i.dataset.plain || i.value)) body.secrets[i.dataset.secret] = i.value; });
-    if (src.origin === "custom") {
-      body.name = card.querySelector("[data-cname]").value; body.description = card.querySelector("[data-cdesc]").value;
-      body.keys = src.secrets.map(x => x.name).filter(k => !card.querySelector(`[data-keyrow="${k}"]`)?.classList.contains("removed"));
-      const nk = card.querySelector("[data-newkey]").value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_");
-      if (nk) { body.keys.push(nk); const nv = card.querySelector("[data-newval]").value; if (nv) body.secrets[nk] = nv; }
-      body.widgets = Array.from(card.querySelectorAll("[data-cw]")).filter(c => c.checked).map(c => c.dataset.cw);
-    }
     try { await send("PUT", `/api/sources/${sid}`, body); S.settings = await json("/api/settings"); await loadSources(); flash($(`[data-src="${sid}"] [data-msg]`), "saved"); refreshPreview(); }
     catch (e) { flash(card.querySelector("[data-msg]"), e.message, "bad"); }
-  };
-  card.querySelectorAll("[data-rmkey]").forEach(b => b.onclick = e => { e.preventDefault(); const row = b.closest("[data-keyrow]"); row.classList.toggle("removed"); b.textContent = row.classList.contains("removed") ? "Keep" : "Remove"; });
-  const del = card.querySelector("[data-delsrc]");
-  if (del) del.onclick = async () => {
-    if (!(await ask(`Remove “${src.name}”?`, { body: "Its keys and templates are deleted; dashboards made from its templates keep their layout as your own.", ok: "Remove", danger: true }))) return;
-    await json(`/api/sources/${sid}`, { method: "DELETE" }); S.open.delete(sid); rememberOpen(); loadSources();
   };
   card.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
     const v = card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value;
     newDashboard(v === "own" ? { template: b.dataset.add, own: true } : { template: b.dataset.add, slot: v });
   });
   card.querySelectorAll("[data-geo-go]").forEach(b => b.onclick = () => geocode(card));
-  const pup = card.querySelector("[data-pup]");
-  if (pup) pup.onclick = () => uploadPlugin(card.querySelector("[data-pfile]"), sid, card.querySelector("[data-pmsg]"));
-  card.querySelector("[data-newtpl]").onclick = () => openTemplateEditor(null, sid);
-  card.querySelectorAll("[data-edtpl]").forEach(b => b.onclick = () => openTemplateEditor(b.dataset.edtpl, sid));
-  card.querySelectorAll("[data-deltpl]").forEach(b => b.onclick = async () => {
-    if (!(await ask("Delete this template?", { body: "Dashboards made from it keep their layout as your own.", ok: "Delete", danger: true }))) return;
-    await json(`/api/templates/${b.dataset.deltpl}`, { method: "DELETE" }); loadSources();
-  });
 }
 function fieldHtml(f) {
   if (f.type === "select") return `<div class="field"><label class="f">${esc(f.label)}</label><select data-field="${esc(f.key)}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
@@ -1132,63 +1080,8 @@ async function geocode(card) {
   box.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { const r = res[+b.dataset.g];
     card.querySelector('[data-field="location.name"]').value = r.name; card.querySelector('[data-field="location.latitude"]').value = r.latitude;
     card.querySelector('[data-field="location.longitude"]').value = r.longitude;
-    box.innerHTML = r.timezone ? `<span class="help">Time zone there: ${esc(r.timezone)} (set it on the Device tab). Press Save.</span>` : ""; });
+    box.innerHTML = r.timezone ? `<span class="help">Time zone there: ${esc(r.timezone)} (set it on the Settings tab). Press Save.</span>` : ""; });
 }
-async function uploadPlugin(input, source, msg) {
-  const f = input.files[0]; if (!f) return;
-  const fd = new FormData(); fd.append("file", f);
-  try {
-    const r = await json(`/api/plugins?source=${encodeURIComponent(source || "")}`, { method: "POST", body: fd });
-    if (r.error) { await tell(`${r.file} failed to load`, r.error); }
-    else flash(msg, r.widgets.length ? `loaded: ${r.widgets.join(", ")}` : "loaded, but it registers no widgets");
-    await loadSources();
-  } catch (e) { tell("Upload failed", e.message); }
-}
-async function loadPlugins() {
-  const list = await json("/api/plugins");
-  $("#plugin-list").innerHTML = list.map(p => `<div class="lib-row"><div><code>${esc(p.file)}</code> ${p.error ? `<span class="chip bad">error</span>` : ""}
-      <div class="help">${p.widgets.length ? "Widgets: " + esc(p.widgets.join(", ")) : "No widgets"}${p.sources.length ? " · Source: " + esc(p.sources.join(", ")) : ""}</div>
-      ${p.error ? `<pre class="msg bad">${esc(p.error)}</pre>` : ""}</div>
-      <div class="row"><button class="small danger" data-pdel="${esc(p.file)}">Remove</button></div></div>`).join("") || `<p class="muted">No plugins yet.</p>`;
-  $$("[data-pdel]").forEach(b => b.onclick = async () => {
-    if (!(await ask(`Remove ${b.dataset.pdel}?`, { body: "A copy stays in /config/data/backups. Its widgets show as unknown on dashboards that use them.", ok: "Remove", danger: true }))) return;
-    await json(`/api/plugins/${encodeURIComponent(b.dataset.pdel)}`, { method: "DELETE" }); loadSources();
-  });
-}
-$("#plugin-up").onclick = () => uploadPlugin($("#plugin-file"), "", $("#plugin-msg"));
-$("#src-new").onclick = async () => {
-  const name = $("#src-new-name").value.trim(); if (!name) return;
-  const r = await send("POST", "/api/sources", { name }); $("#src-new-name").value = "";
-  S.open.add(r.id); rememberOpen(); loadSources();
-};
-// template editor (your own templates)
-async function openTemplateEditor(tid, sid) {
-  S.tedit = { tid, sid };
-  $("#tm-title").textContent = tid ? `Template: ${tid}` : "New template";
-  $("#tm-id").value = tid || ""; $("#tm-id").disabled = !!tid;
-  $("#tm-yaml").value = tid ? await (await api(`/api/templates/${tid}`)).text()
-    : `name: My template\ndescription: ""\nsource: ${sid}\n# variables appear as fields in each dashboard made from this template; use them as \${name}\nvariables:\n  title: {label: Title, type: text, default: Hello}\ngrid: [12, 8]\nstyle: {padding: 16, gap: 12}\nwidgets:\n  - type: header\n    area: [0, 0, 12, 1]\n  - type: text\n    area: [0, 1, 12, 7]\n    options: {text: "\${title}", align: center}\n`;
-  $("#tm-msg").innerHTML = ""; $("#tmodal").classList.add("open");
-}
-$("#tm-cancel").onclick = () => $("#tmodal").classList.remove("open");
-$("#tm-preview").onclick = async () => {
-  let text = $("#tm-yaml").value;
-  try {
-    const m = text.match(/^variables:\n((?:[ \t]+.*\n?)*)/m);
-    text = text.replace(/\$\{([a-z_][a-z0-9_]*)\}/g, (_, k) => { const r = new RegExp(`^\\s+${k}:.*default:\\s*([^,}\\n]+)`, "m").exec(m ? m[1] : ""); return r ? r[1].trim().replace(/^["']|["']$/g, "") : ""; });
-  } catch (e) {}
-  setPreview({ id: "draft", text, name: $("#tm-id").value || "new template" });
-};
-$("#tm-save").onclick = async () => {
-  const id = ($("#tm-id").value || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
-  if (!id) { $("#tm-msg").innerHTML = `<div class="msg bad">Give it an id.</div>`; return; }
-  try {
-    await api(`/api/templates/${id}`, { method: "PUT", body: $("#tm-yaml").value }); $("#tmodal").classList.remove("open"); S.open.add(S.tedit.sid);
-    if ($("#sources").classList.contains("active")) loadSources(); else { await loadSourceData(); renderLibrary(); }
-  }
-  catch (e) { $("#tm-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
-};
-
 // ------------------------------------------------------------------ art (inside Data sources)
 const ART_W = 772, ART_H = 434;
 const ART_SOURCES = [["wmc", "Wikimedia Commons"], ["cma", "Cleveland Museum of Art"], ["aic", "Art Institute of Chicago"], ["met", "The Met"], ["upload", "Your images"]];
@@ -1369,19 +1262,17 @@ async function loadDevice() {
   const d = S.settings.device, st = S.settings;
   $("#s-orientation").value = d.orientation; $("#s-colors").value = String(d.colors);
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
-  $("#s-sync").value = d.sync_hours ?? 3; $("#hold").value = d.manual_hold_minutes ?? 30;
-  $("#s-quick").value = d.quick_browse_seconds ?? 3;
-  const q = (d.quiet_hours || "").split("-");
-  $("#s-quiet-off").checked = !d.quiet_hours; $("#s-quiet-from").value = q[0] || "00:30"; $("#s-quiet-to").value = q[1] || "07:00";
+  $("#s-syncs").value = (d.sync_times || []).join(", "); $("#hold").value = d.manual_hold_minutes ?? 30;
   $("#s-tz").value = d.timezone || "";
   $("#s-days").value = (st.locale?.days || []).join(", "); $("#s-months").value = (st.locale?.months || []).join(", ");
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
   if (!$("#tz-list").children.length) json("/api/timezones").then(z => $("#tz-list").innerHTML = z.map(x => `<option value="${x}">`).join(""));
-  renderRules();
+  renderTimeline();
   const sec = await json("/api/secrets");
   $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
     const t = S.status.device || {};
-  const rows = [["Last seen", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"], ["Woke by", t.wake], ["Showing", t.dashboard ? dashName(t.dashboard) : "–"],
+  const rows = [["Last sync", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"],
+    ["Next sync", S.status.next_sync ? new Date(S.status.next_sync * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "–"],
     ["Battery", t.battery !== undefined ? `${t.battery}%` + (t.mv ? ` · ${t.mv} mV` : "") + batteryLeft(t.battery_history || []) : "–"],
     ["SD card", t.sd_total_mb ? `inkdash uses ${mb(t.sd_used_mb * 1e6)} of ${mb(t.sd_total_mb * 1e6)}` : "–"],
     ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
@@ -1389,44 +1280,67 @@ async function loadDevice() {
   drawBattery(t.battery_history || []);
   json("/api/device-log").then(l => {
     const lines = (l.text || "").trim().split("\n").filter(Boolean).reverse();  // newest first
-    $("#device-log").textContent = lines.length ? lines.join("\n") : "Nothing yet (firmware 1.8 or later).";
+    $("#device-log").textContent = lines.length ? lines.join("\n") : "Nothing yet.";
   }).catch(() => {});
   const fw = S.status.firmware;
   $("#fw-offered").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, ${fw.uploaded})` : "No firmware offered to the X4.";
 }
-function renderRules() {
-  const rules = S.settings.schedule || [];
-  const opts = id => S.status.dashboards.map(d => `<option value="${esc(d.id)}" ${d.id === id ? "selected" : ""}>${esc(d.name)}</option>`).join("");
-  $("#rules").innerHTML = `<tr><th>Days</th><th>From</th><th>To</th><th>Show</th><th></th></tr>` + rules.map((r, i) => `
-    <tr data-rule="${i}"><td class="days">${DAYS.map(d => `<button class="small ${(!r.days || !r.days.length || r.days.includes(d)) ? "on" : ""}" data-day="${d}">${d[0].toUpperCase() + d[1]}</button>`).join("")}</td>
-      <td><input type="time" value="${esc(r.from)}" data-k="from"></td><td><input type="time" value="${esc(r.to)}" data-k="to"></td>
-      <td><select data-k="dashboard">${opts(r.dashboard)}</select></td><td><button class="small danger" data-rm="${i}">✕</button></td></tr>`).join("")
-    + (rules.length ? "" : `<tr><td colspan="5" class="muted">No rules.</td></tr>`);
-  $$("#rules [data-day]").forEach(b => b.onclick = () => b.classList.toggle("on"));
-  $$("#rules [data-rm]").forEach(b => b.onclick = () => { collectRules(); S.settings.schedule.splice(+b.dataset.rm, 1); renderRules(); });
-  const ns = S.status.now_showing || {};
-  $("#sched-now").textContent = ns.scheduled ? `Right now: ${dashName(ns.scheduled)}` : "No rule matches right now.";
+// ---- the day timeline: blocks of dashboards taking turns
+const hm = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
+function renderTimeline() {
+  const blocks = S.settings.timeline || [];
+  const all = S.status.dashboards;
+  $("#tl-blocks").innerHTML = blocks.map((b, i) => `<div class="tl-block" data-blk="${i}">
+      <label class="muted">from <input type="time" data-k="from" value="${esc(b.from)}"></label>
+      <label class="muted">to <input type="time" data-k="to" value="${esc(b.to)}"></label>
+      <label class="muted">each <input type="number" min="5" max="1440" data-k="every" value="${esc(b.every || 60)}"> min</label>
+      <div class="tl-dashes">${(b.dashboards || []).map((id, j) => `<span class="chip">${esc(dashName(id))}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`).join("")}
+        <select data-addd="${i}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">+ dashboard</option>${all.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
+      <button class="small danger" data-rmb="${i}" title="Remove this block">✕</button></div>`).join("")
+    || `<p class="muted">No blocks: the X4 only changes when you press a button.</p>`;
+  $$("[data-blk] input").forEach(inp => inp.oninput = () => { collectTimeline(); drawTimelineBar(); });
+  $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); if (sel.value) S.settings.timeline[+sel.dataset.addd].dashboards.push(sel.value); renderTimeline(); });
+  $$("[data-rmd]").forEach(b => b.onclick = () => { collectTimeline(); const [i, j] = b.dataset.rmd.split(":").map(Number); S.settings.timeline[i].dashboards.splice(j, 1); renderTimeline(); });
+  $$("[data-rmb]").forEach(b => b.onclick = () => { collectTimeline(); S.settings.timeline.splice(+b.dataset.rmb, 1); renderTimeline(); });
+  drawTimelineBar();
 }
-function collectRules() {
-  S.settings.schedule = $$("#rules tr[data-rule]").map(tr => {
-    const days = Array.from(tr.querySelectorAll("[data-day]")).filter(b => b.classList.contains("on")).map(b => b.dataset.day);
-    return { days: days.length === 7 ? [] : days, from: tr.querySelector("[data-k=from]").value, to: tr.querySelector("[data-k=to]").value, dashboard: tr.querySelector("[data-k=dashboard]").value };
+function collectTimeline() {
+  S.settings.timeline = $$("[data-blk]").map(el => ({
+    from: el.querySelector("[data-k=from]").value, to: el.querySelector("[data-k=to]").value,
+    every: Math.max(5, +el.querySelector("[data-k=every]").value || 60),
+    dashboards: [...(S.settings.timeline[+el.dataset.blk]?.dashboards || [])] }));
+}
+function drawTimelineBar() {
+  const blocks = S.settings.timeline || [], segs = [];
+  // drawn last to first, so where blocks overlap the upper one (which wins) is on top
+  [...blocks.entries()].reverse().forEach(([i, b]) => {
+    if (!b.dashboards?.length || !b.from || !b.to) return;
+    const a = hm(b.from), len = ((hm(b.to) - a + 1440) % 1440) || 1440;
+    const label = `${i + 1}. ` + b.dashboards.map(dashName).join(" ↔ ") + ` · ${b.every || 60} min`;
+    if (a + len <= 1440) segs.push([a, len, label, i]); else { segs.push([a, 1440 - a, label, i]); segs.push([0, a + len - 1440, label, i]); }
   });
+  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+  const syncs = ($("#s-syncs").value || "").split(/[ ,]+/).filter(x => /^\d{1,2}:\d{2}$/.test(x));
+  $("#tl-bar").innerHTML = segs.map(([a, len, label, i]) => `<div class="tl-seg" style="left:${a / 14.4}%;width:${len / 14.4}%;background:color-mix(in srgb, var(--accent) ${32 - (i % 3) * 9}%, var(--panel))" title="${esc(label)}">${esc(label)}</div>`).join("")
+    + syncs.map(t => `<div class="tl-sync" style="left:${hm(t) / 14.4}%" title="sync ${t}"></div>`).join("")
+    + `<div class="tl-now" style="left:${nowM / 14.4}%"></div>`;
+  const ns = S.status.now_showing || {};
+  $("#tl-nowtxt").textContent = ns.manual ? `Right now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.timeline ? `Right now: ${dashName(ns.dashboard)}` : "Right now: outside the timeline";
 }
-$("#add-rule").onclick = () => { collectRules(); S.settings.schedule.push({ days: [], from: "07:00", to: "10:00", dashboard: S.status.dashboards[0]?.id }); renderRules(); };
+$("#tl-add").onclick = () => { collectTimeline(); S.settings.timeline = [...(S.settings.timeline || []), { from: "07:00", to: "22:00", every: 60, dashboards: [] }]; renderTimeline(); };
+$("#s-syncs").oninput = drawTimelineBar;
 $("#save-settings").onclick = async () => {
-  collectRules();
+  collectTimeline();
   const st = structuredClone(S.settings), d = st.device;
   d.orientation = $("#s-orientation").value; d.colors = +$("#s-colors").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
-  d.sync_hours = Math.max(1, Math.min(24, +$("#s-sync").value || 3)); d.manual_hold_minutes = +$("#hold").value || 0;
-  d.quick_browse_seconds = Math.max(0, Math.min(60, +$("#s-quick").value || 0));
-  d.quiet_hours = $("#s-quiet-off").checked ? "" : `${$("#s-quiet-from").value}-${$("#s-quiet-to").value}`;
+  d.sync_times = $("#s-syncs").value.split(/[ ,]+/).map(x => x.trim()).filter(Boolean).map(x => x.padStart(5, "0"));
+  d.manual_hold_minutes = +$("#hold").value || 0;
   d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
   const list = v => v.split(",").map(x => x.trim()).filter(Boolean);
   st.locale = {};
   if (list($("#s-days").value).length === 7) st.locale.days = list($("#s-days").value);
   if (list($("#s-months").value).length === 12) st.locale.months = list($("#s-months").value);
-  try { S.settings = (await send("PUT", "/api/settings", st)).settings; flash($("#settings-msg"), "saved"); await loadStatus(); renderRules(); refreshPreview(); }
+  try { S.settings = (await send("PUT", "/api/settings", st)).settings; flash($("#settings-msg"), "saved"); await loadStatus(); renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000); }
   catch (e) { flash($("#settings-msg"), e.message, "bad"); }
 };
 $("#s-fw-auto").onchange = () => $("#save-settings").click();
@@ -1460,7 +1374,7 @@ $("#fw-check").onclick = async () => {
   $("#fw-fetch").disabled = !r.newer;
 };
 $("#fw-fetch").onclick = async () => {
-  try { const r = await json("/api/firmware/fetch", { method: "POST" }); $("#fw-msg").innerHTML = `<div class="msg good">Firmware ${esc(r.version)} downloaded; the X4 installs it on its next wake.</div>`; }
+  try { const r = await json("/api/firmware/fetch", { method: "POST" }); $("#fw-msg").innerHTML = `<div class="msg good">Firmware ${esc(r.version)} downloaded; the X4 installs it at its next sync.</div>`; }
   catch (e) { $("#fw-msg").innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
   loadDevice();
 };
