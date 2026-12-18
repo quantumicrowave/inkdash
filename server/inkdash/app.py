@@ -14,7 +14,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlparse
-from zoneinfo import available_timezones
 
 import httpx
 import yaml
@@ -597,11 +596,6 @@ async def timeline_preview(day: str = ""):
                         "block": tr.block if tr else None})
             last = cur
     return {"turns": out, "syncs": cfg.device.get("sync_times") or []}
-
-
-@app.get("/api/timezones")
-async def timezones():
-    return sorted(z for z in available_timezones() if "/" in z and not z.startswith(("Etc/", "SystemV/")))
 
 
 @app.get("/api/geocode")

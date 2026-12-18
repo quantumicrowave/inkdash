@@ -54,7 +54,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "device": {
         "orientation": "landscape",
         "gray_levels": [0, 85, 170, 255],
-        "timezone": "Europe/Madrid",
         "sync_times": ["06:00", "12:00", "18:00"],  # when the X4 turns WiFi on for new data
         "manual_hold_minutes": 5,
         "firmware_auto_update": False,
@@ -62,14 +61,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "location": {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
     "units": "metric",
-    "locale": {},
     "slots": ["weather", "reading", "highlights", "art"],
     # what the X4 shows by itself through the day: blocks of dashboards taking turns
     "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "every": 60}],
 }
 # keys from earlier versions that mean nothing now (dropped when settings are saved)
-OBSOLETE_DEVICE = ("refresh_minutes", "sync_hours", "quiet_hours", "quick_browse_seconds", "colors")
-OBSOLETE_TOP = ("schedule", "sources", "custom_sources")
+OBSOLETE_DEVICE = ("refresh_minutes", "sync_hours", "quiet_hours", "quick_browse_seconds", "colors", "timezone")
+OBSOLETE_TOP = ("schedule", "sources", "custom_sources", "locale")
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
 MIGRATION_MARK = "migrated-1.4"
@@ -491,7 +489,7 @@ class Config:
 
     @property
     def data(self) -> dict:
-        """Settings view used by widgets (location, units, locale)."""
+        """Settings view used by widgets (location, units)."""
         return self.settings
 
     @property
@@ -500,7 +498,15 @@ class Config:
 
     @property
     def timezone(self) -> str:
-        return self.device.get("timezone") or os.environ.get("TZ") or "UTC"
+        """The container's TZ variable (Unraid sets it); UTC without a valid one."""
+        from zoneinfo import ZoneInfo
+
+        tz = os.environ.get("TZ") or "UTC"
+        try:
+            ZoneInfo(tz)
+        except Exception:
+            return "UTC"
+        return tz
 
     def visible(self, did: str | None) -> bool:
         return bool(did) and did in self.dashboards

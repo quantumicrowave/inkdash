@@ -56,8 +56,7 @@ def wmo(code, is_day=True):
 def _day_name(day, today, ctx) -> str:
     if (day - today).days == 1:
         return "Tomorrow"
-    names = ctx.locale.get("days")
-    return names[day.weekday()] if names and len(names) == 7 else day.strftime("%A")
+    return day.strftime("%A")
 
 
 @register

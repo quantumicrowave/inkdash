@@ -12,7 +12,7 @@ The web UI is built around one distinction: **templates** come with inkdash, **d
 
 - **Dashboards:** *Button 1–4*, or a front button on the X4 mockup, shows what that button does; an empty button offers one of your dashboards, a template, or a blank layout. A dashboard made from a template **follows it**: you fill in what it asks for (an art collection, where highlights come from, how many days of weather) and its name. It follows the X4's orientation too, with the template's portrait layout when there is one. Change its layout and it becomes **your own**: a different arrangement, or something static like the date. The **Library** holds those. A template dashboard left as it is lives on its button (or the timeline) only. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
 - **Data sources:** one card each for Weather, Readwise and Art, with its settings and key, its widgets and its templates. Art's collections and museum search open from the Art card.
-- **Settings:** display (orientation, the gray tones), the sync times, the button hold, time and language, and the **day timeline**.
+- **Settings:** display (orientation, the gray tones), the sync times, the button hold, and the **day timeline**.
 - **Device:** firmware updates, the X4's last report (battery and days left, SD card, next sync) and its wake log, and the server URL and token it connects with.
 
 The ☰ menu in the corner has *Refetch all data*, the light / dark theme, the server's logs (with a download), and an about window.
@@ -55,7 +55,7 @@ data/               caches, Readwise mirrors, hidden highlights, backups of ever
 
 A v1 `config.yaml` is split into these files on first start.
 
-Open `http://<unraid-ip>:8080`. On **Data sources**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the time zone and the day timeline on **Settings**, and you're done.
+Open `http://<unraid-ip>:8080`. On **Data sources**, paste your Readwise token (one token covers highlights and Readwise Books). Search your town in the Weather dashboard's settings, set the day timeline on **Settings**, and you're done. The time zone is the container's `TZ` variable (the Unraid template sets it; UTC without one).
 
 ### SWAG
 

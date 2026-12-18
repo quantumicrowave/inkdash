@@ -54,10 +54,6 @@ class Context:
     def units(self) -> str:
         return self.cfg.data.get("units", "metric")
 
-    @property
-    def locale(self) -> dict:
-        return self.cfg.data.get("locale") or {}
-
     def secret(self, name: str, default: str = "") -> str:
         return self.cfg.secret(name, default)
 

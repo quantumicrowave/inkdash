@@ -2,7 +2,6 @@
 device:
   orientation: landscape        # landscape = buttons on the right; landscape_flipped = on the left
   gray_levels: [0, 85, 170, 255]
-  timezone: Europe/Madrid
   sync_times: ["06:00", "12:00", "18:00"]   # when the X4 turns WiFi on for new data
   manual_hold_minutes: 5        # a dashboard picked on the X4 stays this long before the timeline resumes
   firmware_auto_update: false
@@ -12,7 +11,6 @@ location:
   latitude: 40.4168
   longitude: -3.7038
 units: metric
-locale: {}
 # Dashboards on the four front buttons (ids of files in /config/dashboards)
 slots: [weather, reading, highlights, art]
 # What the X4 shows by itself through the day. Each block's dashboards take turns every

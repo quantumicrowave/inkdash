@@ -32,9 +32,8 @@ class Header(Widget):
 
     def draw(self, c, data, ctx):
         now = ctx.now
-        names = (ctx.locale.get("days"), ctx.locale.get("months"))
-        line1 = _fmt(now, self.opts["date_format"], *names)
-        line2 = _fmt(now, self.opts["sub_format"], *names)
+        line1 = _fmt(now, self.opts["date_format"])
+        line2 = _fmt(now, self.opts["sub_format"])
         title = self.opts["title"] or ""
         if c.w > c.h * 7:  # a thin strip (landscape): everything on one line
             self._strip(c, ctx, line1, line2, title)
@@ -67,12 +66,7 @@ class Header(Widget):
                 c.text((x - min(28, c.h * 0.7) - 2, mid), f"{pct}%", size=13, anchor="rm")
 
 
-def _fmt(dt, fmt: str, days=None, months=None) -> str:
-    """strftime with optional translated day/month names from `locale:` in config."""
-    if days and "%A" in fmt:
-        fmt = fmt.replace("%A", days[dt.weekday()])
-    if months and "%B" in fmt:
-        fmt = fmt.replace("%B", months[dt.month - 1])
+def _fmt(dt, fmt: str) -> str:
     try:
         return dt.strftime(fmt)
     except ValueError:  # %-d is not portable

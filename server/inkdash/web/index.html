@@ -417,14 +417,6 @@
             <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div>
             <div class="help">Then the day timeline takes over again.</div></div>
         </div>
-        <div class="card">
-          <h3>Time and language</h3>
-          <div class="field" style="margin-top:10px"><label class="f">Time zone</label><input type="text" id="s-tz" list="tz-list"><datalist id="tz-list"></datalist></div>
-          <div class="field"><label class="f">Day and month names (optional)</label>
-            <input type="text" id="s-days" placeholder="Lunes, Martes, … (7, Monday first)">
-            <input type="text" id="s-months" placeholder="enero, febrero, … (12)" style="margin-top:6px"></div>
-          <p class="help">Location and units are with the Weather data source.</p>
-        </div>
       </div>
       <div class="card">
         <h3>Day timeline</h3>
@@ -1104,21 +1096,10 @@ function bindSourceCard(card, src) {
     const v = card.querySelector(`[data-add-slot="${b.dataset.add}"]`).value;
     newDashboard(v === "own" ? { template: b.dataset.add, own: true } : { template: b.dataset.add, slot: v });
   });
-  card.querySelectorAll("[data-geo-go]").forEach(b => b.onclick = () => geocode(card));
 }
 function fieldHtml(f) {
   if (f.type === "select") return `<div class="field"><label class="f">${esc(f.label)}</label><select data-field="${esc(f.key)}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
-  const geo = f.geocode ? `<div class="inline" style="margin-top:6px"><input type="search" data-geo-q placeholder="Search a city…"><button class="small" data-geo-go style="flex:0">Find</button></div><div class="vlist" data-geo-res style="margin-top:6px"></div>` : "";
-  return `<div class="field"><label class="f">${esc(f.label)}</label><input type="${f.type === "number" ? "number" : "text"}" step="any" data-field="${esc(f.key)}" value="${esc(f.value ?? "")}">${geo}</div>`;
-}
-async function geocode(card) {
-  const q = card.querySelector("[data-geo-q]").value.trim(); if (!q) return;
-  const res = await json(`/api/geocode?q=${encodeURIComponent(q)}`), box = card.querySelector("[data-geo-res]");
-  box.innerHTML = res.map((r, i) => `<button class="small" data-g="${i}">${esc(r.name)}, ${esc(r.admin || "")} ${esc(r.country || "")}</button>`).join("") || `<span class="muted">Nothing found.</span>`;
-  box.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { const r = res[+b.dataset.g];
-    card.querySelector('[data-field="location.name"]').value = r.name; card.querySelector('[data-field="location.latitude"]').value = r.latitude;
-    card.querySelector('[data-field="location.longitude"]').value = r.longitude;
-    box.innerHTML = r.timezone ? `<span class="help">Time zone there: ${esc(r.timezone)} (set it on the Settings tab). Press Save.</span>` : ""; });
+  return `<div class="field"><label class="f">${esc(f.label)}</label><input type="${f.type === "number" ? "number" : "text"}" step="any" data-field="${esc(f.key)}" value="${esc(f.value ?? "")}"></div>`;
 }
 // ------------------------------------------------------------------ art (inside Data sources)
 const ART_W = 772, ART_H = 434;
@@ -1301,10 +1282,7 @@ async function loadDevice() {
   $("#s-orientation").value = d.orientation; 
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
   $("#s-syncs").value = (d.sync_times || []).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
-  $("#s-tz").value = d.timezone || "";
-  $("#s-days").value = (st.locale?.days || []).join(", "); $("#s-months").value = (st.locale?.months || []).join(", ");
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
-  if (!$("#tz-list").children.length) json("/api/timezones").then(z => $("#tz-list").innerHTML = z.map(x => `<option value="${x}">`).join(""));
   renderTimeline();
   const sec = await json("/api/secrets");
   $("#device-token").value = sec.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
@@ -1387,11 +1365,7 @@ $("#save-settings").onclick = async () => {
   d.orientation = $("#s-orientation").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
   d.sync_times = $("#s-syncs").value.split(/[ ,]+/).map(x => x.trim()).filter(Boolean).map(x => x.padStart(5, "0"));
   d.manual_hold_minutes = +$("#hold").value || 0;
-  d.timezone = $("#s-tz").value.trim(); d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
-  const list = v => v.split(",").map(x => x.trim()).filter(Boolean);
-  st.locale = {};
-  if (list($("#s-days").value).length === 7) st.locale.days = list($("#s-days").value);
-  if (list($("#s-months").value).length === 12) st.locale.months = list($("#s-months").value);
+  d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
   try { S.settings = (await send("PUT", "/api/settings", st)).settings; flash($("#settings-msg"), "saved"); await loadStatus(); renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000); }
   catch (e) { flash($("#settings-msg"), e.message, "bad"); }
 };
