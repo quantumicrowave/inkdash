@@ -24,7 +24,6 @@ class Immich(Widget):
     description = "Photos from a photo list of Immich albums, labelled with where and when they were taken."
     options = {
         "list": {"default": "", "help": "Photo list id (from the Photos tab)."},
-        "dither": {"default": "floyd", "help": "floyd | atkinson | ordered | none"},
     }
     secrets = ["immich_url", "immich_key"]
     ttl = 1800
@@ -46,10 +45,9 @@ class Immich(Widget):
             raise ValueError("no photos in this list: add an album with photos on the Photos tab")
         asset = assets[ctx.page % len(assets)]
         raw = await photos.picture(ctx.cfg, ctx.http, asset["id"])
-        return {"asset": {"id": asset["id"]}, "label": photos.label(asset), "raw": raw, "count": len(assets),
-                "fit": lst.get("fit", "contain"), "caption": lst.get("caption", True)}
+        return {"asset": {"id": asset["id"]}, "label": photos.meta_for(lst, asset), "raw": raw, "count": len(assets),
+                "item": photos.item_for(lst, asset["id"])}
 
     def draw(self, c, data, ctx):
-        item = {"fit": data["fit"], "dither": self.opts["dither"], "caption": "auto", "adjust": {"autocontrast": True}}
-        img = artlib.render_item(data["raw"], data["label"], item, c.w, c.h, c.levels, caption=data["caption"])
+        img = artlib.render_item(data["raw"], data["label"], data["item"], c.w, c.h, c.levels, caption=True)
         c.img.paste(img, (0, 0))

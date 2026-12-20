@@ -77,7 +77,7 @@ WHOLE_KEYS = ("rotations", "day")  # given as a whole, never merged with the def
 # keys from earlier versions that mean nothing now (dropped when settings are saved)
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
-CUSTOM_KEYS = ("variables", "name", "description")
+CUSTOM_KEYS = ("variables", "name", "description", "side")
 
 
 class ConfigError(Exception):
@@ -589,7 +589,7 @@ DEFAULT_HIGHLIGHT_LISTS = {"favourites": {"name": "Favourites", "source": "favor
 LIST_KEYS = {"name", "source", "categories", "min_words", "max_words", "books", "exclude_books", "authors", "tags"}
 
 
-PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden"}
+PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden", "defaults", "photos"}
 
 
 def validate_photo_lists(lists: dict) -> None:

@@ -240,7 +240,24 @@ def draw(dash: dict, items, ctx: Context, levels=GRAY4, side=()) -> Image.Image:
 
 
 SIDE_GLYPHS = {"previous": ("chevron-left", "chevron-up"), "next": ("chevron-right", "chevron-down"),
-               "review": ("chevron-right", "chevron-down"), "hide": ("eye-off-outline", "eye-off-outline")}
+               "review": ("chevron-right", "chevron-down"), "hide": ("eye-off-outline", "eye-off-outline"),
+               "random": ("shuffle-variant", "shuffle-variant")}
+# what a dashboard's side buttons can be set to (`side: [left, right]` in its file)
+SIDE_LEFT = ("previous", "hide", "random", "")
+SIDE_RIGHT = ("next", "random", "")
+
+
+def side_for(dash: dict, lead) -> tuple:
+    """The side buttons' actions: the dashboard's own choice, else its widget's. The Daily
+    Review's are fixed; hiding is only for highlights."""
+    base = tuple(lead.side) if lead is not None and lead.side else ()
+    want = dash.get("side")
+    if not base or base == ("previous", "review") or not isinstance(want, list) or len(want) != 2:
+        return base
+    left, right = (str(x or "") for x in want)
+    if left not in SIDE_LEFT or right not in SIDE_RIGHT or (left == "hide" and "hide" not in base):
+        return base
+    return (left, right)
 
 
 def side_hints(page: Canvas, orientation: str, side) -> None:
@@ -334,7 +351,7 @@ CACHE = DataCache()
 
 
 async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 0, preview: bool = False,
-                 allow_gray: bool = True):
+                 allow_gray: bool = True, show_side: bool = True):
     """Returns (logical image snapped to panel tones, panel image, normalised page, page count, levels)."""
     ctx = make_context(cfg, http, state, page, dash, preview, absolute=True)
     items = await fetch_all(dash, ctx)
@@ -346,7 +363,7 @@ async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 
     levels = tone_levels(cfg, dash) if allow_gray else None
     lead = next((w for _, _, w, e in items if w is not None and e is not None and e.data is not None
                  and w.page_count(e.data)), None) or next((w for _, _, w, _ in items if w is not None), None)
-    img = draw(dash, items, ctx, levels, side=tuple(lead.side) if lead is not None and lead.side else ())
+    img = draw(dash, items, ctx, levels, side=side_for(dash, lead) if show_side else ())
     return snap(img, levels), to_device(img, dash.get("orientation", "landscape"), levels), ctx.page, n, levels
 
 

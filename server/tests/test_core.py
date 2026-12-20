@@ -290,5 +290,44 @@ with TestClient(A.app) as c:
     r = c.post("/api/dashboards", json={"template": "immich"})
     check(c.get(f"/api/preview/{r.json()['id']}.png").headers.get("X-Page-Count") == "2", "a photos dashboard plays the list")
     check(c.put("/api/photos/lists", json={"lists": {"x": {"order": "sideways"}}}).status_code == 400, "bad list refused")
+    # a photo tuned on its own; the rest follow the list's defaults
+    lists = c.get("/api/photos").json()["lists"]
+    lists["lisbon"]["defaults"] = {"fit": "cover", "caption": "none"}
+    c.put("/api/photos/lists", json={"lists": lists})
+    aid = g["items"][1]["id"]
+    r = c.put("/api/photos/item", json={"list": "lisbon", "asset": aid, "item": {"fit": "cover", "caption": "below", "crop": [0, 0, .5, .5], "title": "Alfama"}})
+    check(r.json()["item"]["caption"] == "below" and A.cfg.photo_lists["lisbon"]["photos"][aid] == {"caption": "below", "crop": [0, 0, .5, .5], "title": "Alfama"},
+          f"only what differs is kept: {A.cfg.photo_lists['lisbon'].get('photos')}")
+    g = c.get("/api/photos/assets", params={"list": "lisbon"}).json()
+    one = next(x for x in g["items"] if x["id"] == aid)
+    check(one["label"]["title"] == "Alfama" and one["changed"], "its own title")
+    check(c.post("/api/photos/render.png", json={"list": "lisbon", "asset": aid, "item": {"dither": "none"}}).status_code == 200, "editor render")
+
+    # ---- side buttons chosen per dashboard
+    c.patch("/api/dashboards/art", json={"side": ["random", "next"]})
+    r = c.get("/api/preview/art.png")
+    check(r.headers["X-Side"] == "random,next", f"side buttons: {r.headers['X-Side']}")
+    check(c.patch("/api/dashboards/art", json={"side": ["jump", "next"]}).status_code == 400, "unknown action refused")
+    c.patch("/api/dashboards/art", json={"side": ["hide", "next"]})
+    check(c.get("/api/preview/art.png").headers["X-Side"] == "previous,next", "hiding is only for highlights")
+    c.patch("/api/dashboards/art", json={"side": None})
+
+    # ---- importing artworks from a CSV
+    async def fake_download(client, url):
+        if "broken" in url:
+            raise ValueError("example.org answered 404")
+        return artlib.store_upload(url.rsplit("/", 1)[-1], buf.getvalue())
+    real_download, artlib.download = artlib.download, fake_download
+    csv_text = ('file name,artist,year,location,image,seen\n'
+                '"Impression, Sunrise",[[Claude Monet]],1872,[[Musée Marmottan Monet]],![](https://thumb.wikimedia.org/x/sunrise.png),false\n'
+                'Lost,[[Nobody]],1900,Nowhere,![](https://example.org/broken.png),false\n')
+    r = c.post("/api/art/import?collection=mine", files={"file": ("Paintings.csv", csv_text.encode(), "text/csv")}).json()
+    check(r["added"] == 1 and len(r["failed"]) == 1, f"import: {r}")
+    a = A.cfg.art["artworks"][r["ids"][0]]
+    check(a["title"] == "Impression, Sunrise" and a["artist"] == "Claude Monet" and a["place"] == "Musée Marmottan Monet"
+          and r["ids"][0] in A.cfg.collections["mine"]["items"], f"labelled and in the collection: {a}")
+    r = c.post("/api/art/import", files={"file": ("Paintings.csv", csv_text.encode(), "text/csv")}).json()
+    check(r["skipped"] == 1 and r["added"] == 0, "already there: skipped")
+    artlib.download = real_download
 
 print(f"core checks passed: {ok}")

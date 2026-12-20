@@ -362,3 +362,47 @@ def _label(d, box, meta, align_bottom: bool, one_line: bool = False):
             d.text((x, ty + lh * 0.8), ln, font=f, anchor="ls", fill=0)
             ty += lh
         ty += 6
+
+
+# ---- importing a list of artworks (a CSV, e.g. exported from Obsidian or a spreadsheet) ----
+CSV_FIELDS = {"title": ("title", "name", "file name", "filename", "painting", "artwork"),
+              "artist": ("artist", "painter", "author", "creator"),
+              "year": ("year", "date"),
+              "place": ("location", "place", "museum", "where", "collection"),
+              "image": ("image", "url", "link", "picture", "img")}
+
+
+def _plain(v: str) -> str:
+    """[[Wiki links]] and markdown images reduced to their text or address."""
+    v = str(v or "").strip()
+    m = re.search(r"!\[[^\]]*\]\(([^)\s]+)\)", v)
+    if m:
+        return m.group(1)
+    return re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", lambda m: m.group(2) or m.group(1), v).strip()
+
+
+def parse_csv(text: str) -> list[dict]:
+    """Rows of {title, artist, year, place, image} from a CSV with a header row; other
+    columns are ignored."""
+    import csv
+    import io
+
+    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+    if not rows:
+        return []
+    head = [h.strip().lower() for h in rows[0]]
+    col = {k: next((head.index(n) for n in names if n in head), None) for k, names in CSV_FIELDS.items()}
+    if col["image"] is None:
+        raise ValueError("the CSV needs a column with each picture's link (image, url or link)")
+    out = []
+    for r in rows[1:]:
+        get = lambda k: _plain(r[col[k]]) if col[k] is not None and col[k] < len(r) else ""
+        if not get("image"):
+            continue
+        out.append({k: get(k) for k in CSV_FIELDS})
+    return out
+
+
+def fix_link(url: str) -> str:
+    """thumb.wikimedia.org is not a real host: Wikimedia's thumbnails live on upload.wikimedia.org."""
+    return re.sub(r"^https?://thumb\.wikimedia\.org/", "https://upload.wikimedia.org/", url.strip())

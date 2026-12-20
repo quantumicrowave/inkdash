@@ -52,7 +52,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.11.0"
+#define FW_VERSION "1.12.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -602,6 +602,14 @@ static void drawSideInto() {
       }
       gfx.fillCircle(x, y, 2, 1);
       for (int8_t o = -2; o <= 2; o++) gfx.drawLine(x - 8 + o, y + 8, x + 8 + o, y - 8, o == -2 || o == 2 ? 0 : 1);
+      continue;
+    }
+    if (!strcmp(a, "random")) {  // a die
+      gfx.drawRoundRect(x - 8, y - 8, 17, 17, 4, 1);
+      gfx.drawRoundRect(x - 7, y - 7, 15, 15, 3, 1);
+      for (const int8_t d : {-4, 0, 4}) gfx.fillCircle(x + d, y + d, 1, 1);
+      gfx.fillCircle(x - 4, y + 4, 1, 1);
+      gfx.fillCircle(x + 4, y - 4, 1, 1);
       continue;
     }
     // a chevron: back for "previous", on for "next" and the review
@@ -2120,6 +2128,10 @@ static int16_t stepItem(uint8_t n, int16_t k, int8_t dir) {
     return skipHidden(n, (k - 1 + d.count) % d.count, -1);
   }
   if (!strcmp(action, "next")) return skipHidden(n, (k + 1) % d.count, 1);
+  if (!strcmp(action, "random") && d.count > 1) {  // any other item
+    const int16_t r = (k + 1 + esp_random() % (d.count - 1)) % d.count;
+    return skipHidden(n, r, 1);
+  }
   if (!strcmp(action, "review")) return k + 1 < d.count ? k + 1 : (d.done[0] ? d.count : k);
   return k;
 }

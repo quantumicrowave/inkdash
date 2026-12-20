@@ -170,7 +170,7 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
             continue
         n, did, dash, ctx0, items0, count = p
         lead, lead_e = lead_widget(items0)
-        side = tuple(lead.side) if lead is not None and lead.side else ("", "")
+        side = render.side_for(dash, lead) or ("", "")
         ahead = horizon_changes(cfg, dash, items0, ctx0)
         keys, ids, variants = [], [], []
         for k in range(count):

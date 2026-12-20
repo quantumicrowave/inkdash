@@ -29,7 +29,7 @@ from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigEr
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -69,6 +69,8 @@ async def _background():
         try:
             cfg.reload()
             await render.warm(cfg, http, state)
+            if cfg.photo_lists and cfg.secret("immich_key"):
+                await photos.prefetch(cfg, http)  # new photos in the albums come down too
             if cfg._sig != last_sig:
                 last_sig = cfg._sig
                 sync.mark_dirty()
@@ -651,7 +653,8 @@ def _dash_view(did: str, d: dict) -> dict:
             "kind": "template" if tid else "personal", "template": tid,
             "customized": bool(not tid or any(k in raw for k in ("variables", "name", "description"))),
             "side_help": lead.side_help if lead is not None else "",
-            "side": list(lead.side) if lead is not None and lead.side else [],
+            "side": list(render.side_for(d, lead)),
+            "widget_side": list(lead.side) if lead is not None and lead.side else [],
             "rotates": lead.rotates if lead is not None else None,
             "template_name": (tpl or {}).get("name"),
             "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},
@@ -727,10 +730,15 @@ async def delete_dashboard(did: str):
 
 @app.patch("/api/dashboards/{did}")
 async def patch_dashboard(did: str, request: Request):
-    """Change a dashboard's name, description or template variables without the YAML editor."""
+    """Change a dashboard's name, description, template variables or side buttons without the
+    YAML editor (null or "": back to the default)."""
     body = await request.json()
     d = yaml.safe_load(cfg.dashboard_text(did)) or {}
-    for k in ("name", "description", "variables"):
+    if isinstance(body.get("side"), list) and len(body["side"]) == 2:
+        left, right = (str(x or "") for x in body["side"])
+        if left not in render.SIDE_LEFT or right not in render.SIDE_RIGHT:
+            raise HTTPException(400, "side buttons: left previous|hide|random|nothing, right next|random|nothing")
+    for k in ("name", "description", "variables", "side"):
         if k in body:
             if body[k] in (None, ""):
                 d.pop(k, None)
@@ -863,6 +871,7 @@ async def put_photo_lists(request: Request):
     cfg.save_photo_lists(body.get("lists", body))
     render.CACHE.entries.clear()
     sync.mark_dirty()
+    asyncio.create_task(photos.prefetch(cfg, http))  # every photo onto the server now
     return {"ok": True, "lists": cfg.photo_lists}
 
 
@@ -875,8 +884,11 @@ async def photo_assets(list: str = "", rules: str = ""):
         raise HTTPException(404, "no such photo list")
     items = await photos.list_assets(cfg, http, lst, include_hidden=True)
     return {"count": sum(not x["_hidden"] for x in items), "hidden": sum(x["_hidden"] for x in items),
-            "items": [{"id": x["id"], "hidden": x["_hidden"], "label": photos.label(x), "taken": photos.taken(x)[:10]}
-                      for x in items]}
+            "items": [{"id": x["id"], "hidden": x["_hidden"], "label": photos.meta_for(lst, x), "taken": photos.taken(x)[:10],
+                       "stored": photos.stored(x["id"]), "changed": x["id"] in (lst.get("photos") or {}),
+                       "item": photos.item_for(lst, x["id"])}
+                      for x in items],
+            "defaults": photos.defaults(lst), "progress": photos.progress}
 
 
 @app.get("/api/photos/thumb/{asset}.jpg")
@@ -887,34 +899,82 @@ async def photo_thumb(asset: str):
     return Response(artlib.as_jpeg(raw, 360), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
-@app.get("/api/photos/render/{asset}.png")
-async def photo_render(asset: str, fit: str = "contain", caption: int = 1, w: int = 776, h: int = 436,
-                       scale: float = 1.0):
-    """How a photo looks on the X4."""
+def _asset_id(asset: str) -> str:
     if not re.fullmatch(r"[0-9a-f-]{36}", asset):
         raise HTTPException(400, "bad asset id")
+    return asset
+
+
+async def _photo_png(lst: dict, asset: str, item: dict | None, w: int, h: int, scale: float) -> Response:
     raw = await photos.picture(cfg, http, asset)
-    meta = {"title": "", "artist": "", "date": "", "museum": ""}
-    for lst in (cfg.photo_lists or {}).values():  # the label, from a list that has it cached
-        for album in lst.get("albums") or []:
-            try:
-                found = next((x for x in await photos.album_assets(cfg, http, album) if x["id"] == asset), None)
-            except ValueError:
-                found = None
-            if found:
-                meta = photos.label(found)
-                break
-        else:
-            continue
-        break
-    item = {"fit": fit if fit in ("contain", "cover") else "contain", "dither": "floyd", "caption": "auto",
-            "adjust": {"autocontrast": True}}
-    img = artlib.render_item(raw, meta, item, int(w), int(h), render.tone_levels(cfg, {}), caption=bool(caption))
+    found = None
+    for album in lst.get("albums") or []:
+        try:
+            found = next((x for x in await photos.album_assets(cfg, http, album) if x["id"] == asset), None)
+        except ValueError:
+            pass
+        if found:
+            break
+    meta = photos.meta_for(lst, found or {"id": asset})
+    it = photos.item_for(lst, asset) | (item or {})
+    meta |= {k: it[k] for k in ("title", "date") if it.get(k)}
+    img = artlib.render_item(raw, meta, it, int(w), int(h), render.tone_levels(cfg, {}), caption=True)
     if scale < 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))
     buf = io.BytesIO()
     img.save(buf, "PNG")
-    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/photos/render/{asset}.png")
+async def photo_render(asset: str, list: str = "", rules: str = "", w: int = 776, h: int = 436, scale: float = 1.0):
+    """How a photo looks on the X4, as list `list` shows it (or with its unsaved `rules`)."""
+    lst = json.loads(rules) if rules else (cfg.photo_lists or {}).get(list) or {}
+    return await _photo_png(lst, _asset_id(asset), None, w, h, scale)
+
+
+@app.post("/api/photos/render.png")
+async def photo_render_draft(request: Request, w: int = 776, h: int = 436):
+    """{list, asset, item}: a photo with unsaved changes, for the editor."""
+    body = await request.json()
+    lst = (cfg.photo_lists or {}).get(str(body.get("list"))) or {}
+    return await _photo_png(lst, _asset_id(str(body.get("asset"))), body.get("item") or {}, w, h, 1.0)
+
+
+@app.get("/api/photos/source/{asset}.jpg")
+async def photo_source(asset: str):
+    raw = await photos.picture(cfg, http, _asset_id(asset))
+    return Response(artlib.as_jpeg(raw, 1200), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.put("/api/photos/item")
+async def photo_item(request: Request):
+    """{list, asset, item}: how one photo is shown (what differs from the list's defaults)."""
+    body = await request.json()
+    lists = copy.deepcopy(cfg.photo_lists or {})
+    lst = lists.get(str(body.get("list")))
+    if lst is None:
+        raise HTTPException(404, "no such photo list")
+    aid = _asset_id(str(body.get("asset")))
+    base = photos.defaults(lst)
+    own = {k: v for k, v in (body.get("item") or {}).items() if k in photos.TUNING and v not in (None, "")
+           and base.get(k) != v}
+    ph = lst.setdefault("photos", {})
+    if own:
+        ph[aid] = own
+    else:
+        ph.pop(aid, None)
+    if "hidden" in body:
+        lst["hidden"] = [x for x in lst.get("hidden") or [] if x != aid] + ([aid] if body["hidden"] else [])
+    cfg.save_photo_lists(lists)
+    render.CACHE.entries.clear()
+    sync.mark_dirty()
+    return {"ok": True, "item": photos.item_for(lst, aid), "list": cfg.photo_lists.get(str(body.get("list")))}
+
+
+@app.get("/api/photos/progress")
+async def photo_progress():
+    return photos.progress
 
 
 @app.put("/api/photos/hidden")
@@ -1028,7 +1088,8 @@ async def icon_png(name: str, size: int = 48):
 
 # ---------------------------------------------------------------------- previews
 @app.post("/api/preview.png")
-async def preview_draft(request: Request, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False):
+async def preview_draft(request: Request, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False,
+                        side: bool = False):
     """Render a dashboard from YAML that may not be saved (editor and templates)."""
     text = (await request.body()).decode("utf-8")
     try:
@@ -1040,20 +1101,22 @@ async def preview_draft(request: Request, page: int = 0, mode: str = "logical", 
         validate_dashboard(d, cfg.settings)
     except (ConfigError, yaml.YAMLError) as e:
         return JSONResponse({"error": str(e)}, status_code=400)
-    return await _preview(d, page, mode, scale, bw)
+    return await _preview(d, page, mode, scale, bw, side)
 
 
 @app.get("/api/preview/{did}.png")
-async def preview_saved(did: str, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False):
+async def preview_saved(did: str, page: int = 0, mode: str = "logical", scale: float = 1.0, bw: bool = False,
+                        side: bool = False):
     d = cfg.get_dashboard(did)
     if not d:
         raise HTTPException(404, "no such dashboard")
-    return await _preview(d, page, mode, scale, bw)
+    return await _preview(d, page, mode, scale, bw, side)
 
 
-async def _preview(d: dict, page: int, mode: str, scale: float, bw: bool = False):
-    """bw: as the X4 shows it while you browse (its quick black-and-white frame)."""
-    logical, panel, norm, n, levels = await render.render(cfg, http, state, d, page, preview=True)
+async def _preview(d: dict, page: int, mode: str, scale: float, bw: bool = False, side: bool = False):
+    """bw: as the X4 shows it while you browse (its quick black-and-white frame); side: with
+    the icons the X4 draws by its side buttons while it's awake."""
+    logical, panel, norm, n, levels = await render.render(cfg, http, state, d, page, preview=True, show_side=side)
     img = panel if mode == "device" else logical
     img = img.convert("L")
     if bw:
@@ -1065,7 +1128,7 @@ async def _preview(d: dict, page: int, mode: str, scale: float, bw: bool = False
     lead = _lead(d)
     return Response(buf.getvalue(), media_type="image/png",
                     headers={"X-Page": str(norm), "X-Page-Count": str(n or 0), "Cache-Control": "no-store",
-                             "X-Side": ",".join(lead.side) if lead is not None and lead.side else "",
+                             "X-Side": ",".join(render.side_for(d, lead)),
                              "X-Side-Help": quote(lead.side_help if lead is not None else ""),
                              "X-Boxes": ";".join(f"{w.get('type')},{x},{y},{bw},{bh}"
                                                  for w, (x, y, bw, bh) in render.layout(d))})
@@ -1172,6 +1235,44 @@ async def art_upload(file: UploadFile = File(...), collection: str = ""):
     if len(data) > artlib.MAX_DOWNLOAD:
         raise HTTPException(413, "that picture is over 40 MB")
     return {"ok": True, "id": _add_artwork(artlib.store_upload(file.filename or "picture.jpg", data), collection)}
+
+
+@app.post("/api/art/import")
+async def art_import(file: UploadFile = File(...), collection: str = ""):
+    """A CSV of artworks (title, artist, year, location, image link): each picture is downloaded
+    once and labelled; ones already in the pool (same title and artist) are skipped."""
+    try:
+        rows = artlib.parse_csv((await file.read()).decode("utf-8", "replace"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    have = {((a.get("title") or "").lower(), (a.get("artist") or "").lower()) for a in (cfg.art.get("artworks") or {}).values()}
+    todo = [r for r in rows if (r["title"].lower(), r["artist"].lower()) not in have or not r["title"]]
+    skipped = len(rows) - len(todo)
+    sem = asyncio.Semaphore(3)
+
+    async def one(r):
+        async with sem:
+            try:
+                return r, await artlib.download(http.client, artlib.fix_link(r["image"])), ""
+            except Exception as e:
+                return r, None, str(e) or type(e).__name__
+
+    results = await asyncio.gather(*(one(r) for r in todo))
+    art = copy.deepcopy(cfg.art)
+    added, failed = [], []
+    for r, f, err in results:
+        if not f:
+            failed.append({"title": r["title"] or r["image"], "error": err})
+            continue
+        aid = new_art_id(art["artworks"], r["title"] or Path(f).stem)
+        art["artworks"][aid] = {"file": f} | {k: r[k] for k in ("title", "artist", "year", "place") if r[k]}
+        if collection in art["collections"]:
+            art["collections"][collection].setdefault("items", []).append(aid)
+        added.append(aid)
+    if added:
+        cfg.save_art(art)
+        sync.mark_dirty()
+    return {"ok": True, "added": len(added), "skipped": skipped, "failed": failed, "ids": added}
 
 
 @app.post("/api/art/fetch")

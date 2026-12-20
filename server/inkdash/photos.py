@@ -132,6 +132,62 @@ async def list_assets(cfg, http, lst: dict, include_hidden: bool = False) -> lis
     return [x for x in assets if x["id"] not in hidden]
 
 
+DEFAULTS = {"fit": "contain", "caption": "auto", "dither": "floyd", "adjust": {"autocontrast": True}}
+TUNING = ("crop", "rotate", "fit", "caption", "dither", "adjust", "title", "date")
+
+
+def defaults(lst: dict) -> dict:
+    """A list's settings for its photos (new ones too)."""
+    d = dict(DEFAULTS) | {k: v for k, v in (lst.get("defaults") or {}).items() if k in DEFAULTS}
+    if lst.get("caption") is False:
+        d["caption"] = "none"
+    if lst.get("fit") in ("contain", "cover") and "fit" not in (lst.get("defaults") or {}):
+        d["fit"] = lst["fit"]
+    return d
+
+
+def item_for(lst: dict, asset_id: str) -> dict:
+    """How one photo is shown: the list's defaults, with what was changed for that photo."""
+    own = (lst.get("photos") or {}).get(asset_id) or {}
+    return defaults(lst) | {k: v for k, v in own.items() if k in TUNING}
+
+
+def meta_for(lst: dict, asset: dict) -> dict:
+    own = (lst.get("photos") or {}).get(asset.get("id")) or {}
+    return label(asset) | {k: own[k] for k in ("title", "date") if own.get(k)}
+
+
+progress = {"done": 0, "total": 0, "running": False, "failed": 0}
+
+
+async def prefetch(cfg, http) -> None:
+    """Every photo of every list copied to the server, so the X4's frames never wait on Immich."""
+    if progress["running"]:
+        return
+    progress.update(done=0, total=0, running=True, failed=0)
+    try:
+        ids: list[str] = []
+        for lst in (cfg.photo_lists or {}).values():
+            try:
+                ids += [x["id"] for x in await list_assets(cfg, http, lst)]
+            except ValueError:
+                continue
+        ids = list(dict.fromkeys(ids))
+        progress["total"] = len(ids)
+        for aid in ids:
+            try:
+                await picture(cfg, http, aid)
+            except Exception:
+                progress["failed"] += 1
+            progress["done"] += 1
+    finally:
+        progress["running"] = False
+
+
+def stored(asset_id: str) -> bool:
+    return (STORE / f"{asset_id}.jpg").exists()
+
+
 def label(asset: dict) -> dict:
     ex = asset.get("exifInfo") or {}
     where = ", ".join(x for x in (ex.get("city"), ex.get("country")) if x)

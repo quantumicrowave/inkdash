@@ -198,7 +198,7 @@
   .tab.active { display: flex; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
   .thumb { width: 100%; aspect-ratio: 5/3; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; display: block; cursor: pointer; }
   .msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; white-space: pre-wrap; }
   .msg.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
@@ -262,6 +262,7 @@
   .res-err { height: 130px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--chip); color: var(--muted); font-size: 13px; }
   .pv-mode { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-top: 6px; }
   .pv-mode button { border: none; border-radius: 0; padding: 3px 12px; font-size: 12.5px; background: var(--panel); color: var(--muted); }
+  .pv-side { margin-left: 10px; font-size: 12.5px; }
   .pv-mode button.on { background: var(--accent); color: var(--accent-ink); }
   .add-art { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
   .add-art .inline { min-width: 260px; }
@@ -311,6 +312,8 @@
   /* the day: parts of the day, each playing a rotation */
   .ns { margin-top: 8px; font-size: 13.5px; } .ns table { margin-top: 6px; } .ns td, .ns th { padding: 3px 10px 3px 0; text-align: left; vertical-align: top; }
   .ns h4 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; } @media (max-width: 760px) { .grid4 { grid-template-columns: 1fr 1fr; } }
+  label.sub { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
   .bad-text { color: var(--bad); }
   .gal-card.off { opacity: .55; cursor: not-allowed; }
   .day-bar { position: relative; height: 46px; border: 1px solid var(--line); border-radius: 10px; margin-top: 12px; background: var(--chip); user-select: none; -webkit-user-select: none; }
@@ -330,10 +333,12 @@
   .day-hours span { position: absolute; transform: translateX(-50%); } .day-hours span:first-child { transform: none; } .day-hours span:last-child { transform: translateX(-100%); }
   .part-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--chip); }
   .part-edit input.t { width: 84px; } .part-edit select { width: auto; }
-  .rot { border-left: 4px solid var(--kc, var(--line)); padding: 10px 0 10px 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-  .rot-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .rot-head input { width: auto; flex: 1 1 160px; font-weight: 600; border-color: transparent; background: transparent; padding-left: 4px; }
-  .rot-head input:hover, .rot-head input:focus { border-color: var(--line); background: var(--panel); }
+  .rot { border-left: 4px solid var(--kc, var(--line)); padding: 2px 0 4px 10px; margin-top: 10px; display: grid; grid-template-columns: 1fr auto auto; gap: 2px 8px; align-items: center; }
+  .rot .rot-dashes { grid-column: 1 / -1; order: 3; }
+  .rot-dashes .chip { padding-top: 2px; padding-bottom: 2px; }
+  .rot-name { width: 100%; font-weight: 600; border-color: transparent; background: transparent; color: var(--ink); padding-left: 4px; }
+  .rot-name:hover, .rot-name:focus { border-color: var(--line); background: var(--panel); }
+  .rot-when { font-size: 12.5px; white-space: nowrap; }
   .rot-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .rot-dashes .chip { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
   .rot-dashes .chip input { width: 52px; padding: 2px 4px; font-size: 12.5px; }
@@ -386,6 +391,7 @@
     <div class="pv-mode" role="group" aria-label="Preview as">
       <button data-pv="gray">4 grays</button><button data-pv="bw">Quick black &amp; white</button>
     </div>
+    <label class="muted pv-side"><input type="checkbox" id="pv-side"> side-button icons</label>
     <div class="x4-store" id="x4-store"></div>
     <div id="preview-msg" style="max-width:560px"></div>
 
@@ -394,6 +400,7 @@
   <section id="right">
     <nav class="tabs" id="tabs">
       <button data-tab="dashboards" class="active">Dashboards</button>
+      <button data-tab="rot">Rotations</button>
       <button data-tab="art">Art</button>
       <button data-tab="hl">Highlights</button>
       <button data-tab="photos">Photos</button>
@@ -409,7 +416,7 @@
       </div>
 
       <div id="dash-pane" class="card" hidden>
-        <div class="row"><span class="kdot" id="pane-dot"></span><h2 class="grow" id="pane-title"></h2>
+        <div class="row"><h2 class="grow" id="pane-title"></h2>
           <button class="small" id="pane-dup">Duplicate</button>
           <button class="small danger" id="pane-del">Delete</button></div>
         <div id="pane-origin" class="help"></div>
@@ -419,6 +426,8 @@
           <div class="field"><label class="f">Name</label><input type="text" id="m-name"></div>
           <div class="field"><label class="f">Front button</label><select id="m-button"></select></div>
         </div>
+        <div class="grid2" id="m-side-row"><div class="field"><label class="f">Left side button</label><select id="m-side-l"></select></div>
+          <div class="field"><label class="f">Right side button</label><select id="m-side-r"></select></div></div>
         <div class="row"><button class="primary" id="m-save">Save</button><span id="m-msg"></span></div>
         <details id="yaml-details" style="margin-top:14px"><summary><b>Layout</b> <span class="muted">YAML</span></summary>
           <div id="ed-note" class="msg" style="margin-top:10px" hidden></div>
@@ -434,6 +443,21 @@
       </div>
     </div>
 
+    <!-- ============================================== rotations and the day -->
+    <div class="tab" id="rot">
+      <div class="card">
+        <div class="row"><h3 class="grow">The day</h3><span class="muted" id="day-now"></span></div>
+        <div class="day-bar" id="day-bar"></div>
+        <div class="day-hours" id="day-hours"></div>
+        <div class="part-edit" id="part-edit"></div>
+      </div>
+      <div class="card">
+        <div class="row"><h3 class="grow">Rotations</h3><button class="small" id="rot-add">New rotation</button></div>
+        <p class="help">The dashboards in a rotation take turns, each on screen for its minutes. A dashboard alone stays on and moves on to its next screen every so many minutes.</p>
+        <div id="rotations"></div>
+      </div>
+    </div>
+
     <!-- ============================================== art -->
     <div class="tab" id="art">
       <div class="card">
@@ -441,6 +465,7 @@
         <div class="add-art">
           <label class="upload-btn"><input type="file" id="art-upload" accept="image/*" multiple hidden><span class="primary-like">Upload pictures</span></label>
           <div class="inline grow"><input type="url" id="art-link" placeholder="…or paste a link to a picture"><button id="art-link-go" style="flex:0">Add</button></div>
+          <label class="upload-btn"><input type="file" id="art-csv" accept=".csv,text/csv" hidden><span class="btn">Import a CSV</span></label>
         </div>
         <div class="row" style="margin-top:10px">
           <input type="search" id="art-q" placeholder="Search title or artist" style="max-width:260px">
@@ -481,24 +506,14 @@
           <button class="small danger" id="pl-delete">Delete list</button></div>
       </div>
       <div class="card">
-        <div class="row"><h3 class="grow" id="pl-count"></h3><label class="muted"><input type="checkbox" id="pl-show-hidden"> hidden</label></div>
-        <p class="help">As the X4 shows them. Click a photo to leave it out, or a hidden one to bring it back.</p>
+        <div class="row"><h3 class="grow" id="pl-count"></h3><label class="muted"><input type="checkbox" id="pl-show-hidden"> left out</label></div>
+        <p class="help">As the X4 shows them. Click one to crop it, change its label or leave it out.</p>
         <div id="pl-grid" class="cards art-grid"></div>
       </div>
     </div>
 
     <!-- ============================================== X4 -->
     <div class="tab" id="x4tab">
-      <div class="card">
-        <div class="row"><h3 class="grow">The day</h3><span class="muted" id="day-now"></span></div>
-        <div class="day-bar" id="day-bar"></div>
-        <div class="day-hours" id="day-hours"></div>
-        <div class="part-edit" id="part-edit"></div>
-      </div>
-      <div class="card">
-        <div class="row"><h3 class="grow">Rotations</h3><button class="small" id="rot-add">New rotation</button></div>
-        <div id="rotations"></div>
-      </div>
       <div class="grid2">
         <div class="card">
           <h3>Syncing</h3>
@@ -517,8 +532,6 @@
           <div class="field"><label class="f">Gray tones</label><div class="inline" id="s-gray"></div>
             <div class="help">Leave at 0, 85, 170, 255 unless pictures look uneven.</div></div>
         </div>
-      </div>
-      <div class="grid2">
         <div class="card">
           <h3>Firmware</h3>
           <div id="fw-offered" class="muted" style="margin-top:8px"></div>
@@ -609,16 +622,17 @@
     <button class="small" id="ae-next" title="Save, then the next one (→)">›</button>
     <button id="ae-cancel">Close</button><button class="primary" id="ae-save">Save</button></div>
   <div class="ae-labels">
-    <label>Title<input type="text" id="ae-t"></label><label>Artist<input type="text" id="ae-a"></label>
-    <label>Year<input type="text" id="ae-d"></label><label>Where it is<input type="text" id="ae-m" placeholder="Museum, city"></label>
+    <label>Title<input type="text" id="ae-t"></label><label data-art-only>Artist<input type="text" id="ae-a"></label>
+    <label><span id="ae-d-l">Year</span><input type="text" id="ae-d"></label><label data-art-only>Where it is<input type="text" id="ae-m" placeholder="Museum, city"></label>
   </div>
   <div class="ed-grid" style="margin-top:12px">
     <div>
-      <div class="row" style="margin-bottom:8px"><b>Picture</b><span class="muted">drag the corners to crop</span><span class="grow"></span>
-        <button class="small" id="ae-fitx4">Fit the X4</button><button class="small" id="ae-crop-reset">Clear crop</button>
+      <div class="row" style="margin-bottom:8px"><b>Picture</b><span class="muted" id="ae-crop-hint"></span><span class="grow"></span>
+        <button class="small" id="ae-crop">Crop</button><button class="small" id="ae-fitx4">Fit the X4</button><button class="small" id="ae-crop-reset">Clear crop</button>
         <button class="small" id="ae-rot-l" title="Rotate left">↺</button><button class="small" id="ae-rot-r" title="Rotate right">↻</button></div>
       <div id="crop-wrap"><img id="ae-src" alt="" draggable="false"><div id="crop-shade"></div><div id="crop-box"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
-      <div class="field" style="margin-top:12px"><label class="f">Collections</label><div class="wchips" id="ae-cols"></div></div>
+      <div class="field" style="margin-top:12px" data-art-only><label class="f">Collections</label><div class="wchips" id="ae-cols"></div></div>
+      <label class="muted" style="display:block;margin-top:12px" data-photo-only><input type="checkbox" id="ae-leave-out"> Leave this photo out of the list</label>
     </div>
     <div>
       <div class="row" style="margin-bottom:8px"><b>On the X4</b><span class="muted" id="ae-status"></span></div>
@@ -641,7 +655,7 @@
           <label class="muted"><input type="checkbox" id="ae-auto"> stretch contrast</label>
         </div>
       </div>
-      <div class="row" style="margin-top:12px"><span class="grow"></span><button class="small danger" id="ae-delete">Delete artwork</button></div>
+      <div class="row" style="margin-top:12px"><span class="grow"></span><button class="small danger" id="ae-delete" data-art-only>Delete artwork</button></div>
     </div>
   </div>
 </div></div>
@@ -651,7 +665,7 @@ const $ = s => document.querySelector(s);
 const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const S = { status: null, settings: null, cur: null, saved: "", page: 0, timer: null, preview: null,
             art: { artworks: {}, collections: {} }, artCol: "", artSel: null, edit: null, side: [] };
-const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "hide it for good"], ["review", "▶ next (after the last: review done)"]];
+const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "hide it for good"], ["review", "▶ next (after the last: review done)"], ["random", "a random one"], ["", "nothing"]];
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
@@ -747,7 +761,7 @@ $$("[data-clock-set]").forEach(b => b.onclick = async e => {
   showClock(); $("#menu").hidden = true;
   if ($("#s-syncs").value) $("#s-syncs").value = syncList($("#s-syncs").value).map(hmStr).join(", ");
   $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", ");
-  await loadStatus(); if ($("#x4tab").classList.contains("active")) { renderDay(); renderRotations(); } refreshPreview(); setTimeout(loadSummary, 4000);
+  await loadStatus(); if ($("#rot").classList.contains("active")) { renderDay(); renderRotations(); } refreshPreview(); setTimeout(loadSummary, 4000);
 });
 let theme = "auto"; try { theme = localStorage.getItem("inkdash-theme") || "auto"; } catch (e) {}
 applyTheme(theme);
@@ -784,7 +798,7 @@ $$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 function openTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
-  ({ dashboards: renderDashboards, art: openArt, hl: openHighlights, photos: openPhotos, x4tab: loadDevice, conn: openConnections })[t]?.();
+  ({ dashboards: renderDashboards, art: openArt, hl: openHighlights, photos: openPhotos, rot: openRotations, x4tab: loadDevice, conn: openConnections })[t]?.();
 }
 function showTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
@@ -879,7 +893,7 @@ async function refreshPreview() {
   const scr = $("#screen"); scr.classList.add("loading");
   try {
     const dirty = !p.text && S.cur === p.id && $("#ed-yaml").value && $("#ed-yaml").value !== S.saved;
-    const q = `page=${S.page}` + (S.pvBW ? "&bw=1" : "");
+    const q = `page=${S.page}` + (S.pvBW ? "&bw=1" : "") + ($("#pv-side").checked ? "&side=1" : "");
     const r = p.text || dirty ? await api(`/api/preview.png?${q}`, { method: "POST", body: p.text || $("#ed-yaml").value })
                               : await api(`/api/preview/${p.id}.png?${q}`);
     const img = $("#preview");
@@ -887,13 +901,13 @@ async function refreshPreview() {
     const scale = previewScale(img.naturalWidth, img.naturalHeight);
     img.style.width = img.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
     $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
-    S.side = (r.headers.get("X-Side") || "").split(",").filter(Boolean);
+    S.side = (r.headers.get("X-Side") || "").split(","); if (!S.side.some(Boolean)) S.side = [];
     S.sideHelp = decodeURIComponent(r.headers.get("X-Side-Help") || "");
     const pages = +(r.headers.get("X-Page-Count") || 0), at = +(r.headers.get("X-Page") || 0);
     S.pages = pages;
     $("#side-legend").textContent = S.side.length
       ? `Screen ${at + 1} of ${pages || 1} · side buttons: left ${actionLabel(S.side[0])}, right ${actionLabel(S.side[1])}`
-      : "One screen · the side buttons do nothing here";
+      : "One screen";
     const boxes = (r.headers.get("X-Boxes") || "").split(";").filter(Boolean).map(t => { const [type, x, y, w, h] = t.split(","); return { type, x: +x, y: +y, w: +w, h: +h }; });
     const el = $("#boxes"); el.innerHTML = "";
     if ($("#show-boxes").checked) boxes.forEach((b, i) => {
@@ -908,12 +922,15 @@ async function refreshPreview() {
 function sidePress(which) {
   const a = S.side[which];
   // the preview only steps through; hiding happens on the X4 or in the grid below
-  if (a === "previous") S.page = Math.max(0, S.page - 1); else if (["next", "hide", "review"].includes(a)) S.page++; else return;
+  if (a === "previous") S.page = Math.max(0, S.page - 1); else if (["next", "hide", "review"].includes(a)) S.page++;
+  else if (a === "random" && S.pages > 1) { let k; do k = Math.floor(Math.random() * S.pages); while (k === S.page); S.page = k; } else return;
   refreshPreview();
 }
 $("#side-l").onclick = () => sidePress(0);
 $("#side-r").onclick = () => sidePress(1);
 $("#show-boxes").onchange = refreshPreview;
+try { $("#pv-side").checked = localStorage.getItem("inkdash-pv-side") === "1"; } catch (e) {}
+$("#pv-side").onchange = () => { try { localStorage.setItem("inkdash-pv-side", $("#pv-side").checked ? "1" : "0"); } catch (e) {} refreshPreview(); };
 // preview in 4 grays (asleep, timed wakes) or as the quick black-and-white frame shown while browsing
 try { S.pvBW = localStorage.getItem("inkdash-pv") === "bw"; } catch (e) {}
 function showPvMode() { $$("[data-pv]").forEach(b => b.classList.toggle("on", (b.dataset.pv === "bw") === !!S.pvBW)); }
@@ -944,7 +961,7 @@ function renderDashList() {
     const tags = (b >= 0 ? `<span class="tag">button ${b + 1}</span>` : "")
       + (tl.length ? `<span class="tag">${tl.length === 1 && tl[0].len === 1440 ? "all day" : tl.map(x => esc(partLabel(x))).join(", ")}</span>` : "");
     const err = S.status.dashboard_errors?.[d.id];
-    return `<button class="dash-row ${d.id === S.cur ? "cur" : ""}" data-open="${esc(d.id)}"><span class="kdot k-${esc(d.color)}"></span>
+    return `<button class="dash-row ${d.id === S.cur ? "cur" : ""}" data-open="${esc(d.id)}">
       <span class="grow">${esc(d.name)}${err ? ' <span class="tag bad">error</span>' : ""}</span>${tags}</button>`;
   }).join("") || `<p class="muted">None yet.</p>`;
   $$("[data-open]").forEach(b => b.onclick = async () => { if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return; await openPane(b.dataset.open); });
@@ -999,7 +1016,6 @@ async function openPane(id) {
   renderDashList();
   $("#dash-pane").hidden = false;
   $("#pane-title").textContent = d?.name || id;
-  $("#pane-dot").className = `kdot k-${d.color}`;
   $("#pane-origin").textContent = d.kind === "template" ? `${d.template_name} template` : "Your own layout";
   $("#m-name").value = d?.name || "";
   const b = buttonOf(id);
@@ -1007,6 +1023,14 @@ async function openPane(id) {
     const other = S.status.slots?.[i];
     return `<option value="${i}" ${i === b ? "selected" : ""}>Button ${i + 1}${other && other !== id ? ` (replaces ${esc(short(dashName(other), 18))})` : ""}</option>`;
   }).join("");
+  const ws = d.widget_side || [], fixed = !ws.length || ws[1] === "review";
+  $("#m-side-row").hidden = fixed;
+  if (!fixed) {
+    const L = [["previous", "Previous"], ...(ws.includes("hide") ? [["hide", "Hide this one for good"]] : []), ["random", "Random"], ["", "Nothing"]];
+    const R = [["next", "Next"], ["random", "Random"], ["", "Nothing"]];
+    const opt = (list, v) => list.map(([k, n]) => `<option value="${k}" ${k === v ? "selected" : ""}>${n}</option>`).join("");
+    $("#m-side-l").innerHTML = opt(L, d.side?.[0] ?? ws[0]); $("#m-side-r").innerHTML = opt(R, d.side?.[1] ?? ws[1]);
+  }
   S.saved = await (await api(`/api/dashboards/${id}?resolved=1`)).text();
   $("#ed-yaml").value = S.saved; updateGutter(); $("#ed-msg").innerHTML = "";
   $("#ed-note").hidden = d.kind !== "template";
@@ -1095,11 +1119,15 @@ async function previewVars() {
   const d = dash(S.cur); if (!d || d.kind !== "template") return;
   setPreview({ id: S.cur, text: JSON.stringify({ template: d.template, name: d.name, variables: S.vars }), name: d.name, draft: true });
 }
-$("#m-button").onchange = () => { $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; };
+$("#m-button").onchange = $("#m-side-l").onchange = $("#m-side-r").onchange = () => { $("#m-msg").innerHTML = `<span class="chip">unsaved</span>`; };
 $("#m-save").onclick = async () => {
   try {
     const body = { name: $("#m-name").value.trim() };
     if (dash(S.cur).kind === "template" && S.vars) body.variables = S.vars;
+    if (!$("#m-side-row").hidden) {
+      const ws = dash(S.cur).widget_side, v = [$("#m-side-l").value, $("#m-side-r").value];
+      body.side = v[0] === ws[0] && v[1] === ws[1] ? null : v;
+    }
     await send("PATCH", `/api/dashboards/${S.cur}`, body);
     const want = $("#m-button").value === "" ? -1 : +$("#m-button").value, had = buttonOf(S.cur);
     if (want !== had) await setSlots(sl => { if (had >= 0) sl[had] = null; if (want >= 0) sl[want] = S.cur; });
@@ -1276,6 +1304,17 @@ $("#art-link-go").onclick = async () => {
   catch (e) { tell("Couldn't download that picture", e.message); }
   b.disabled = false; b.textContent = "Add";
 };
+$("#art-csv").onchange = async () => {
+  const f = $("#art-csv").files[0]; $("#art-csv").value = ""; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  toast("Downloading the pictures…");
+  try {
+    const r = await json(`/api/art/import?collection=${encodeURIComponent(S.artCol || "")}`, { method: "POST", body: fd });
+    await loadArtLib(); renderArt();
+    tell(`${r.added} artwork${r.added === 1 ? "" : "s"} added`, (r.skipped ? `${r.skipped} already in your art. ` : "")
+      + (r.failed.length ? `Couldn't download: ` + r.failed.map(x => `${x.title} (${x.error})`).join("; ") : ""));
+  } catch (e) { tell("Couldn't import that CSV", e.message); }
+};
 $("#art-link").addEventListener("keydown", e => { if (e.key === "Enter") $("#art-link-go").click(); });
 
 // ---- the artwork editor: label first, then the picture; ‹ › save and move on
@@ -1286,10 +1325,15 @@ function setTones(adj) {
   SLIDERS.forEach(([k]) => { $(`[data-adj=${k}]`).value = adj[k]; $(`[data-val=${k}]`).textContent = (+adj[k]).toFixed(2); });
   $("#ae-filter").value = adj.filter; $("#ae-auto").checked = adj.autocontrast !== false;
 }
+function editorMode(kind) {
+  $$("#modal [data-art-only]").forEach(el => el.hidden = kind !== "art");
+  $$("#modal [data-photo-only]").forEach(el => el.hidden = kind !== "photo");
+  $("#ae-d-l").textContent = kind === "photo" ? "When" : "Year";
+}
 function openArtEditor(id) {
   const a = S.art.artworks[id]; if (!a) return;
   const it = JSON.parse(JSON.stringify(a)); it.id = id;
-  S.edit = { id, item: it, list: artInView() };
+  S.edit = { kind: "art", id, item: it, list: artInView() }; editorMode("art");
   setTones(Object.assign({}, TONE_DEFAULTS, it.adjust || {}));
   $("#ae-dither").value = it.dither || "floyd"; $("#ae-fit").value = it.fit || "contain"; $("#ae-caption").value = it.caption || "auto";
   $("#ae-t").value = it.title || ""; $("#ae-a").value = it.artist || ""; $("#ae-d").value = it.year || ""; $("#ae-m").value = it.place || "";
@@ -1301,7 +1345,7 @@ function openArtEditor(id) {
   $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src");
   $("#ae-status").textContent = "loading…";
   $("#ae-src").src = `/api/art/source.jpg?id=${encodeURIComponent(id)}`;
-  $("#ae-src").onload = drawCrop;
+  S.cropOn = false; setCropMode(false); $("#ae-src").onload = drawCrop;
   $("#modal").classList.add("open");
   aePreview(true);
 }
@@ -1310,7 +1354,8 @@ function aeCollect() {
   it.adjust = { filter: $("#ae-filter").value, autocontrast: $("#ae-auto").checked };
   SLIDERS.forEach(([k]) => { it.adjust[k] = +$(`[data-adj=${k}]`).value; $(`[data-val=${k}]`).textContent = it.adjust[k].toFixed(2); });
   it.dither = $("#ae-dither").value; it.fit = $("#ae-fit").value; it.caption = $("#ae-caption").value;
-  for (const [k, sel] of [["title", "#ae-t"], ["artist", "#ae-a"], ["year", "#ae-d"], ["place", "#ae-m"]]) { const v = $(sel).value.trim(); if (v) it[k] = v; else delete it[k]; }
+  const fields = S.edit.kind === "photo" ? [["title", "#ae-t"], ["date", "#ae-d"]] : [["title", "#ae-t"], ["artist", "#ae-a"], ["year", "#ae-d"], ["place", "#ae-m"]];
+  for (const [k, sel] of fields) { const v = $(sel).value.trim(); if (v) it[k] = v; else delete it[k]; }
   return it;
 }
 let aeTimer = null, aeSeq = 0;
@@ -1319,7 +1364,9 @@ function aePreview(now) {
   const seq = ++aeSeq, edit = S.edit;
   aeTimer = setTimeout(async () => {
     $("#ae-status").textContent = "rendering…";
-    try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artwork: aeCollect() }) });
+    try { const r = edit.kind === "photo"
+            ? await api(`/api/photos/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ list: S.plist, asset: edit.id, item: aeCollect() }) })
+            : await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artwork: aeCollect() }) });
           const url = URL.createObjectURL(await r.blob());
           if (seq !== aeSeq || edit !== S.edit) return;
           $("#ae-preview").src = url; $("#ae-status").textContent = ""; }
@@ -1328,6 +1375,13 @@ function aePreview(now) {
 }
 $$("#modal select, #modal input:not([data-aecol])").forEach(el => el.addEventListener("input", () => aePreview()));
 async function aeSave() {
+  if (S.edit.kind === "photo") {
+    const it = aeCollect(), body = Object.fromEntries(Object.entries(it).filter(([k]) => k !== "id"));
+    const r = await send("PUT", "/api/photos/item", { list: S.plist, asset: S.edit.id, item: body, hidden: $("#ae-leave-out").checked });
+    const p = (S.photoItems || []).find(x => x.id === S.edit.id); if (p) { p.item = r.item; p.hidden = $("#ae-leave-out").checked; }
+    if (r.list) S.photos.lists[S.plist] = r.list;
+    return;
+  }
   const it = aeCollect(), id = S.edit.id;
   const body = Object.fromEntries(Object.entries(it).filter(([k]) => !["id", "file"].includes(k)));
   S.art.artworks[id] = (await send("PUT", `/api/art/artworks/${encodeURIComponent(id)}`, body)).artwork;
@@ -1343,6 +1397,7 @@ async function aeStep(d) {
   const list = S.edit.list, i = list.indexOf(S.edit.id);
   await aeSave();
   const next = list[(i + d + list.length) % list.length];
+  if (S.edit.kind === "photo") { if (next) openPhotoEditor(next); return; }
   if (next) openArtEditor(next);
   renderArt();
 }
@@ -1352,8 +1407,8 @@ document.addEventListener("keydown", e => {
   if (!$("#modal").classList.contains("open") || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || "")) return;
   if (e.key === "ArrowLeft") aeStep(-1); if (e.key === "ArrowRight") aeStep(1); if (e.key === "Escape") $("#modal").classList.remove("open");
 });
-$("#ae-cancel").onclick = () => $("#modal").classList.remove("open");
-$("#ae-save").onclick = async () => { await aeSave(); $("#modal").classList.remove("open"); renderArt(); };
+$("#ae-cancel").onclick = () => { $("#modal").classList.remove("open"); if (S.edit?.kind === "photo") loadPhotos(); };
+$("#ae-save").onclick = async () => { await aeSave(); $("#modal").classList.remove("open"); if (S.edit.kind === "photo") loadPhotos(); else renderArt(); };
 $("#ae-delete").onclick = async () => {
   if (!(await ask(`Delete “${artTitle(S.art.artworks[S.edit.id])}”?`, { body: "It leaves every collection; an uploaded picture is deleted from the server.", ok: "Delete", danger: true }))) return;
   await json(`/api/art/artworks/${encodeURIComponent(S.edit.id)}`, { method: "DELETE" });
@@ -1362,18 +1417,25 @@ $("#ae-delete").onclick = async () => {
 $("#ae-tone-reset").onclick = () => { setTones(TONE_DEFAULTS); aePreview(); };
 $("#ae-rot-l").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 270) % 360; aePreview(); };
 $("#ae-rot-r").onclick = () => { S.edit.item.rotate = ((S.edit.item.rotate || 0) + 90) % 360; aePreview(); };
-$("#ae-crop-reset").onclick = () => { delete S.edit.item.crop; drawCrop(); aePreview(); };
+$("#ae-crop-reset").onclick = () => { delete S.edit.item.crop; setCropMode(false); aePreview(); };
+// the crop box shows only while cropping, so the picture is plain the rest of the time
+function setCropMode(on) {
+  S.cropOn = on; $("#ae-crop").classList.toggle("primary", on); $("#ae-crop").textContent = on ? "Done" : "Crop";
+  $("#ae-crop-hint").textContent = on ? "drag the corners" : ""; drawCrop();
+}
+$("#ae-crop").onclick = () => setCropMode(!S.cropOn);
 $("#ae-fitx4").onclick = () => {
   // the largest box of the X4's shape (as held) centred on the picture
   const img = $("#ae-src"), portrait = (S.settings?.device?.orientation || "landscape").startsWith("portrait");
   const want = portrait ? 480 / 800 : ART_W / ART_H, have = img.naturalWidth / img.naturalHeight;
   let w = 1, h = 1; if (have > want) w = want / have; else h = have / want;
-  S.edit.item.crop = [(1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2].map(v => +v.toFixed(4)); drawCrop(); aePreview();
+  S.edit.item.crop = [(1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2].map(v => +v.toFixed(4)); setCropMode(true); aePreview();
 };
-// The crop box is always there (the whole picture until you move it). Only its corners and
-// its inside take the pointer, so a finger anywhere else on the picture still scrolls the page.
+// While cropping, only the box's corners and inside take the pointer, so a finger anywhere
+// else on the picture still scrolls the page.
 function drawCrop() {
   const box = $("#crop-box"), img = $("#ae-src"), c = S.edit?.item.crop || [0, 0, 1, 1];
+  box.hidden = $("#crop-shade").hidden = !S.cropOn;
   const W = img.clientWidth, H = img.clientHeight;
   Object.assign(box.style, { left: c[0] * W + "px", top: c[1] * H + "px", width: (c[2] - c[0]) * W + "px", height: (c[3] - c[1]) * H + "px" });
   // shade only what's cut away, inside the picture
@@ -1563,20 +1625,29 @@ function renderPhotoLists() {
     const name = await askText("New photo list", ""); if (!name) return;
     let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "photos";
     while (lists[id]) id += "-2";
-    lists[id] = { name, albums: [], order: "shuffle", fit: "contain", caption: true }; S.plist = id; renderPhotoLists(); plChanged();
+    lists[id] = { name, albums: [], order: "shuffle", defaults: { fit: "contain", caption: "auto", dither: "floyd" } }; S.plist = id; renderPhotoLists(); plChanged();
   };
   const l = S.plist ? lists[S.plist] : null;
   $("#pl-delete").hidden = !l;
   if (!l) { $("#pl-form").innerHTML = `<p class="muted">Make a list from one or more Immich albums; a Photos dashboard plays it.</p>`; $("#pl-grid").innerHTML = ""; $("#pl-count").textContent = ""; return; }
+  const df = l.defaults = l.defaults || {};
+  if (l.fit) { df.fit = df.fit || l.fit; delete l.fit; }
+  if ("caption" in l) { if (l.caption === false) df.caption = "none"; delete l.caption; }
+  const sel = (k, opts, v) => `<select data-d="${k}">${opts.map(([o, n]) => `<option value="${o}" ${o === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
   $("#pl-form").innerHTML = `
     <div class="grid2">
       <div class="field"><label class="f">Name</label><input type="text" data-p="name" value="${esc(l.name || "")}"></div>
       <div class="field"><label class="f">Order</label><select data-p="order">${[["shuffle", "Shuffled"], ["newest", "Newest first"], ["oldest", "Oldest first"]].map(([v, n]) => `<option value="${v}" ${l.order === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-      <div class="field"><label class="f">Fit</label><select data-p="fit"><option value="contain" ${l.fit !== "cover" ? "selected" : ""}>The whole photo</option><option value="cover" ${l.fit === "cover" ? "selected" : ""}>Fill the screen</option></select></div>
-      <div class="field"><label class="f">Caption</label><label class="muted"><input type="checkbox" data-p="caption" ${l.caption !== false ? "checked" : ""}> where and when it was taken</label></div>
     </div>
-    <div class="field"><label class="f">Albums</label><div class="wchips">${albums.map(a => `<label><input type="checkbox" data-album="${esc(a.id)}" ${(l.albums || []).includes(a.id) ? "checked" : ""}> ${esc(a.name)} <span class="muted">${a.count}</span></label>`).join("") || `<span class="muted">No albums in Immich.</span>`}</div></div>`;
-  $$("#pl-form [data-p]").forEach(i => i.onchange = () => { const k = i.dataset.p; l[k] = i.type === "checkbox" ? i.checked : i.value.trim(); plChanged(); });
+    <div class="field"><label class="f">Albums</label><div class="wchips">${albums.map(a => `<label><input type="checkbox" data-album="${esc(a.id)}" ${(l.albums || []).includes(a.id) ? "checked" : ""}> ${esc(a.name)} <span class="muted">${a.count}</span></label>`).join("") || `<span class="muted">No albums in Immich.</span>`}</div></div>
+    <div class="field"><label class="f">Every photo, unless you change it</label><div class="grid4">
+      <label class="sub">Fit${sel("fit", [["contain", "Whole photo"], ["cover", "Fill the screen"]], df.fit || "contain")}</label>
+      <label class="sub">Label${sel("caption", [["auto", "Beside, or below"], ["side", "Beside"], ["below", "Below"], ["none", "None"]], df.caption || "auto")}</label>
+      <label class="sub">Dithering${sel("dither", [["floyd", "Smooth"], ["atkinson", "Crisp"], ["ordered", "Print-like"], ["none", "Flat tones"]], df.dither || "floyd")}</label>
+      <label class="sub">Colour filter${sel("filter", [["none", "None"], ["red", "Red"], ["orange", "Orange"], ["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"]], df.adjust?.filter || "none")}</label></div></div>`;
+  $$("#pl-form [data-p]").forEach(i => i.onchange = () => { const k = i.dataset.p; l[k] = i.value.trim(); plChanged(); });
+  $$("#pl-form [data-d]").forEach(i => i.onchange = () => { const k = i.dataset.d;
+    if (k === "filter") df.adjust = { ...(df.adjust || { autocontrast: true }), filter: i.value }; else df[k] = i.value; plChanged(); });
   $$("#pl-form [data-album]").forEach(i => i.onchange = () => { l.albums = $$("#pl-form [data-album]").filter(c => c.checked).map(c => c.dataset.album); plChanged(); });
   loadPhotos();
 }
@@ -1589,6 +1660,23 @@ $("#pl-delete").onclick = async () => {
   if (!(await ask(`Delete the list “${S.photos.lists[S.plist].name || S.plist}”?`, { body: "The photos stay in Immich.", ok: "Delete", danger: true }))) return;
   delete S.photos.lists[S.plist]; S.plist = null; $("#pl-save").click();
 };
+function openPhotoEditor(id) {
+  const p = (S.photoItems || []).find(x => x.id === id); if (!p) return;
+  const it = JSON.parse(JSON.stringify(p.item)); it.id = id;
+  S.edit = { kind: "photo", id, item: it, list: S.photoView || [] }; editorMode("photo");
+  setTones(Object.assign({}, TONE_DEFAULTS, it.adjust || {}));
+  $("#ae-dither").value = it.dither || "floyd"; $("#ae-fit").value = it.fit || "contain"; $("#ae-caption").value = it.caption || "auto";
+  $("#ae-t").value = it.title || ""; $("#ae-d").value = it.date || "";
+  $("#ae-t").placeholder = p.label.title || ""; $("#ae-d").placeholder = p.label.date || p.taken || "";
+  $("#ae-title").textContent = p.label.title || p.taken || "Photo";
+  const pos = S.edit.list.indexOf(id); $("#ae-pos").textContent = pos >= 0 ? `${pos + 1} of ${S.edit.list.length}` : "";
+  $("#ae-leave-out").checked = !!p.hidden;
+  $("#ae-src").removeAttribute("src"); $("#ae-preview").removeAttribute("src"); $("#ae-status").textContent = "loading…";
+  $("#ae-src").src = `/api/photos/source/${id}.jpg`;
+  S.cropOn = false; setCropMode(false); $("#ae-src").onload = drawCrop;
+  $("#modal").classList.add("open");
+  aePreview(true);
+}
 async function loadPhotos() {
   const l = S.photos?.lists?.[S.plist]; if (!l) return;
   const grid = $("#pl-grid"), want = S.plist;
@@ -1598,32 +1686,39 @@ async function loadPhotos() {
   try { r = await json(`/api/photos/assets?rules=${encodeURIComponent(JSON.stringify(l))}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
   if (S.plist !== want) return;
   const show = $("#pl-show-hidden").checked, items = r.items.filter(x => show || !x.hidden);
-  $("#pl-count").textContent = `${r.count} photos` + (r.hidden ? ` · ${r.hidden} hidden` : "");
-  const fit = l.fit === "cover" ? "cover" : "contain", cap = l.caption === false ? 0 : 1;
+  S.photoItems = r.items; S.photoView = items.map(x => x.id);
+  const pr = r.progress, waiting = r.items.filter(x => !x.stored).length;
+  $("#pl-count").textContent = `${r.count} photos` + (r.hidden ? ` · ${r.hidden} left out` : "")
+    + (waiting ? ` · ${pr.running ? `downloading to the server (${pr.done} of ${pr.total})` : `${waiting} not on the server yet`}` : "");
+  if (waiting && !S.plPoll) S.plPoll = setTimeout(() => { S.plPoll = null; if ($("#photos").classList.contains("active")) loadPhotos(); }, 5000);
+  const rules = encodeURIComponent(JSON.stringify(l));
   grid.innerHTML = items.slice(0, 200).map(x => `<div class="card artitem ${x.hidden ? "hidden" : ""}" data-photo="${esc(x.id)}">
-      <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?fit=${fit}&caption=${cap}&scale=0.4" alt="">
-      <div class="art-cap">${esc([x.label.title, x.label.date].filter(Boolean).join(" · ") || x.taken)}${x.hidden ? ' · <span class="tag">hidden</span>' : ""}</div></div>`).join("")
+      <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?rules=${rules}&scale=0.4" alt="">
+      <div class="art-cap">${esc([x.label.title, x.label.date].filter(Boolean).join(" · ") || x.taken)}</div>
+      <div class="art-tags">${x.changed ? '<span class="tag">edited</span>' : ""}${x.hidden ? '<span class="tag">left out</span>' : ""}</div></div>`).join("")
     + (items.length > 200 ? `<p class="muted">…and ${items.length - 200} more.</p>` : "") || `<p class="muted">No photos in these albums.</p>`;
   $$("[data-photo]").forEach(el => el.onclick = async () => {
-    if (!S.photos.lists[S.plist]) return;
-    const hidden = !el.classList.contains("hidden");
-    try { await send("PUT", "/api/photos/hidden", { list: S.plist, asset: el.dataset.photo, hidden }); }
-    catch (e) { toast(e.message, "bad"); return; }
-    const lst = S.photos.lists[S.plist]; lst.hidden = (lst.hidden || []).filter(x => x !== el.dataset.photo).concat(hidden ? [el.dataset.photo] : []);
-    el.classList.toggle("hidden", hidden); setTimeout(loadSummary, 4000);
+    if (!S.photos.lists[S.plist] || $("#pl-msg").textContent.includes("unsaved")) { toast("Save the list first", "bad"); return; }
+    openPhotoEditor(el.dataset.photo);
   });
 }
 $("#pl-show-hidden").onchange = loadPhotos;
 
 // ------------------------------------------------------------------ device
-async function loadDevice() {
-  S.settings = await json("/api/settings"); await loadStatus();
-  const d = S.settings.device, st = S.settings;
-  $("#s-orientation").value = d.orientation; 
+function fillSettingsForm() {
+  const d = S.settings.device;
+  $("#s-orientation").value = d.orientation;
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
   $("#s-syncs").value = (d.sync_times || []).map(hmStr).join(", "); $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
-  renderDay(); renderRotations(); loadNextSync();
+}
+async function openRotations() {
+  S.settings = await json("/api/settings"); await loadStatus(); fillSettingsForm();
+  renderDay(); renderRotations();
+}
+async function loadDevice() {
+  S.settings = await json("/api/settings"); await loadStatus(); fillSettingsForm();
+  loadNextSync();
   const t = S.status.device || {};
   const rows = [["Last sync", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"],
     ["Next sync", S.status.next_sync ? fmtDayTime(new Date(S.status.next_sync * 1000)) : "–"],
@@ -1657,16 +1752,6 @@ function partSpans() {
 function rotStay(r) {
   const ds = r.dashboards || [];
   return (Array.isArray(r.stay) ? r.stay : ds.filter(id => dashInfo(id)?.rotates === "daily")).filter(id => ds.includes(id));
-}
-function rotMeaning(r) {
-  const ds = r.dashboards || [];
-  if (!ds.length) return "Add a dashboard.";
-  if (ds.length === 1) {
-    const d = dashInfo(ds[0]);
-    if (!d?.rotates) return "On screen the whole time, always up to date.";
-    return rotStay(r).includes(ds[0]) ? "On screen the whole time, where you left it on the X4." : `On screen the whole time, moving on to its next screen every ${rotMin(r, ds[0])} min.`;
-  }
-  return `They take turns, each for its minutes (a round is ${ds.reduce((n, id) => n + rotMin(r, id), 0)} min).`;
 }
 const dashInfo = id => (S.status.dashboards || []).find(d => d.id === id);
 const partLabel = p => `${hmStr(mhm(p.start))}–${hmStr(mhm(p.start + p.len))}`;
@@ -1717,8 +1802,7 @@ function renderPartEdit() {
   if (!p) { box.innerHTML = `<span class="muted">Nothing planned: the X4 only changes when you press a button.</span><button class="small" id="part-first">Plan the day</button>`;
     $("#part-first").onclick = () => { S.settings.day = [{ at: "06:00", rotation: Object.keys(S.settings.rotations || {})[0] || null }]; renderDay(); saveSettingsSoon(); }; return; }
   const rots = Object.entries(S.settings.rotations || {});
-  box.innerHTML = `<span class="kdot ${p.rotation ? "k-" + rotColor(p.rotation) : ""}"></span>
-    <label class="inline muted">from <input class="t" id="pe-at" value="${esc(hmStr(p.at))}" ${spans.length < 2 ? "disabled" : ""}></label>
+  box.innerHTML = `    <label class="inline muted">from <input class="t" id="pe-at" value="${esc(hmStr(p.at))}" ${spans.length < 2 ? "disabled" : ""}></label>
     <span class="muted">to ${esc(hmStr(mhm(p.start + p.len)))}${spans.length < 2 ? " (all day)" : ""}</span>
     <select id="pe-rot">${rots.map(([id, r]) => `<option value="${esc(id)}" ${id === p.rotation ? "selected" : ""}>${esc(r.name || id)}</option>`).join("")}
       <option value="" ${p.rotation ? "" : "selected"}>Nothing (the screen stays as it is)</option><option value="+">New rotation…</option></select>
@@ -1753,17 +1837,19 @@ function renderRotations() {
   $("#rotations").innerHTML = Object.entries(rots).map(([rid, r]) => {
     const used = spans.filter(p => p.rotation === rid);
     const stay = rotStay(r);
+    const alone = (r.dashboards || []).length === 1;
     return `<div class="rot k-${rotColor(rid)}" data-rot="${esc(rid)}">
-      <div class="rot-head"><input value="${esc(r.name || rid)}" data-rname aria-label="Name">
-        <span class="muted">${used.length ? used.map(p => spans.length < 2 ? "all day" : esc(partLabel(p))).join(", ") : "not in the day"}</span>
-        <button class="small danger" data-rdel title="Delete this rotation">✕</button></div>
+      <input class="rot-name" value="${esc(r.name || rid)}" data-rname aria-label="Name">
       <div class="rot-dashes">${(r.dashboards || []).map((id, j) => {
         const rot = dashInfo(id)?.rotates, stays = stay.includes(id);
         const mode = rot ? `<button class="mode${stays ? "" : " on"}" data-mode="${j}">${stays ? "stays" : "moves on"}</button>` : "";
-        return `<span class="chip"><span class="kdot k-${esc(dashInfo(id)?.color || "slate")}"></span><a href="#" data-open-d="${esc(id)}">${esc(dashName(id))}</a>
-          <input type="number" min="1" max="1440" data-min="${j}" value="${rotMin(r, id)}" aria-label="minutes"><span class="muted">min</span>${mode}<button data-rmd="${j}" aria-label="Remove">✕</button></span>`; }).join("")}
+        const mins = `<input type="number" min="1" max="1440" data-min="${j}" value="${rotMin(r, id)}" aria-label="minutes"><span class="muted">min</span>`;
+        // alone it never leaves the screen: its minutes only say how often it moves on
+        const timer = !alone ? mins : rot && !stays ? `<span class="muted">next every</span>${mins}` : "";
+        return `<span class="chip"><a href="#" data-open-d="${esc(id)}">${esc(dashName(id))}</a>${timer}${mode}<button data-rmd="${j}" aria-label="Remove">✕</button></span>`; }).join("")}
         <select data-addd><option value="">+ dashboard</option>${all.filter(d => !(r.dashboards || []).includes(d.id)).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
-      <div class="help">${esc(rotMeaning(r))}</div></div>`;
+      <span class="muted rot-when">${used.length ? used.map(p => spans.length < 2 ? "all day" : esc(partLabel(p))).join(", ") : "not in the day"}</span>
+      <button class="small danger" data-rdel title="Delete this rotation">✕</button></div>`;
   }).join("") || `<p class="muted">No rotations yet.</p>`;
   $$("[data-rot]").forEach(el => {
     const rid = el.dataset.rot, r = rots[rid];
@@ -1805,7 +1891,8 @@ async function saveSettings() {
   const orient = S.settings.device.orientation !== d.orientation;
   try {
     S.settings = (await send("PUT", "/api/settings", st)).settings; toast("Saved"); await loadStatus();
-    renderDay(); renderRotations(); renderDashList?.(); if (orient) refreshPreview(); setTimeout(loadSummary, 3000); clearTimeout(S.nsT); S.nsT = setTimeout(loadNextSync, 2500);
+    renderDay(); renderRotations(); renderDashList?.(); if (orient) refreshPreview(); setTimeout(loadSummary, 3000);
+    if ($("#x4tab").classList.contains("active")) { clearTimeout(S.nsT); S.nsT = setTimeout(loadNextSync, 2500); }
   } catch (e) { toast(e.message, "bad"); }
 }
 document.addEventListener("change", e => { if (e.target.closest("#x4tab [data-autosave], #s-gray")) saveSettingsSoon(200); });

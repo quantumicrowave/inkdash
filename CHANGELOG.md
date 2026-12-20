@@ -2,6 +2,18 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.12.0] - 2026-12-20
+
+Server and X4 firmware 1.12.0.
+
+- **Rotations** have their own tab, after Dashboards, with the day above them. Each rotation takes two lines; the explanation is said once. A dashboard alone in a rotation shows *next every … min* (how often it moves on) or no timer at all when it stays or always shows its latest. Rotation names read properly in dark mode.
+- **Side buttons** are chosen per dashboard: previous, next, **a random one**, hide (highlights), or nothing. The X4 shows a die for random.
+- **Import a CSV** of artworks on the Art tab (title, artist, year, location, image link; Obsidian links and images understood; Wikimedia `thumb.` links fixed; duplicates skipped).
+- **Photos:** every photo of every list is downloaded to the server (new ones within minutes). Each list has settings for all its photos (fit, label, dithering, colour filter), and a click on a photo opens the editor, as for art: crop, rotate, title, date, tones, leave out.
+- Cropping starts with a **Crop** button; the box is hidden otherwise.
+- The preview leaves out the side-button icons unless *side-button icons* is ticked.
+- No coloured dots by dashboards; the X4 tab's cards fill the width.
+
 ## [1.11.0] - 2026-12-20
 
 Server and X4 firmware 1.11.0.

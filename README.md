@@ -8,13 +8,14 @@ Server-rendered dashboards for the **Xteink X4**: your Readwise highlights, your
 
 ## What's in the box
 
-The web UI shows the X4 on the left, with the dashboard you're looking at, and five tabs on the right:
+The web UI shows the X4 on the left, with the dashboard you're looking at (*side-button icons* adds the icons the X4 shows while awake), and tabs on the right:
 
-- **Dashboards:** every dashboard, coloured by kind, with its front button and the parts of the day that show it. *New dashboard* opens a gallery of templates, each previewed full size on the X4 picture. A dashboard made from a template **follows it**: you fill in what it asks for (a collection, a highlight list, a place, a photo list), its name and its front button. Change its layout in the YAML and it becomes **your own**. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
+- **Dashboards:** every dashboard with its front button and the parts of the day that show it. *New dashboard* opens a gallery of templates, each previewed full size on the X4 picture. A dashboard made from a template **follows it**: you fill in what it asks for (a collection, a highlight list, a place, a photo list), its name, its front button and what its side buttons do (previous, next, a random one, hide a highlight, or nothing). Change its layout in the YAML and it becomes **your own**. Each dashboard is one file, `/config/dashboards/<id>.yaml`.
+- **Rotations:** the day and the rotations it plays (section 3).
 - **Art:** one pool of artworks and the collections that play them (section 5).
 - **Highlights:** your highlight lists and what each lets through (section 6).
 - **Photos:** photo lists of Immich albums and the photos each plays (section 6).
-- **X4:** the day and its rotations, what the next sync changes, the sync times, the display, firmware updates, the X4's last report and its wake log.
+- **X4:** what the next sync changes, the sync times, the display, firmware updates, the X4's last report and its wake log.
 - **Connections:** the Readwise token, the Immich address and key, and the server URL and device token the X4 connects with.
 
 The ☰ menu in the corner has *Refetch all data*, 12 or 24-hour time, the light / dark theme, the server's logs (with a download), and an about window.
@@ -113,9 +114,9 @@ Under the preview, *4 grays* / *Quick black & white* switches between the dashbo
 
 ## 3. The day and syncs
 
-The X4 tab decides what the X4 shows by itself, with two things:
+The Rotations tab decides what the X4 shows by itself, with two things:
 
-- **Rotations:** groups of dashboards taking turns, each dashboard with its own minutes on screen (15 unless you change it). Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays**: then it shows the item you left it at on the X4, and only you move it on. Alone in a rotation, a dashboard stays on screen and its minutes are how often it moves on. The Daily Review stays unless you change it, and starts from its first highlight each morning. Weather and Readwise Books always show their latest.
+- **Rotations:** groups of dashboards taking turns, each dashboard with its own minutes on screen (15 unless you change it). A dashboard alone in a rotation never leaves the screen: its minutes are how often it moves on to its next item (*next every … min*), and a dashboard that stays or always shows its latest (weather) has no timer at all. Each time a dashboard comes round it shows its next item, the next highlight or artwork, carrying on from day to day, unless it is set to **stays**: then it shows the item you left it at on the X4, and only you move it on. Alone in a rotation, a dashboard stays on screen and its minutes are how often it moves on. The Daily Review stays unless you change it, and starts from its first highlight each morning. Weather and Readwise Books always show their latest.
 - **The day:** a bar from midnight to midnight, split into parts; each part plays one rotation, or nothing (the screen stays as it is). Drag a division to move it, click a part to choose its rotation, *Split* it or *Remove* it (the part before takes its time). Parts never overlap, and one rotation can play in several parts; a rotation that carries on picks up in the afternoon where the morning left off.
 
 ```yaml
@@ -128,7 +129,7 @@ day:
   - {at: "23:00", rotation: null}
 ```
 
-Everything on the X4 tab saves as you change it. **At the next sync** says what the X4 will download and delete, which dashboards come or go, which settings change, whether it installs firmware, and what it will show until the sync after.
+The Rotations and X4 tabs save as you change them. **At the next sync** (X4 tab) says what the X4 will download and delete, which dashboards come or go, which settings change, whether it installs firmware, and what it will show until the sync after.
 
 The X4 **syncs** at the times on the X4 tab (`06:00, 12:00, 18:00` by default): new data, a new forecast, the morning's Daily Review. Between syncs it follows the plan from its card, the weather drawn ahead every two hours and "today" turning into "yesterday" at midnight. *Sync now* in its menu fetches at once. A failed sync is retried after 15 minutes, then 30, 60…, never later than the next sync time. When the battery runs flat it makes one last short connection so the web UI says *battery empty, charge it*.
 
@@ -159,10 +160,10 @@ Widgets: `header` (day, date, battery), `text`, `divider`, `weather`, `readwise_
 
 ## 5. Art
 
-The **Art** tab holds one pool of artworks, kept on your server in `/config/art`, and collections that point into it; one artwork can be in several collections. Add pictures with **Upload pictures** or by pasting a **direct link** (the server downloads it once). inkdash comes with ten paintings and prints from the Met's Open Access collection (CC0), in a **Public domain classics** collection. Click an artwork to open it, shown as the X4 will show it; ‹ › save it and move to the previous or next one (the arrow keys too):
+The **Art** tab holds one pool of artworks, kept on your server in `/config/art`, and collections that point into it; one artwork can be in several collections. Add pictures with **Upload pictures**, by pasting a **direct link** (the server downloads it once), or with **Import a CSV**: one row per artwork, with columns for the title (`title`, `name` or `file name`), `artist`, `year`, `location` and the picture's link (`image`, `url` or `link`); Obsidian's `[[links]]` and `![](…)` images are read as their text and address, other columns are ignored, and rows already in your art (same title and artist) are skipped. inkdash comes with ten paintings and prints from the Met's Open Access collection (CC0), in a **Public domain classics** collection. Click an artwork to open it, shown as the X4 will show it; ‹ › save it and move to the previous or next one (the arrow keys too):
 
 - **Label:** title, artist, year and where it is, beside the picture when there's room, otherwise below it.
-- **Crop** by dragging the corners of the box on the picture, *Fit the X4* for the screen's shape, *Clear crop*, and **rotate**.
+- **Crop** (press *Crop*, drag the corners, *Done*), *Fit the X4* for the screen's shape, *Clear crop*, and **rotate**.
 - **Dithering:** Floyd–Steinberg (smooth), Atkinson (crisp, brighter), ordered (print-like) or none (flat tones).
 - **Tones:** brightness, contrast, gamma, sharpness, automatic contrast stretch and a **colour filter** (which colours come out light or dark, as in black-and-white photography); *Reset* puts them back.
 - **Fit:** the whole picture, or filling the screen. **Collections:** tick the ones it belongs in. *Delete* takes it out of the pool and every collection.
@@ -175,7 +176,7 @@ Collections can be renamed, reordered by dragging, and filled in bulk with *Sele
 - **Readwise Books:** sessions are mirrored and synced every 15 minutes.
   - `reading_session` shows the latest session. The Books API has no field for the in-app AI recap of a session, so the recap is made of the highlights you made during that session, matched by time. A session without highlights shows the newest highlight from that book (`recap_fallback: latest`; or `summary`, `caption`, `none`). Words read are how far the position moved times the book's word count: the edition's in Readwise Books, else the same book's in Readwise Reader, else its pages at 275 words (marked ≈); words per minute divide that by the reading time.
   - `reading_streak` shades every day with a session; white means you didn't read. It shades by minutes by default (or `metric: words` / `xp`), over `weeks: 18` by default. The streak counts up to yesterday, so not having read yet today never breaks it.
-- **Immich:** on the Connections tab, enter your Immich address as the server reaches it (from another container on the same Docker network, Immich's container name, `http://immich_server:2283` in its own compose file; otherwise the LAN address and port) and an API key made under Account settings → API keys with only `album.read`, `asset.read` and `asset.view`. *Save and check* says whether it works, and why not. On the Photos tab a **photo list** plays one or more albums (shared ones too), shuffled or by date, whole or filling the screen, with or without where and when each was taken; its grid shows every photo as the X4 will, and a click leaves one out. An **Immich photos** dashboard plays a list. Photos are downloaded once, at preview size, into `/config/data/immich`, and dithered like art; inkdash never changes anything in Immich.
+- **Immich:** on the Connections tab, enter your Immich address as the server reaches it (from another container on the same Docker network, Immich's container name, `http://immich_server:2283` in its own compose file; otherwise the LAN address and port) and an API key made under Account settings → API keys with only `album.read`, `asset.read` and `asset.view`. *Save and check* says whether it works, and why not. On the Photos tab a **photo list** plays one or more albums (shared ones too), shuffled or by date. Its settings for every photo (fit, label, dithering, colour filter) also apply to photos added to the albums later. The grid shows every photo as the X4 will; a click opens it in the same editor as art, to crop, rotate, retitle, tune or leave it out. An **Immich photos** dashboard plays a list. Every photo in a list is downloaded to the server, at preview size, into `/config/data/immich` (new ones within minutes), and dithered like art; inkdash never changes anything in Immich.
 
 ## Notes
 
