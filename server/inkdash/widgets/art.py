@@ -36,16 +36,15 @@ class Art(Widget):
     def _items(self, ctx) -> list[dict]:
         arts = ctx.cfg.art.get("artworks") or {}
         cid = self.opts["collection"]
+        if cid != "all" and cid not in ctx.cfg.collections:  # deleted: the first collection
+            cid = next(iter(ctx.cfg.collections), "all")
         ids = list(arts) if cid == "all" else ((ctx.cfg.collections.get(cid) or {}).get("items") or [])
         return [arts[i] | {"id": i} for i in ids if i in arts]
 
     async def fetch(self, ctx):
         items = self._items(ctx)
         if not items:
-            cid = self.opts["collection"]
-            raise ValueError(f"the collection '{cid}' is empty: add artworks to it on the Art tab"
-                             if cid == "all" or cid in ctx.cfg.collections else
-                             f"there is no collection '{cid}' any more: choose one in this dashboard's settings")
+            raise ValueError("no artworks to show: add some on the Art tab")
         n = len(items)
         order = list(range(n))
         if self.opts["order"] == "shuffle":

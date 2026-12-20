@@ -185,6 +185,7 @@
   .artitem { padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
   .artitem img { width: 100%; border-radius: 6px; background: #fff; }
   .artitem.picked { outline: 3px solid var(--accent); }
+  .artitem.hidden { opacity: .45; border-style: dashed; }
   .art-cap { font-size: 12.5px; line-height: 1.3; }
   .art-tags { display: flex; flex-wrap: wrap; gap: 4px; }
   .ae-labels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
@@ -307,28 +308,45 @@
   .hl.hidden { opacity: .45; border-style: dashed; }
   .hl.out { opacity: .45; border-style: dotted; cursor: default; }
   .hl.hidden q { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); }
-  /* day timeline */
-  .tl-block { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
-  .tl-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .tl-dashes .chip input.tl-min { width: 56px; padding: 2px 4px; font-size: 12.5px; }
-  .tl-head label { display: inline-flex; gap: 6px; align-items: center; }
-  .tl-head input.tl-time { width: 92px; }
-  .tl-block input[type=time] { width: 110px; }
-  .tl-block input[type=number] { width: 70px; }
-  .tl-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .tl-dashes .chip { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
-  .tl-dashes .chip button { border: none; background: none; padding: 0; color: var(--muted); }
-  .tl-dashes .chip .tl-mode { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
-  .tl-dashes .chip .tl-mode.on { border-color: var(--accent); color: var(--accent); }
-  .tl-bar { position: relative; height: 34px; border: 1px solid var(--line); border-radius: 8px; margin-top: 12px; overflow: hidden; background: var(--chip); }
-  .tl-seg { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 22%, var(--panel)); border-left: 1px solid var(--accent);
-    font-size: 11.5px; padding: 3px 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .tl-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--bad); }
-  .tl-sync { position: absolute; bottom: 0; width: 1px; height: 8px; background: var(--ink); }
-  .tl-hours { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  /* the day: parts of the day, each playing a rotation */
+  .ns { margin-top: 8px; font-size: 13.5px; } .ns table { margin-top: 6px; } .ns td, .ns th { padding: 3px 10px 3px 0; text-align: left; vertical-align: top; }
+  .ns h4 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+  .bad-text { color: var(--bad); }
+  .gal-card.off { opacity: .55; cursor: not-allowed; }
+  .day-bar { position: relative; height: 46px; border: 1px solid var(--line); border-radius: 10px; margin-top: 12px; background: var(--chip); user-select: none; -webkit-user-select: none; }
+  .day-seg { position: absolute; top: 0; bottom: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+    font-size: 12px; padding: 6px 8px; color: var(--ink); background: color-mix(in srgb, var(--kc, var(--line)) 30%, var(--panel)); }
+  .day-seg.none { background: repeating-linear-gradient(135deg, var(--chip) 0 6px, var(--panel) 6px 12px); color: var(--muted); }
+  .day-seg.sel { box-shadow: inset 0 0 0 2px var(--kc, var(--muted)); }
+  .day-seg:first-child { border-radius: 9px 0 0 9px; } .day-seg.last { border-radius: 0 9px 9px 0; }
+  .day-cut { position: absolute; top: -4px; bottom: -4px; width: 22px; margin-left: -11px; cursor: ew-resize; touch-action: none; z-index: 2; display: flex; justify-content: center; }
+  .day-cut::before { content: ""; width: 3px; border-radius: 2px; background: var(--ink); opacity: .55; }
+  .day-cut:hover::before, .day-cut.drag::before { opacity: 1; }
+  .day-cut .t { position: absolute; top: -20px; font-size: 11px; background: var(--ink); color: var(--panel); padding: 0 5px; border-radius: 4px; display: none; white-space: nowrap; }
+  .day-cut.drag .t { display: block; }
+  .day-now { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--bad); pointer-events: none; z-index: 1; }
+  .day-sync { position: absolute; bottom: 0; width: 1px; height: 9px; background: var(--ink); pointer-events: none; }
+  .day-hours { position: relative; height: 16px; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .day-hours span { position: absolute; transform: translateX(-50%); } .day-hours span:first-child { transform: none; } .day-hours span:last-child { transform: translateX(-100%); }
+  .part-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--chip); }
+  .part-edit input.t { width: 84px; } .part-edit select { width: auto; }
+  .rot { border-left: 4px solid var(--kc, var(--line)); padding: 10px 0 10px 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .rot-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .rot-head input { width: auto; flex: 1 1 160px; font-weight: 600; border-color: transparent; background: transparent; padding-left: 4px; }
+  .rot-head input:hover, .rot-head input:focus { border-color: var(--line); background: var(--panel); }
+  .rot-dashes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .rot-dashes .chip { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
+  .rot-dashes .chip input { width: 52px; padding: 2px 4px; font-size: 12.5px; }
+  .rot-dashes .chip button { border: none; background: none; padding: 0; color: var(--muted); }
+  .rot-dashes .chip .mode { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+  .rot-dashes .chip .mode.on { border-color: var(--accent); color: var(--accent); }
+  .rot-dashes select { width: auto; padding: 3px 6px; font-size: 12.5px; }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; pointer-events: none; opacity: 0; transition: opacity .2s; }
+  #toast.on { opacity: 1; }
 </style>
 </head>
 <body>
+<div id="toast"></div>
 <header>
   <h1><img src="/icon.png" alt="">inkdash</h1>
   <span id="chip-config" class="chip">config</span>
@@ -378,6 +396,7 @@
       <button data-tab="dashboards" class="active">Dashboards</button>
       <button data-tab="art">Art</button>
       <button data-tab="hl">Highlights</button>
+      <button data-tab="photos">Photos</button>
       <button data-tab="x4tab">X4</button>
       <button data-tab="conn">Connections</button>
     </nav>
@@ -453,28 +472,45 @@
       </div>
     </div>
 
+    <!-- ============================================== photos (Immich) -->
+    <div class="tab" id="photos">
+      <div class="card">
+        <div class="chips-row" id="pl-chips"></div>
+        <div id="pl-form"></div>
+        <div class="row" style="margin-top:6px"><button class="primary" id="pl-save">Save list</button><span id="pl-msg"></span><span class="grow"></span>
+          <button class="small danger" id="pl-delete">Delete list</button></div>
+      </div>
+      <div class="card">
+        <div class="row"><h3 class="grow" id="pl-count"></h3><label class="muted"><input type="checkbox" id="pl-show-hidden"> hidden</label></div>
+        <p class="help">As the X4 shows them. Click a photo to leave it out, or a hidden one to bring it back.</p>
+        <div id="pl-grid" class="cards art-grid"></div>
+      </div>
+    </div>
+
     <!-- ============================================== X4 -->
     <div class="tab" id="x4tab">
       <div class="card">
-        <h3>Day timeline</h3>
-        <p class="help">What the X4 shows by itself. Dashboards in a block take turns; outside every block the screen stays as it is.</p>
-        <div id="tl-blocks"></div>
-        <div class="row" style="margin-top:10px"><button id="tl-add">Add block</button><span class="grow"></span><span class="muted" id="tl-nowtxt"></span></div>
-        <div class="tl-bar" id="tl-bar"></div>
-        <div class="tl-hours" id="tl-hours"></div>
+        <div class="row"><h3 class="grow">The day</h3><span class="muted" id="day-now"></span></div>
+        <div class="day-bar" id="day-bar"></div>
+        <div class="day-hours" id="day-hours"></div>
+        <div class="part-edit" id="part-edit"></div>
+      </div>
+      <div class="card">
+        <div class="row"><h3 class="grow">Rotations</h3><button class="small" id="rot-add">New rotation</button></div>
+        <div id="rotations"></div>
       </div>
       <div class="grid2">
         <div class="card">
           <h3>Syncing</h3>
           <div class="field" style="margin-top:10px"><label class="f">Sync at</label>
-            <input type="text" id="s-syncs" placeholder="06:00, 12:00, 18:00"></div>
+            <input type="text" id="s-syncs" placeholder="06:00, 12:00, 18:00" data-autosave></div>
           <div class="field"><label class="f">After a front button press, keep that dashboard for</label>
-            <div class="inline"><input type="number" id="hold" min="0" max="1440"><span class="muted">minutes</span></div></div>
+            <div class="inline"><input type="number" id="hold" min="0" max="1440" data-autosave><span class="muted">minutes</span></div></div>
         </div>
         <div class="card">
           <h3>Display</h3>
           <div class="field" style="margin-top:10px"><label class="f">Orientation</label>
-            <select id="s-orientation"><option value="landscape">Landscape, buttons on the right</option>
+            <select id="s-orientation" data-autosave><option value="landscape">Landscape, buttons on the right</option>
               <option value="landscape_flipped">Landscape, buttons on the left</option>
               <option value="portrait">Portrait, buttons at the bottom</option>
               <option value="portrait_flipped">Portrait, buttons at the top</option></select></div>
@@ -482,16 +518,15 @@
             <div class="help">Leave at 0, 85, 170, 255 unless pictures look uneven.</div></div>
         </div>
       </div>
-      <div class="row"><span class="grow"></span><span id="settings-msg"></span><button class="primary" id="save-settings">Save</button></div>
-      <div class="grid2" style="margin-top:12px">
+      <div class="grid2">
         <div class="card">
           <h3>Firmware</h3>
           <div id="fw-offered" class="muted" style="margin-top:8px"></div>
           <div id="fw-latest" style="margin:8px 0"></div>
           <div class="row"><button id="fw-check">Check GitHub</button><button class="primary" id="fw-fetch" disabled>Offer to the X4</button></div>
-          <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto"> Offer new releases automatically</label>
+          <label class="muted" style="display:block;margin-top:8px"><input type="checkbox" id="s-fw-auto" data-autosave> Offer new releases automatically</label>
           <details style="margin-top:8px"><summary class="muted">More</summary>
-            <div class="field" style="margin-top:8px"><label class="f">Release repository</label><input type="text" id="s-fw-repo"></div>
+            <div class="field" style="margin-top:8px"><label class="f">Release repository</label><input type="text" id="s-fw-repo" data-autosave></div>
             <div class="row"><input type="file" id="fw-file" accept=".bin"><button id="fw-upload">Upload .bin</button><button id="fw-delete" class="danger">Stop offering</button></div></details>
           <div id="fw-msg"></div>
         </div>
@@ -502,6 +537,10 @@
         </div>
       </div>
       <div class="card">
+        <div class="row"><h3 class="grow">At the next sync</h3><button class="small" id="ns-refresh">Refresh</button></div>
+        <div id="next-sync" class="ns"></div>
+      </div>
+      <div class="card">
         <div class="row"><h3 class="grow">Recent wakes</h3><a class="btn small" href="/api/device-log?download=1" download>Download</a></div>
         <pre id="device-log" class="devlog"></pre>
       </div>
@@ -509,21 +548,24 @@
 
     <!-- ============================================== connections -->
     <div class="tab" id="conn">
-      <div class="card">
-        <h3>Readwise</h3>
+      <div class="card" data-conn="readwise">
+        <div class="row"><h3 class="grow">Readwise</h3><span data-status></span></div>
         <div class="field" style="margin-top:10px"><label class="f">Access token <a href="https://readwise.io/access_token" target="_blank" rel="noopener">get it</a></label>
           <input type="password" data-secret="readwise_token" autocomplete="off"></div>
+        <div class="help bad-text" data-error></div>
+        <div class="row"><span class="grow"></span><button class="primary small" data-conn-save>Save and check</button></div>
       </div>
-      <div class="card">
-        <h3>Immich</h3>
+      <div class="card" data-conn="immich">
+        <div class="row"><h3 class="grow">Immich</h3><span data-status></span></div>
         <div class="grid2" style="margin-top:10px">
-          <div class="field"><label class="f">Address</label><input type="text" data-secret="immich_url" placeholder="http://immich:2283"></div>
+          <div class="field"><label class="f">Address</label><input type="text" data-secret="immich_url" placeholder="http://immich_server:2283"></div>
           <div class="field"><label class="f">API key</label><input type="password" data-secret="immich_key" autocomplete="off"></div>
         </div>
-        <div class="help" id="immich-check"></div>
+        <div class="help">Make the key in Immich under Account settings → API keys, with only these permissions: <code>album.read</code>, <code>asset.read</code>, <code>asset.view</code>. inkdash never changes anything in Immich.</div>
+        <div class="help bad-text" data-error></div>
+        <div class="row"><span class="grow"></span><button class="primary small" data-conn-save>Save and check</button></div>
       </div>
-      <div class="row"><span class="grow"></span><span id="conn-msg"></span><button class="primary" id="conn-save">Save</button></div>
-      <div class="card" style="margin-top:12px">
+      <div class="card">
         <h3>The X4</h3>
         <p class="help">On the X4: POWER → menu → WiFi setup, then enter these.</p>
         <div class="field"><label class="f">Server URL</label><input type="text" id="server-url" readonly>
@@ -606,7 +648,7 @@
 
 <script>
 const $ = s => document.querySelector(s);
-const $$ = s => Array.from(document.querySelectorAll(s));
+const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const S = { status: null, settings: null, cur: null, saved: "", page: 0, timer: null, preview: null,
             art: { artworks: {}, collections: {} }, artCol: "", artSel: null, edit: null, side: [] };
 const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "hide it for good"], ["review", "▶ next (after the last: review done)"]];
@@ -705,7 +747,7 @@ $$("[data-clock-set]").forEach(b => b.onclick = async e => {
   showClock(); $("#menu").hidden = true;
   if ($("#s-syncs").value) $("#s-syncs").value = syncList($("#s-syncs").value).map(hmStr).join(", ");
   $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", ");
-  await loadStatus(); if (typeof renderTimeline === "function" && S.settings.timeline) renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000);
+  await loadStatus(); if ($("#x4tab").classList.contains("active")) { renderDay(); renderRotations(); } refreshPreview(); setTimeout(loadSummary, 4000);
 });
 let theme = "auto"; try { theme = localStorage.getItem("inkdash-theme") || "auto"; } catch (e) {}
 applyTheme(theme);
@@ -742,7 +784,7 @@ $$("#tabs button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
 function openTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("active", x.id === t));
-  ({ dashboards: renderDashboards, art: openArt, hl: openHighlights, x4tab: loadDevice, conn: openConnections })[t]?.();
+  ({ dashboards: renderDashboards, art: openArt, hl: openHighlights, photos: openPhotos, x4tab: loadDevice, conn: openConnections })[t]?.();
 }
 function showTab(t) {
   $$("#tabs button").forEach(x => x.classList.toggle("active", x.dataset.tab === t));
@@ -883,7 +925,7 @@ window.addEventListener("resize", () => { clearTimeout(S.rt); S.rt = setTimeout(
 
 // ------------------------------------------------------------------ dashboards
 const visibleDash = () => S.status.dashboards;
-const onTimeline = id => (S.settings.timeline || []).filter(b => (b.dashboards || []).includes(id));
+const onTimeline = id => partSpans().filter(p => ((S.settings.rotations || {})[p.rotation]?.dashboards || []).includes(id));
 const buttonOf = id => (S.status.slots || []).indexOf(id);
 async function renderDashboards() {
   await loadStatus();
@@ -900,7 +942,7 @@ function renderDashList() {
   $("#dash-list").innerHTML = all.map(d => {
     const b = buttonOf(d.id), tl = onTimeline(d.id);
     const tags = (b >= 0 ? `<span class="tag">button ${b + 1}</span>` : "")
-      + tl.map(x => `<span class="tag">${x.from === x.to ? "all day" : `${esc(hmStr(x.from))}–${esc(hmStr(x.to))}`}</span>`).join("");
+      + (tl.length ? `<span class="tag">${tl.length === 1 && tl[0].len === 1440 ? "all day" : tl.map(x => esc(partLabel(x))).join(", ")}</span>` : "");
     const err = S.status.dashboard_errors?.[d.id];
     return `<button class="dash-row ${d.id === S.cur ? "cur" : ""}" data-open="${esc(d.id)}"><span class="kdot k-${esc(d.color)}"></span>
       <span class="grow">${esc(d.name)}${err ? ' <span class="tag bad">error</span>' : ""}</span>${tags}</button>`;
@@ -920,14 +962,14 @@ async function newDashboard(body) {
 $("#new-dash").onclick = openGallery;
 async function openGallery() {
   S.templates = await json("/api/templates"); S.galPick = null; $("#gal-add").disabled = true;
-  const cards = [...S.templates.map(t => ({ id: t.id, name: t.name, description: t.description, color: t.color, needs: t.needs })),
-    { id: "", name: "Blank layout", description: "Draw your own from any widgets, in YAML.", color: "slate", needs: [] }];
-  $("#gal-cards").innerHTML = cards.map(t => `<div class="card gal-card k-${esc(t.color)}" data-gal="${esc(t.id)}">
-      ${t.id ? `<img class="thumb" data-tthumb="${esc(t.id)}" alt="">` : `<div class="thumb blank">+</div>`}
-      <h3 style="margin-top:8px">${esc(t.name)}</h3><div class="help">${esc(t.description)}</div>
-      ${t.needs.length ? `<div class="help warn">Needs ${t.needs.some(x => x.startsWith("immich")) ? "Immich" : "Readwise"} on the Connections tab</div>` : ""}</div>`).join("");
-  S.templates.forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
-  $$("[data-gal]").forEach(el => el.onclick = () => {
+  const why = t => t.needs?.length ? `Connect ${t.needs.some(x => x.startsWith("immich")) ? "Immich" : "Readwise"} on the Connections tab first` : t.broken || "";
+  const cards = [...S.templates.map(t => ({ ...t, off: why(t) })),
+    { id: "", name: "Blank layout", description: "Draw your own from any widgets, in YAML.", color: "slate", off: "" }];
+  $("#gal-cards").innerHTML = cards.map(t => `<div class="card gal-card k-${esc(t.color)} ${t.off ? "off" : ""}" data-gal="${esc(t.id)}">
+      ${!t.id ? `<div class="thumb blank">+</div>` : t.off ? `<div class="thumb blank" style="font-size:13px;padding:10px">${esc(t.off)}</div>` : `<img class="thumb" data-tthumb="${esc(t.id)}" alt="">`}
+      <h3 style="margin-top:8px">${esc(t.name)}</h3><div class="help">${esc(t.description)}</div></div>`).join("");
+  S.templates.filter(t => !why(t)).forEach(t => thumbTemplate(t, $(`[data-tthumb="${t.id}"]`)));
+  $$("[data-gal]:not(.off)").forEach(el => el.onclick = () => {
     $$("[data-gal]").forEach(x => x.classList.toggle("on", x === el));
     S.galPick = el.dataset.gal; $("#gal-add").disabled = false;
     const t = S.templates.find(x => x.id === S.galPick);
@@ -984,14 +1026,14 @@ async function renderVars(d) {
   const types = Object.values(specs).map(s => s.type);
   if (types.includes("collection")) await loadArtLib();
   if (types.includes("highlight_list")) S.lists = (await json("/api/highlight-lists")).lists;
-  if (types.includes("immich_album")) S.albums = await json("/api/immich/albums");
+  if (types.includes("photo_list")) S.photos = await json("/api/photos");
   box.innerHTML = Object.entries(specs).map(([k, s]) => `<div class="field var" data-var="${esc(k)}"><label class="f">${esc(s.label || k)}</label>${varInput(k, s)}${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("");
   bindVars(specs);
 }
 // a choice that no longer exists says so, so picking any one counts as a change and saves
 function pickSelect(k, v, options, what) {
   const gone = !options.some(([id]) => id === v);
-  return `<select data-v="${esc(k)}">${gone ? `<option value="" selected disabled>${v ? `“${esc(v)}” is gone: choose one` : `Choose ${what}`}</option>` : ""}${options.map(([id, l]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  return `<select data-v="${esc(k)}">${gone ? `<option value="" selected disabled>${v ? `“${esc(v)}” is gone: showing the first` : `Choose ${what}`}</option>` : ""}${options.map(([id, l]) => `<option value="${esc(id)}" ${id === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
 function varInput(k, s) {
   const v = S.vars[k];
@@ -1002,10 +1044,9 @@ function varInput(k, s) {
   if (s.type === "highlight_list")
     return pickSelect(k, v, Object.entries(S.lists || {}).map(([id, l]) => [id, l.name || id]), "a list")
       + `<div class="help"><a href="#" data-goto="hl">Edit lists</a></div>`;
-  if (s.type === "immich_album") {
-    if (S.albums?.error) return `<div class="msg bad">${esc(S.albums.error)}</div>`;
-    return pickSelect(k, v, (S.albums?.albums || []).map(a => [a.id, `${a.name} (${a.count})`]), "an album");
-  }
+  if (s.type === "photo_list")
+    return pickSelect(k, v, Object.entries(S.photos?.lists || {}).map(([id, l]) => [id, l.name || id]), "a photo list")
+      + `<div class="help"><a href="#" data-goto="photos">Edit photo lists</a></div>`;
   if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
   if (s.type === "place") {
     const p = v && typeof v === "object" ? v : {};
@@ -1461,17 +1502,118 @@ async function openConnections() {
     i.disabled = !!x.from_env;
   });
   $("#device-token").value = r.device_token || "(set by environment variable)"; $("#server-url").value = location.origin;
-  $("#immich-check").textContent = "";
-  if (by.immich_url?.value && by.immich_key?.set) json("/api/immich/albums").then(a => {
-    $("#immich-check").innerHTML = a.error ? `<span class="tag bad">${esc(a.error)}</span>` : `<span class="tag good">connected · ${a.albums.length} albums</span>`;
-  }).catch(() => {});
+  showConnections(await json("/api/connections"));
 }
-$("#conn-save").onclick = async () => {
-  const body = {};
-  $$("[data-secret]").forEach(i => { if (!i.disabled && (i.value || i.type === "text")) body[i.dataset.secret] = i.value.trim(); });
-  try { await send("PUT", "/api/secrets", body); flash($("#conn-msg"), "saved"); S.templates = null; openConnections(); }
-  catch (e) { flash($("#conn-msg"), e.message, "bad"); }
+function showConnections(c) {
+  $$("[data-conn]").forEach(card => {
+    const x = c[card.dataset.conn] || {};
+    card.querySelector("[data-status]").innerHTML = !x.set ? `<span class="tag">not set</span>` : x.ok ? `<span class="tag good">connected</span>` : `<span class="tag bad">not working</span>`;
+    const err = card.querySelector("[data-error]") || card.querySelector("[data-status]");
+    if (card.querySelector("[data-error]")) err.textContent = x.set && !x.ok ? x.error : "";
+    else if (x.set && !x.ok) err.title = x.error;
+  });
+}
+$$("[data-conn-save]").forEach(btn => btn.onclick = async () => {
+  const card = btn.closest("[data-conn]"), body = {};
+  card.querySelectorAll("[data-secret]").forEach(i => { if (!i.disabled && (i.value || i.type === "text")) body[i.dataset.secret] = i.value.trim(); });
+  btn.disabled = true; btn.textContent = "Checking…";
+  try { const r = await send("PUT", "/api/secrets", body); S.templates = null; await openConnections(); showConnections(r.connections || {}); }
+  catch (e) { toast(e.message, "bad"); }
+  btn.disabled = false; btn.textContent = "Save and check";
+});
+
+// ------------------------------------------------------------------ what the next sync changes on the X4
+async function loadNextSync() {
+  const box = $("#next-sync"); box.innerHTML = `<p class="muted">Working it out…</p>`;
+  let r; try { r = await json("/api/next-sync"); } catch (e) { box.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  if (r.building) { box.innerHTML = `<p class="muted">The server is drawing the frames (${r.done} of ${r.total}).</p>`; setTimeout(loadNextSync, 5000); return; }
+  const t = x => fmtDayTime(new Date(x)), names = { orientation: "Orientation", hold: "Button hold (min)", firmware: "Firmware offered", syncs: "Sync times" };
+  const val = (k, v) => k === "syncs" ? (v || []).map(hmStr).join(", ") : String(v ?? "–");
+  const dl = r.dashboards.filter(d => d.new || d.added);
+  box.innerHTML = `<p>${r.first ? "The X4 hasn't synced with this server yet: everything is new." : `Next sync <b>${esc(t(r.next_sync))}</b>.`}
+      Downloads <b>${r.download.frames}</b> frame${r.download.frames === 1 ? "" : "s"} (${mb(r.download.bytes)}), deletes <b>${r.delete}</b>, keeps ${r.kept}.</p>
+    ${dl.length ? `<h4>Downloads</h4><table>${dl.map(d => `<tr><td>${esc(d.name)}</td><td class="muted">${d.added ? "new on the X4 · " : ""}${d.new} frame${d.new === 1 ? "" : "s"}</td></tr>`).join("")}</table>` : ""}
+    ${r.removed.length ? `<h4>Leaves the X4</h4><p>${r.removed.map(esc).join(", ")}</p>` : ""}
+    ${r.settings.length ? `<h4>Settings</h4><table>${r.settings.map(c => `<tr><td>${names[c.what] || c.what}</td><td class="muted">${esc(val(c.what, c.from))} → <b>${esc(val(c.what, c.to))}</b></td></tr>`).join("")}</table>` : ""}
+    ${r.firmware.installs ? `<h4>Firmware</h4><p>Installs ${esc(r.firmware.offered)} (now ${esc(r.firmware.device)}), with at least 30 % battery.</p>` : ""}
+    <h4>Until the sync after (${esc(t(r.following))})</h4>${r.plan.length ? `<table>${r.plan.map(p => `<tr><td>${esc(fmtTime(new Date(p.from)))}–${esc(fmtTime(new Date(p.to)))}</td><td><b>${esc(p.rotation)}</b> <span class="muted">${esc(p.dashboards.join(", "))}</span></td></tr>`).join("")}</table>` : `<p class="muted">Nothing planned: the screen stays as it is.</p>`}`;
+}
+$("#ns-refresh").onclick = loadNextSync;
+
+// ------------------------------------------------------------------ photos: lists of Immich albums
+async function openPhotos() {
+  $("#pl-grid").innerHTML = `<p class="muted">Loading…</p>`;
+  const r = await json("/api/photos");
+  S.photos = r;
+  if (r.error) {
+    $("#pl-chips").innerHTML = ""; $("#pl-form").innerHTML = `<div class="msg bad">${esc(r.error)}</div><p class="help"><a href="#" id="pl-conn">Connections</a></p>`;
+    $("#pl-conn").onclick = e => { e.preventDefault(); openTab("conn"); };
+    $("#pl-grid").innerHTML = ""; $("#pl-count").textContent = ""; $("#pl-save").hidden = $("#pl-delete").hidden = true; return;
+  }
+  $("#pl-save").hidden = false;
+  if (!S.plist || !r.lists[S.plist]) S.plist = Object.keys(r.lists)[0] || null;
+  renderPhotoLists();
+}
+function renderPhotoLists() {
+  const lists = S.photos.lists, albums = S.photos.albums || [];
+  $("#pl-chips").innerHTML = Object.entries(lists).map(([id, l]) => `<button class="chip-btn ${id === S.plist ? "on" : ""}" data-pl="${esc(id)}">${esc(l.name || id)}</button>`).join("")
+    + `<button class="chip-btn add" id="pl-new">+ New list</button>`;
+  $$("[data-pl]").forEach(b => b.onclick = () => { S.plist = b.dataset.pl; renderPhotoLists(); });
+  $("#pl-new").onclick = async () => {
+    const name = await askText("New photo list", ""); if (!name) return;
+    let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "photos";
+    while (lists[id]) id += "-2";
+    lists[id] = { name, albums: [], order: "shuffle", fit: "contain", caption: true }; S.plist = id; renderPhotoLists(); plChanged();
+  };
+  const l = S.plist ? lists[S.plist] : null;
+  $("#pl-delete").hidden = !l;
+  if (!l) { $("#pl-form").innerHTML = `<p class="muted">Make a list from one or more Immich albums; a Photos dashboard plays it.</p>`; $("#pl-grid").innerHTML = ""; $("#pl-count").textContent = ""; return; }
+  $("#pl-form").innerHTML = `
+    <div class="grid2">
+      <div class="field"><label class="f">Name</label><input type="text" data-p="name" value="${esc(l.name || "")}"></div>
+      <div class="field"><label class="f">Order</label><select data-p="order">${[["shuffle", "Shuffled"], ["newest", "Newest first"], ["oldest", "Oldest first"]].map(([v, n]) => `<option value="${v}" ${l.order === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="field"><label class="f">Fit</label><select data-p="fit"><option value="contain" ${l.fit !== "cover" ? "selected" : ""}>The whole photo</option><option value="cover" ${l.fit === "cover" ? "selected" : ""}>Fill the screen</option></select></div>
+      <div class="field"><label class="f">Caption</label><label class="muted"><input type="checkbox" data-p="caption" ${l.caption !== false ? "checked" : ""}> where and when it was taken</label></div>
+    </div>
+    <div class="field"><label class="f">Albums</label><div class="wchips">${albums.map(a => `<label><input type="checkbox" data-album="${esc(a.id)}" ${(l.albums || []).includes(a.id) ? "checked" : ""}> ${esc(a.name)} <span class="muted">${a.count}</span></label>`).join("") || `<span class="muted">No albums in Immich.</span>`}</div></div>`;
+  $$("#pl-form [data-p]").forEach(i => i.onchange = () => { const k = i.dataset.p; l[k] = i.type === "checkbox" ? i.checked : i.value.trim(); plChanged(); });
+  $$("#pl-form [data-album]").forEach(i => i.onchange = () => { l.albums = $$("#pl-form [data-album]").filter(c => c.checked).map(c => c.dataset.album); plChanged(); });
+  loadPhotos();
+}
+function plChanged() { $("#pl-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.plt); S.plt = setTimeout(loadPhotos, 500); }
+$("#pl-save").onclick = async () => {
+  try { S.photos.lists = (await send("PUT", "/api/photos/lists", { lists: S.photos.lists })).lists; flash($("#pl-msg"), "saved"); S.templates = null; renderPhotoLists(); setTimeout(loadSummary, 4000); }
+  catch (e) { flash($("#pl-msg"), e.message, "bad"); }
 };
+$("#pl-delete").onclick = async () => {
+  if (!(await ask(`Delete the list “${S.photos.lists[S.plist].name || S.plist}”?`, { body: "The photos stay in Immich.", ok: "Delete", danger: true }))) return;
+  delete S.photos.lists[S.plist]; S.plist = null; $("#pl-save").click();
+};
+async function loadPhotos() {
+  const l = S.photos?.lists?.[S.plist]; if (!l) return;
+  const grid = $("#pl-grid"), want = S.plist;
+  if (!(l.albums || []).length) { grid.innerHTML = `<p class="muted">Tick an album.</p>`; $("#pl-count").textContent = ""; return; }
+  grid.innerHTML = `<p class="muted">Loading…</p>`;
+  let r;
+  try { r = await json(`/api/photos/assets?rules=${encodeURIComponent(JSON.stringify(l))}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  if (S.plist !== want) return;
+  const show = $("#pl-show-hidden").checked, items = r.items.filter(x => show || !x.hidden);
+  $("#pl-count").textContent = `${r.count} photos` + (r.hidden ? ` · ${r.hidden} hidden` : "");
+  const fit = l.fit === "cover" ? "cover" : "contain", cap = l.caption === false ? 0 : 1;
+  grid.innerHTML = items.slice(0, 200).map(x => `<div class="card artitem ${x.hidden ? "hidden" : ""}" data-photo="${esc(x.id)}">
+      <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?fit=${fit}&caption=${cap}&scale=0.4" alt="">
+      <div class="art-cap">${esc([x.label.title, x.label.date].filter(Boolean).join(" · ") || x.taken)}${x.hidden ? ' · <span class="tag">hidden</span>' : ""}</div></div>`).join("")
+    + (items.length > 200 ? `<p class="muted">…and ${items.length - 200} more.</p>` : "") || `<p class="muted">No photos in these albums.</p>`;
+  $$("[data-photo]").forEach(el => el.onclick = async () => {
+    if (!S.photos.lists[S.plist]) return;
+    const hidden = !el.classList.contains("hidden");
+    try { await send("PUT", "/api/photos/hidden", { list: S.plist, asset: el.dataset.photo, hidden }); }
+    catch (e) { toast(e.message, "bad"); return; }
+    const lst = S.photos.lists[S.plist]; lst.hidden = (lst.hidden || []).filter(x => x !== el.dataset.photo).concat(hidden ? [el.dataset.photo] : []);
+    el.classList.toggle("hidden", hidden); setTimeout(loadSummary, 4000);
+  });
+}
+$("#pl-show-hidden").onchange = loadPhotos;
 
 // ------------------------------------------------------------------ device
 async function loadDevice() {
@@ -1481,7 +1623,7 @@ async function loadDevice() {
   $("#s-gray").innerHTML = (d.gray_levels || [0, 85, 170, 255]).map((v, i) => `<input type="number" min="0" max="255" value="${v}" data-g="${i}">`).join("");
   $("#s-syncs").value = (d.sync_times || []).map(hmStr).join(", "); $("#s-syncs").placeholder = ["06:00", "12:00", "18:00"].map(hmStr).join(", "); $("#hold").value = d.manual_hold_minutes ?? 5;
   $("#s-fw-auto").checked = !!d.firmware_auto_update; $("#s-fw-repo").value = d.firmware_repo || "";
-  renderTimeline();
+  renderDay(); renderRotations(); loadNextSync();
   const t = S.status.device || {};
   const rows = [["Last sync", t.last_seen ? `${ago(t.last_seen)} (${t.last_seen_local})` : "never"],
     ["Next sync", S.status.next_sync ? fmtDayTime(new Date(S.status.next_sync * 1000)) : "–"],
@@ -1497,110 +1639,176 @@ async function loadDevice() {
   const fw = S.status.firmware;
   $("#fw-offered").textContent = fw ? `Offered to the X4: ${fw.version} (${Math.round(fw.size / 1024)} KB, ${fw.uploaded})` : "No firmware offered to the X4.";
 }
-// ---- the day timeline: blocks of dashboards taking turns
+// ---- the day: parts of the day, each playing a rotation (dashboards taking turns)
 const hm = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
+const mhm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 const DEF_MIN = 15;  // a dashboard's minutes on screen per turn, unless set
-const tlMin = (b, id) => +(b.minutes || {})[id] || DEF_MIN;
-// what a block's timer means, in words: dashboards taking turns, or one moving on by itself
-function tlMeaning(b) {
-  const ds = b.dashboards || [];
+const ROT_COLORS = ["sky", "terracotta", "sage", "amber", "indigo", "rose", "teal", "slate"];
+const rotMin = (r, id) => +(r.minutes || {})[id] || DEF_MIN;
+const rotColor = rid => ROT_COLORS[Object.keys(S.settings.rotations || {}).indexOf(rid) % ROT_COLORS.length] || "slate";
+const rotName = rid => (S.settings.rotations || {})[rid]?.name || rid;
+const dayParts = () => (S.settings.day || []).slice().sort((a, b) => hm(a.at) - hm(b.at));
+// the parts with their ends: [{at, rotation, start, len}]
+function partSpans() {
+  const parts = dayParts();
+  return parts.map((p, i) => { const a = hm(p.at), z = hm(parts[(i + 1) % parts.length].at); return { ...p, i, start: a, len: ((z - a + 1440) % 1440) || 1440 }; });
+}
+// which dashboards a rotation leaves where they are; the Daily Review by default
+function rotStay(r) {
+  const ds = r.dashboards || [];
+  return (Array.isArray(r.stay) ? r.stay : ds.filter(id => dashInfo(id)?.rotates === "daily")).filter(id => ds.includes(id));
+}
+function rotMeaning(r) {
+  const ds = r.dashboards || [];
   if (!ds.length) return "Add a dashboard.";
   if (ds.length === 1) {
     const d = dashInfo(ds[0]);
-    if (!d?.rotates) return `On screen all block, always up to date.`;
-    return (b.stay || []).includes(ds[0]) ? `On screen all block, where you left it on the X4.`
-      : `On screen all block, moving on to its next screen every ${tlMin(b, ds[0])} min.`;
+    if (!d?.rotates) return "On screen the whole time, always up to date.";
+    return rotStay(r).includes(ds[0]) ? "On screen the whole time, where you left it on the X4." : `On screen the whole time, moving on to its next screen every ${rotMin(r, ds[0])} min.`;
   }
-  return `They take turns, each for its minutes (a round is ${ds.reduce((n, id) => n + tlMin(b, id), 0)} min).`;
-}
-function renderTimeline() {
-  const blocks = S.settings.timeline || [];
-  blocks.forEach(b => { b.stay = blockStay(b); b.minutes = b.minutes || {}; delete b.every; });
-  const all = S.status.dashboards, n = blocks.length;
-  $("#tl-blocks").innerHTML = blocks.map((b, i) => `<div class="tl-block" data-blk="${i}">
-      <div class="tl-head">
-        <label class="muted">from <input type="text" class="tl-time" data-k="from" value="${esc(hmStr(b.from))}" placeholder="${esc(hmStr("07:00"))}"></label>
-        <label class="muted">to <input type="text" class="tl-time" data-k="to" value="${esc(hmStr(b.to))}" placeholder="${esc(hmStr("22:00"))}"></label>
-        <span class="grow"></span>
-        <button class="small" data-mvb="${i}:-1" title="Move up (where blocks overlap, the upper one wins)" ${i ? "" : "disabled"}>▲</button>
-        <button class="small" data-mvb="${i}:1" title="Move down" ${i < n - 1 ? "" : "disabled"}>▼</button>
-        <button class="small" data-dupb="${i}">Duplicate</button>
-        <button class="small danger" data-rmb="${i}" title="Remove this block">✕</button>
-      </div>
-      <div class="tl-dashes">${(b.dashboards || []).map((id, j) => {
-        const rot = dashInfo(id)?.rotates, stays = (b.stay || []).includes(id);
-        const mode = rot ? `<button class="tl-mode${stays ? "" : " on"}" data-mode="${i}:${j}" title="${stays ? "Stays where you left it on the X4. Click to move it on each turn." : "Moves on to its next screen each turn. Click to leave it where it is."}">${stays ? "stays" : "moves on"}</button>` : "";
-        return `<span class="chip"><span class="kdot k-${esc(dashInfo(id)?.color || "slate")}"></span><a href="#" data-tl-open="${esc(id)}">${esc(dashName(id))}</a>
-          <input type="number" class="tl-min" min="1" max="1440" data-min="${i}:${j}" value="${tlMin(b, id)}" title="Minutes on screen each turn"><span class="muted">min</span>${mode}<button title="Remove" data-rmd="${i}:${j}">✕</button></span>`; }).join("")}
-        <select data-addd="${i}" style="width:auto;padding:3px 6px;font-size:12.5px"><option value="">+ dashboard</option>${all.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
-      <div class="help" data-mean="${i}">${esc(tlMeaning(b))}</div></div>`).join("")
-    || `<p class="muted">No blocks: the X4 only changes when you press a button.</p>`;
-  $$("[data-blk] input").forEach(inp => inp.oninput = () => { collectTimeline(); drawTimelineBar(); $$("[data-mean]").forEach(el => el.textContent = tlMeaning(S.settings.timeline[+el.dataset.mean])); });
-  $$("[data-addd]").forEach(sel => sel.onchange = () => { collectTimeline(); const b = S.settings.timeline[+sel.dataset.addd];
-    if (sel.value && !b.dashboards.includes(sel.value)) { b.dashboards.push(sel.value); if (dashInfo(sel.value)?.rotates === "daily") b.stay.push(sel.value); } renderTimeline(); });
-  $$("[data-tl-open]").forEach(a => a.onclick = async e => {
-    e.preventDefault(); showTab("dashboards"); await openPane(a.dataset.tlOpen);
-  });
-  $$("[data-mode]").forEach(btn => btn.onclick = () => { collectTimeline(); const [i, j] = btn.dataset.mode.split(":").map(Number), b = S.settings.timeline[i], id = b.dashboards[j];
-    b.stay = b.stay.includes(id) ? b.stay.filter(x => x !== id) : [...b.stay, id]; renderTimeline(); });
-  $$("[data-rmd]").forEach(b => b.onclick = () => { collectTimeline(); const [i, j] = b.dataset.rmd.split(":").map(Number); S.settings.timeline[i].dashboards.splice(j, 1); renderTimeline(); });
-  $$("[data-rmb]").forEach(b => b.onclick = () => { collectTimeline(); S.settings.timeline.splice(+b.dataset.rmb, 1); renderTimeline(); });
-  $$("[data-dupb]").forEach(b => b.onclick = () => { collectTimeline(); const i = +b.dataset.dupb; S.settings.timeline.splice(i + 1, 0, structuredClone(S.settings.timeline[i])); renderTimeline(); });
-  $$("[data-mvb]").forEach(b => b.onclick = () => { collectTimeline(); const [i, d] = b.dataset.mvb.split(":").map(Number), t = S.settings.timeline;
-    [t[i], t[i + d]] = [t[i + d], t[i]]; renderTimeline(); });
-  drawTimelineBar();
-}
-function collectTimeline() {
-  S.settings.timeline = $$("[data-blk]").map(el => {
-    const old = S.settings.timeline[+el.dataset.blk] || {}, minutes = {};
-    el.querySelectorAll("[data-min]").forEach(inp => { const id = old.dashboards[+inp.dataset.min.split(":")[1]], v = Math.max(1, Math.min(1440, +inp.value || DEF_MIN)); if (id && v !== DEF_MIN) minutes[id] = v; });
-    return {
-      from: parseTime(el.querySelector("[data-k=from]").value) || el.querySelector("[data-k=from]").value,
-      to: parseTime(el.querySelector("[data-k=to]").value) || el.querySelector("[data-k=to]").value,
-      dashboards: [...(old.dashboards || [])], minutes, stay: blockStay(old) };
-  });
+  return `They take turns, each for its minutes (a round is ${ds.reduce((n, id) => n + rotMin(r, id), 0)} min).`;
 }
 const dashInfo = id => (S.status.dashboards || []).find(d => d.id === id);
-// which dashboards the timeline leaves where they are; the Daily Review by default
-function blockStay(b) {
-  const ds = b.dashboards || [];
-  return (Array.isArray(b.stay) ? b.stay : ds.filter(id => dashInfo(id)?.rotates === "daily")).filter(id => ds.includes(id));
-}
-function drawTimelineBar() {
-  const blocks = S.settings.timeline || [], segs = [];
-  $("#tl-hours").innerHTML = [0, 6, 12, 18, 24].map(h => `<span>${h === 24 && !clock12() ? "24:00" : clockText(h % 24)}</span>`).join("");
-  // drawn last to first, so where blocks overlap the upper one (which wins) is on top
-  [...blocks.entries()].reverse().forEach(([i, b]) => {
-    if (!b.dashboards?.length || !/^\d\d:\d\d$/.test(b.from || "") || !/^\d\d:\d\d$/.test(b.to || "")) return;
-    const a = hm(b.from), len = ((hm(b.to) - a + 1440) % 1440) || 1440;
-    const label = `${i + 1}. ` + b.dashboards.map(id => dashName(id) + ` ${tlMin(b, id)}′` + ((b.stay || []).includes(id) && dashInfo(id)?.rotates ? " (stays)" : "")).join(" ↔ ");
-    if (a + len <= 1440) segs.push([a, len, label, i]); else { segs.push([a, 1440 - a, label, i]); segs.push([0, a + len - 1440, label, i]); }
-  });
-  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+const partLabel = p => `${hmStr(mhm(p.start))}–${hmStr(mhm(p.start + p.len))}`;
+
+function renderDay() {
+  const spans = partSpans(), bar = $("#day-bar");
+  if (S.selPart == null || S.selPart >= spans.length) S.selPart = 0;
+  const pieces = [];
+  spans.forEach(p => { if (p.start + p.len <= 1440) pieces.push([p.start, p.len, p]); else { pieces.push([p.start, 1440 - p.start, p]); pieces.push([0, p.start + p.len - 1440, p]); } });
+  pieces.sort((a, b) => a[0] - b[0]);
   const syncs = syncList($("#s-syncs").value);
-  // each block striped in its dashboards' colours, each as wide as its share of a round
-  const stripes = b => { const ds = b.dashboards, tot = ds.reduce((n, id) => n + tlMin(b, id), 0); let at = 0;
-    return "linear-gradient(90deg," + ds.map(id => { const c = `color-mix(in srgb, var(--k-${dashInfo(id)?.color || "slate"}) 38%, var(--panel))`, a0 = at; at += tlMin(b, id) / tot * 100;
-      return `${c} ${a0}%, ${c} ${at}%`; }).join(",") + ")"; };
-  $("#tl-bar").innerHTML = segs.map(([a, len, label, i]) => `<div class="tl-seg" style="left:${a / 14.4}%;width:${len / 14.4}%;background:${stripes(blocks[i])}" title="${esc(label)}">${esc(label)}</div>`).join("")
-    + syncs.map(t => `<div class="tl-sync" style="left:${hm(t) / 14.4}%" title="sync ${hmStr(t)}"></div>`).join("")
-    + `<div class="tl-now" style="left:${nowM / 14.4}%"></div>`;
+  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+  bar.innerHTML = pieces.map(([a, len, p], k) => `<div class="day-seg ${p.rotation ? "k-" + rotColor(p.rotation) : "none"} ${p.i === S.selPart ? "sel" : ""} ${k === pieces.length - 1 ? "last" : ""}"
+      style="left:${a / 14.4}%;width:${len / 14.4}%" data-part="${p.i}" title="${esc(partLabel(p) + " · " + (p.rotation ? rotName(p.rotation) : "nothing"))}">${esc(p.rotation ? rotName(p.rotation) : "nothing")}</div>`).join("")
+    + (spans.length > 1 ? spans.map(p => `<div class="day-cut" data-cut="${p.i}" style="left:${p.start / 14.4}%"><span class="t">${esc(hmStr(p.at))}</span></div>`).join("") : "")
+    + syncs.map(t => `<div class="day-sync" style="left:${hm(t) / 14.4}%" title="sync ${hmStr(t)}"></div>`).join("")
+    + `<div class="day-now" style="left:${nowM / 14.4}%"></div>`;
+  $("#day-hours").innerHTML = [0, 6, 12, 18, 24].map(h => `<span style="left:${h / 24 * 100}%">${h === 24 && !clock12() ? "24:00" : clockText(h % 24)}</span>`).join("");
+  $$("[data-part]", bar).forEach(el => el.onclick = () => { S.selPart = +el.dataset.part; renderDay(); });
+  $$("[data-cut]", bar).forEach(el => el.onpointerdown = e => dragCut(e, el, +el.dataset.cut));
   const ns = S.status.now_showing || {};
-  $("#tl-nowtxt").textContent = ns.manual ? `Right now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.timeline ? `Right now: ${dashName(ns.dashboard)}` : "Right now: outside the timeline";
+  $("#day-now").textContent = ns.manual ? `now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.timeline ? `now: ${dashName(ns.dashboard)}` : "now: nothing planned";
+  renderPartEdit();
 }
-$("#tl-add").onclick = () => { collectTimeline(); S.settings.timeline = [...(S.settings.timeline || []), { from: "07:00", to: "22:00", dashboards: [], minutes: {}, stay: [] }]; renderTimeline(); };
-$("#s-syncs").oninput = drawTimelineBar;
-$("#save-settings").onclick = async () => {
-  collectTimeline();
+// drag a division between two parts; it can't pass its neighbours (snaps to 5 minutes)
+function dragCut(e, el, i) {
+  e.preventDefault();
+  const spans = partSpans(), n = spans.length, bar = $("#day-bar").getBoundingClientRect();
+  const prev = spans[(i - 1 + n) % n].start, next = spans[(i + 1) % n].start;
+  const lo = prev + 5, hi = (next <= spans[i].start ? next + 1440 : next) - 5;
+  el.classList.add("drag"); el.setPointerCapture(e.pointerId);
+  let m = spans[i].start;
+  el.onpointermove = ev => {
+    let x = (ev.clientX - bar.left) / bar.width * 1440;
+    x = Math.round(x / 5) * 5;
+    while (x < lo) x += 1440; while (x > hi && x - 1440 >= lo) x -= 1440;
+    m = Math.max(lo, Math.min(hi, x));
+    el.style.left = ((m % 1440) / 14.4) + "%"; el.querySelector(".t").textContent = hmStr(mhm(m));
+  };
+  el.onpointerup = el.onpointercancel = () => {
+    el.onpointermove = el.onpointerup = el.onpointercancel = null;
+    const parts = dayParts(); parts[i].at = mhm(m); S.settings.day = parts; S.selPart = i;
+    renderDay(); saveSettingsSoon();
+  };
+}
+function renderPartEdit() {
+  const spans = partSpans(), p = spans[S.selPart], box = $("#part-edit");
+  if (!p) { box.innerHTML = `<span class="muted">Nothing planned: the X4 only changes when you press a button.</span><button class="small" id="part-first">Plan the day</button>`;
+    $("#part-first").onclick = () => { S.settings.day = [{ at: "06:00", rotation: Object.keys(S.settings.rotations || {})[0] || null }]; renderDay(); saveSettingsSoon(); }; return; }
+  const rots = Object.entries(S.settings.rotations || {});
+  box.innerHTML = `<span class="kdot ${p.rotation ? "k-" + rotColor(p.rotation) : ""}"></span>
+    <label class="inline muted">from <input class="t" id="pe-at" value="${esc(hmStr(p.at))}" ${spans.length < 2 ? "disabled" : ""}></label>
+    <span class="muted">to ${esc(hmStr(mhm(p.start + p.len)))}${spans.length < 2 ? " (all day)" : ""}</span>
+    <select id="pe-rot">${rots.map(([id, r]) => `<option value="${esc(id)}" ${id === p.rotation ? "selected" : ""}>${esc(r.name || id)}</option>`).join("")}
+      <option value="" ${p.rotation ? "" : "selected"}>Nothing (the screen stays as it is)</option><option value="+">New rotation…</option></select>
+    <span class="grow"></span><button class="small" id="pe-split">Split</button>${spans.length > 1 ? `<button class="small danger" id="pe-del">Remove</button>` : ""}`;
+  $("#pe-at").onchange = () => {
+    const m = parseTime($("#pe-at").value); if (!m) { toast("Write a time like " + hmStr("07:30"), "bad"); renderPartEdit(); return; }
+    const parts = dayParts(); if (parts.some((x, k) => k !== S.selPart && x.at === m)) { toast("Another part starts then", "bad"); renderPartEdit(); return; }
+    parts[S.selPart].at = m; S.settings.day = parts; S.selPart = dayParts().findIndex(x => x.at === m); renderDay(); saveSettingsSoon();
+  };
+  $("#pe-rot").onchange = () => {
+    let v = $("#pe-rot").value;
+    if (v === "+") v = newRotation();
+    const parts = dayParts(); parts[S.selPart].rotation = v || null; S.settings.day = parts; renderDay(); renderRotations(); saveSettingsSoon();
+  };
+  $("#pe-split").onclick = () => {
+    const parts = dayParts(), mid = mhm(p.start + Math.max(5, Math.round(p.len / 2 / 15) * 15));
+    if (parts.some(x => x.at === mid)) return;
+    parts.push({ at: mid, rotation: p.rotation || null }); S.settings.day = parts; S.selPart = dayParts().findIndex(x => x.at === mid); renderDay(); saveSettingsSoon();
+  };
+  if ($("#pe-del")) $("#pe-del").onclick = () => {  // the part before takes its time
+    const parts = dayParts(); parts.splice(S.selPart, 1); S.settings.day = parts; S.selPart = Math.max(0, S.selPart - 1); renderDay(); saveSettingsSoon();
+  };
+}
+function newRotation() {
+  const rots = S.settings.rotations = S.settings.rotations || {};
+  let n = 1; while (rots["rotation-" + n]) n++;
+  rots["rotation-" + n] = { name: "Rotation " + n, dashboards: [], minutes: {} };
+  return "rotation-" + n;
+}
+function renderRotations() {
+  const rots = S.settings.rotations || {}, all = S.status.dashboards, spans = partSpans();
+  $("#rotations").innerHTML = Object.entries(rots).map(([rid, r]) => {
+    const used = spans.filter(p => p.rotation === rid);
+    const stay = rotStay(r);
+    return `<div class="rot k-${rotColor(rid)}" data-rot="${esc(rid)}">
+      <div class="rot-head"><input value="${esc(r.name || rid)}" data-rname aria-label="Name">
+        <span class="muted">${used.length ? used.map(p => spans.length < 2 ? "all day" : esc(partLabel(p))).join(", ") : "not in the day"}</span>
+        <button class="small danger" data-rdel title="Delete this rotation">✕</button></div>
+      <div class="rot-dashes">${(r.dashboards || []).map((id, j) => {
+        const rot = dashInfo(id)?.rotates, stays = stay.includes(id);
+        const mode = rot ? `<button class="mode${stays ? "" : " on"}" data-mode="${j}">${stays ? "stays" : "moves on"}</button>` : "";
+        return `<span class="chip"><span class="kdot k-${esc(dashInfo(id)?.color || "slate")}"></span><a href="#" data-open-d="${esc(id)}">${esc(dashName(id))}</a>
+          <input type="number" min="1" max="1440" data-min="${j}" value="${rotMin(r, id)}" aria-label="minutes"><span class="muted">min</span>${mode}<button data-rmd="${j}" aria-label="Remove">✕</button></span>`; }).join("")}
+        <select data-addd><option value="">+ dashboard</option>${all.filter(d => !(r.dashboards || []).includes(d.id)).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></div>
+      <div class="help">${esc(rotMeaning(r))}</div></div>`;
+  }).join("") || `<p class="muted">No rotations yet.</p>`;
+  $$("[data-rot]").forEach(el => {
+    const rid = el.dataset.rot, r = rots[rid];
+    r.stay = rotStay(r);
+    el.querySelector("[data-rname]").onchange = e => { r.name = e.target.value.trim() || rid; renderDay(); saveSettingsSoon(); };
+    el.querySelector("[data-rdel]").onclick = async () => {
+      const used = partSpans().filter(p => p.rotation === rid).length;
+      if (used && !(await ask(`Delete “${r.name}”?`, { body: `Its ${used === 1 ? "part" : "parts"} of the day will show nothing.`, ok: "Delete", danger: true }))) return;
+      delete rots[rid]; S.settings.day = dayParts().map(p => p.rotation === rid ? { ...p, rotation: null } : p); renderDay(); renderRotations(); saveSettingsSoon();
+    };
+    el.querySelectorAll("[data-min]").forEach(inp => inp.onchange = () => {
+      const id = r.dashboards[+inp.dataset.min], v = Math.max(1, Math.min(1440, +inp.value || DEF_MIN));
+      r.minutes = r.minutes || {}; if (v === DEF_MIN) delete r.minutes[id]; else r.minutes[id] = v; renderRotations(); saveSettingsSoon();
+    });
+    el.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { const id = r.dashboards[+b.dataset.mode];
+      r.stay = r.stay.includes(id) ? r.stay.filter(x => x !== id) : [...r.stay, id]; renderRotations(); saveSettingsSoon(); });
+    el.querySelectorAll("[data-rmd]").forEach(b => b.onclick = () => { const id = r.dashboards.splice(+b.dataset.rmd, 1)[0];
+      r.stay = r.stay.filter(x => x !== id); if (r.minutes) delete r.minutes[id]; renderRotations(); saveSettingsSoon(); });
+    el.querySelector("[data-addd]").onchange = e => { const id = e.target.value; if (!id) return;
+      r.dashboards = [...(r.dashboards || []), id]; if (dashInfo(id)?.rotates === "daily") r.stay.push(id); renderRotations(); saveSettingsSoon(); };
+    el.querySelectorAll("[data-open-d]").forEach(a => a.onclick = async e => { e.preventDefault(); showTab("dashboards"); await openPane(a.dataset.openD); });
+  });
+}
+$("#rot-add").onclick = () => { newRotation(); renderRotations(); renderPartEdit(); saveSettingsSoon(); };
+$("#s-syncs").addEventListener("input", () => renderDay());
+
+// The X4 tab saves as you go.
+function toast(text, kind) {
+  const t = $("#toast"); t.innerHTML = `<span class="chip ${kind || "good"}">${esc(text)}</span>`; t.classList.add("on");
+  clearTimeout(S.toastT); S.toastT = setTimeout(() => t.classList.remove("on"), kind === "bad" ? 4000 : 1400);
+}
+function saveSettingsSoon(ms = 600) { clearTimeout(S.saveT); S.saveT = setTimeout(saveSettings, ms); }
+async function saveSettings() {
   const st = structuredClone(S.settings), d = st.device;
   d.orientation = $("#s-orientation").value; d.gray_levels = $$("[data-g]").map(i => +i.value);
   d.sync_times = syncList($("#s-syncs").value, true);
   d.manual_hold_minutes = +$("#hold").value || 0;
   d.firmware_auto_update = $("#s-fw-auto").checked; d.firmware_repo = $("#s-fw-repo").value.trim();
-  try { S.settings = (await send("PUT", "/api/settings", st)).settings; flash($("#settings-msg"), "saved"); await loadStatus(); renderTimeline(); refreshPreview(); setTimeout(loadSummary, 4000); }
-  catch (e) { flash($("#settings-msg"), e.message, "bad"); }
-};
-$("#s-fw-auto").onchange = () => $("#save-settings").click();
+  const orient = S.settings.device.orientation !== d.orientation;
+  try {
+    S.settings = (await send("PUT", "/api/settings", st)).settings; toast("Saved"); await loadStatus();
+    renderDay(); renderRotations(); renderDashList?.(); if (orient) refreshPreview(); setTimeout(loadSummary, 3000); clearTimeout(S.nsT); S.nsT = setTimeout(loadNextSync, 2500);
+  } catch (e) { toast(e.message, "bad"); }
+}
+document.addEventListener("change", e => { if (e.target.closest("#x4tab [data-autosave], #s-gray")) saveSettingsSoon(200); });
 // Days left at the rate it has been draining since it was last charged (at least half a day of it).
 function batteryLeft(h) {
   let start = 0;

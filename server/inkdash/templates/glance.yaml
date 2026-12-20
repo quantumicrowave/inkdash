@@ -9,11 +9,11 @@ widgets:
   - type: header
     area: [0, 0, 12, 1]
   - type: weather
-    area: [0, 1, 7, 4]
+    area: [0, 1, 8, 4]
     options: {variant: medium, days: 1, place: "${place}", units: "${units}"}
   - type: reading_streak
-    area: [7, 1, 5, 4]
-    options: {layout: heatmap, weeks: 10, metric: minutes, show_goal: false}
+    area: [8, 1, 4, 4]
+    options: {layout: week, metric: minutes, show_goal: false}
   - type: readwise_highlight
     area: [0, 5, 12, 3]
     options: {source: favorites, min_words: 6, max_words: 35, show_cover: false, show_source: false}

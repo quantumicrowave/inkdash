@@ -88,9 +88,9 @@ class Http:
             r.raise_for_status()
             return r.json() if r.content else None
 
-        if ttl <= 0 or method != "GET":
+        if ttl <= 0:
             return await go()
-        return await self._cached(self._key("json", url, params, headers), ttl, go)
+        return await self._cached(self._key("json", method, url, params, headers, body), ttl, go)
 
     async def text(self, url: str, params=None, headers=None, method="GET", body=None) -> str:
         r = await self.client.request(method, url, params=params, headers=headers, json=body)

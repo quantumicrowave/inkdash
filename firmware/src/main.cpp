@@ -41,6 +41,7 @@
 #include <XteinkDetect.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include <miniz.h>  // the ROM inflater: frames arrive zlib-compressed
 #include <qrcode.h>
@@ -51,7 +52,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.9.0"
+#define FW_VERSION "1.11.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -116,8 +117,9 @@ struct RtcState {
   uint32_t syncEveryS;  // the time to the next sync when it was set: failed syncs retry sooner, never later
   int16_t pickItem[12];  // per dashboard: the item it was left at on the X4 ...
   uint32_t pickAt[12];   // ... and when (0: not moved since the last sync)
+  uint32_t cardMB;       // what inkdash's frames take on the SD card (counted at each sync)
 };
-static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0B;
+static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0C;
 RTC_DATA_ATTR RtcState st;
 
 String serverUrl;
@@ -231,17 +233,19 @@ static bool loadDashInfo() {
 struct PlanC { uint32_t t; uint8_t n; uint16_t k; };
 struct PlanW { uint32_t t; int8_t n; };
 struct PlanV { uint32_t t; uint8_t n; uint16_t k; char key[17]; };
+struct PlanR { uint32_t a, z; char label[72]; };  // a part of the day, for the Today screen
 static std::vector<PlanC> planC;
 static std::vector<PlanW> planW;
 static std::vector<PlanV> planV;
+static std::vector<PlanR> planR;
 static std::vector<uint64_t> hiddenKeys;  // sorted
 static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
 
 static void loadPlan() {
-  planC.clear(), planW.clear(), planV.clear();
+  planC.clear(), planW.clear(), planV.clear(), planR.clear();
   FsFile f = SdMan.open((String(SD_ROOT) + "/plan.txt").c_str(), O_RDONLY);
   if (f) {
-    char line[80];
+    char line[200];
     while (f.available()) {
       if (f.fgets(line, sizeof line) <= 0) break;
       unsigned a, b, c;
@@ -260,6 +264,25 @@ static void loadPlan() {
         strlcpy(dashes[a].done, key, sizeof dashes[a].done);
       else if (line[0] == 's' && sscanf(line + 2, "%u", &a) == 1 && a < MAX_DASH)
         dashes[a].sticky = true;
+      else if (line[0] == 'r' && planR.size() < 24) {
+        unsigned za;
+        char lab[160];
+        if (sscanf(line + 2, "%u %u %159s", &a, &za, lab) == 3) {
+          PlanR r{a, za, {}};
+          size_t o = 0;  // %-decode
+          for (const char* q = lab; *q && o < sizeof r.label - 1; q++) {
+            if (*q == '%' && isxdigit((unsigned char)q[1]) && isxdigit((unsigned char)q[2])) {
+              const char hx[3] = {q[1], q[2], 0};
+              r.label[o++] = (char)strtol(hx, nullptr, 16);
+              q += 2;
+            } else {
+              r.label[o++] = *q;
+            }
+          }
+          r.label[o] = 0;
+          planR.push_back(r);
+        }
+      }
     }
     f.close();
   }
@@ -1173,7 +1196,8 @@ static SyncResult syncNow(bool progress) {
           dashOut.write(out, strlen(out));
           dashLines++;
         }
-      } else if ((line[0] == 'c' || line[0] == 'w' || line[0] == 'v' || line[0] == 'e' || line[0] == 's') &&
+      } else if ((line[0] == 'c' || line[0] == 'w' || line[0] == 'v' || line[0] == 'e' || line[0] == 's' ||
+                  line[0] == 'r') &&
                  line[1] == ' ') {
         if (planOut) {
           planOut.write(line, len);
@@ -1251,6 +1275,7 @@ static SyncResult syncNow(bool progress) {
   uploadLog(http, *client);
   delete client;
 
+  st.cardMB = (uint32_t)((uint64_t)keep.size() * QUICK_FRAME_BYTES >> 20);
   // Swap the new dashboard files in.
   for (uint8_t n = 0; n < MAX_DASH; n++) {
     const String fresh = keysPath(n) + ".new";
@@ -1539,15 +1564,13 @@ static bool formatCard() {
   return ok && mounted;
 }
 
-enum MenuItem : uint8_t { M_CONNECT, M_ORIENT, M_UPDATE, M_WEBUI, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
-static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Orientation", "Firmware",
-                                                 "Web UI",     "WiFi setup",  "Format SD card", "Restart",  "Power off"};
+enum MenuItem : uint8_t { M_CONNECT, M_TODAY, M_UPDATE, M_WIFI, M_FORMAT, M_RESTART, M_OFF, M_COUNT };
+static const char* const MENU_LABELS[M_COUNT] = {"Sync now", "Today", "Firmware", "WiFi setup", "Format SD card",
+                                                 "Restart", "Power off"};
 // section headings shown above these items
 static const char* menuSection(uint8_t i) {
-  return i == M_CONNECT ? "DATA" : i == M_ORIENT ? "DISPLAY" : i == M_UPDATE ? "SYSTEM" : nullptr;
+  return i == M_CONNECT ? "DATA" : i == M_UPDATE ? "SYSTEM" : nullptr;
 }
-static const char* const ORIENTS[4] = {"landscape", "landscape_flipped", "portrait", "portrait_flipped"};
-static const char* const ORIENT_NAMES[4] = {"Landscape", "Landscape, flipped", "Portrait", "Portrait, flipped"};
 
 struct MenuState {
   uint8_t sel = 0;
@@ -1557,6 +1580,7 @@ struct MenuState {
   String installable;  // a firmware version ready to install after "Check for updates"
   bool resync = false;  // a setting changed: sync on the way out
   bool formatArmed = false;  // "Format SD card" pressed once; the second press erases
+  uint32_t cardTotalMB = 0;  // the card's size (read once per menu)
 };
 static MenuState menu;
 
@@ -1592,16 +1616,15 @@ static String menuValue(uint8_t i) {
   switch (i) {
     case M_CONNECT:
       return connectionValue();
-    case M_ORIENT:
-      for (uint8_t k = 0; k < 4; k++)
-        if (orientation == ORIENTS[k]) return ORIENT_NAMES[k];
-      return orientation;
     case M_UPDATE:
       return menu.installable.length() ? "install " + menu.installable : String(FW_VERSION);
     case M_FORMAT: {
       if (menu.formatArmed) return "press again";
-      const uint64_t total = SdMan.sdTotalBytes();
-      return total ? String((uint32_t)(SdMan.sdUsedBytes() >> 20)) + " / " + String((uint32_t)(total >> 20)) + " MB" : String();
+      // inkdash's frames as counted at the last sync: adding up the card's free space
+      // means reading its whole allocation table, seconds on a big card
+      if (!menu.cardTotalMB) return String(st.cardMB) + " MB";
+      return String(st.cardMB) + " MB of " + (menu.cardTotalMB >= 2048 ? String(menu.cardTotalMB / 1024) + " GB"
+                                                                       : String(menu.cardTotalMB) + " MB");
     }
     default:
       return String();
@@ -1720,8 +1743,7 @@ static void drawMenu() {
   // details of the highlighted item: beside the list, or under it in portrait
   int16_t dx = twoCol ? left + listW + 16 : left + 22;
   int16_t dy = twoCol ? top + 80 : y + 22;
-  const int16_t dw = right - dx - 16;
-  if (twoCol) gfx.drawFastVLine(left + listW + 2, top + 60, y - top - 64, 1);
+  if (twoCol) gfx.drawFastVLine(left + listW + 2, top + 60, bottom - top - 70, 1);
   gfx.setFont(&FreeSans9pt7b);
   auto line = [&](const String& s) {
     if (dy > bottom - 8) return;
@@ -1760,10 +1782,40 @@ static void drawMenu() {
       dy += 6;
       line("Select syncs now.");
       break;
-    case M_ORIENT:
-      line(menu.haveSettings ? "Select changes it. It's saved on" : "Select connects to the server.");
-      if (menu.haveSettings) line("the server, like the web UI's Settings.");
+    case M_TODAY: {
+      // the day's parts, from the plan: the one on now first
+      const uint32_t now = nowEpoch();
+      uint8_t shown = 0;
+      if (st.chosenDash >= 0 && holdActive(now)) {
+        line("Picked on the X4 for a few minutes,");
+        line("then the day carries on:");
+        dy += 4;
+      }
+      for (const auto& r : planR) {
+        if (now && r.z <= now) continue;
+        if (dy > bottom - 30 || shown >= 6) break;
+        const bool cur = now && r.a <= now;
+        String l = r.label;
+        const int sp = l.indexOf(' ');
+        const int colon = l.indexOf(": ");
+        gfx.setFont(&FreeSansBold9pt7b);
+        if (dy <= bottom - 8) {
+          gfx.setCursor(dx, dy);
+          gfx.print((cur ? "Now " : "") + (colon > 0 ? l.substring(0, colon) : l));
+        }
+        dy += 20;
+        gfx.setFont(&FreeSans9pt7b);
+        if (colon > 0) line("  " + l.substring(colon + 2));
+        dy += 4;
+        shown++;
+        (void)sp;
+      }
+      if (!shown) {
+        line(planR.empty() ? "Nothing planned: the screen stays" : "Nothing more planned until the");
+        line(planR.empty() ? "as it is until you press a button." : "next sync.");
+      }
       break;
+    }
     case M_UPDATE:
       line(String("This X4 runs ") + FW_VERSION);
       if (menu.server.length()) line("Server: inkdash " + menu.server);
@@ -1771,16 +1823,6 @@ static void drawMenu() {
       dy += 6;
       line(menu.installable.length() ? "Select installs it now." : "Select checks GitHub for a release.");
       break;
-    case M_WEBUI: {
-      const String ui = st.uiUrl[0] ? String(st.uiUrl) : serverUrl;
-      if (ui.length() && dw >= 140) {
-        const int16_t q = min<int16_t>(160, dw);
-        drawQr(ui, dx, dy - 12, q);
-        dy += q + 6;
-      }
-      line(ui.length() ? ui : String("Server not set"));
-      break;
-    }
     case M_WIFI:
       line("Opens the inkdash-setup network");
       line("to change WiFi, server or token.");
@@ -1824,7 +1866,7 @@ static void drawMenu() {
   st.onScreenIsDash = false;
 }
 
-static bool saveDeviceSetting(const String& query) {
+[[maybe_unused]] static bool saveDeviceSetting(const String& query) {
   int code;
   const String b = deviceApi("POST", "/api/device/settings?" + query, code);
   st.serverOk = code == 200;
@@ -1862,7 +1904,7 @@ static bool connectNow() {
 }
 
 // Settings live on the server: connect when one is picked.
-static bool ensureSettings() {
+[[maybe_unused]] static bool ensureSettings() {
   if (menu.haveSettings) return true;
   menu.note = "Connecting...";
   drawMenu();
@@ -1916,6 +1958,7 @@ static void checkForUpdates() {
 // POWER press asked to sleep.
 static bool runMenu() {
   menu.formatArmed = false;
+  if (!menu.cardTotalMB) menu.cardTotalMB = (uint32_t)(SdMan.sdTotalBytes() >> 20);
   menu.note = "";
   menu.installable = "";
   if (WiFi.status() == WL_CONNECTED) loadServerSettings();
@@ -1956,16 +1999,8 @@ static bool runMenu() {
         case M_UPDATE:
           checkForUpdates();
           break;
-        case M_ORIENT: {
-          uint8_t k = 0;
-          while (k < 4 && orientation != ORIENTS[k]) k++;
-          if (ensureSettings()) saveDeviceSetting(String("orientation=") + ORIENTS[(k + 1) % 4]);
-          break;
-        }
         case M_WIFI:
           runSetupPortal();
-          break;
-        case M_WEBUI:
           break;
         case M_FORMAT:
           if (!menu.formatArmed) {
@@ -2047,6 +2082,8 @@ static void scheduledRefresh() {
   st.failures = 0;
 }
 
+static String wakeNote;  // logged with the time to the next wake, just before sleeping
+
 // A timed wake between syncs: move on to what the plan says (next highlight, today's
 // artwork, the schedule's dashboard) straight from the SD card. No WiFi.
 static void offlineRefresh() {
@@ -2055,7 +2092,10 @@ static void offlineRefresh() {
   uint8_t dash;
   int16_t item;
   planTarget(nowEpoch(), dash, item);
-  if (st.onScreenIsDash && dash == st.dash && item == st.item) return;  // nothing changed
+  if (st.onScreenIsDash && dash == st.dash && item == st.item) {  // nothing changed
+    wakeNote = "timer, no WiFi: nothing to change";
+    return;
+  }
   st.sinceFull++;
   const auto mode = st.sinceFull >= FULL_REFRESH_EVERY || !st.onScreenIsDash || dashes[dash].full
                         ? EInkDisplay::FULL_REFRESH
@@ -2214,7 +2254,13 @@ void setup() {
   Serial.println(INKDASH_FW_MARKER);  // also keeps the marker in the binary
 
   const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-  if (st.magic != RTC_MAGIC || cause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+  const esp_reset_reason_t reset = esp_reset_reason();
+  // A crash, a watchdog or a dip in the battery restarts the chip without anyone pressing
+  // anything: carry on with the plan, asleep, instead of waking up as if POWER was pressed.
+  const bool unexpected = cause == ESP_SLEEP_WAKEUP_UNDEFINED && st.magic == RTC_MAGIC &&
+                          (reset == ESP_RST_PANIC || reset == ESP_RST_INT_WDT || reset == ESP_RST_TASK_WDT ||
+                           reset == ESP_RST_WDT || reset == ESP_RST_BROWNOUT);
+  if (!unexpected && (st.magic != RTC_MAGIC || cause == ESP_SLEEP_WAKEUP_UNDEFINED)) {
     // Cold boot: the frames stay on the card; what was on screen is forgotten.
     resetState();
   }
@@ -2251,8 +2297,23 @@ void setup() {
   }
   st.lowBattery = false;
   loadDashInfo();
+  if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+    static const char* const WHY[] = {"unknown", "power on", "external pin", "software restart", "crash",
+                                      "interrupt watchdog", "task watchdog", "watchdog", "deep sleep",
+                                      "low voltage (brownout)", "SDIO", "USB", "JTAG"};
+    appendLog(String("started: ") + (reset < sizeof WHY / sizeof *WHY ? WHY[reset] : "other") + ", firmware " +
+              FW_VERSION + ", battery " + batteryPercent() + "%");
+    if (!unexpected && nowEpoch()) {  // what the day has on now, not the first dashboard
+      uint8_t d;
+      int16_t k;
+      planTarget(nowEpoch(), d, k);
+      st.dash = d, st.item = k;
+    }
+  }
 
-  if (cause == ESP_SLEEP_WAKEUP_TIMER) {
+  if (unexpected) {
+    offlineRefresh();
+  } else if (cause == ESP_SLEEP_WAKEUP_TIMER) {
     const uint32_t now = nowEpoch();
     if (!now || !st.nextSyncAt || now + 60 >= st.nextSyncAt) scheduledRefresh();
     else offlineRefresh();
@@ -2265,9 +2326,12 @@ void setup() {
       }
     }
     interactive(cause == ESP_SLEEP_WAKEUP_GPIO || cause == ESP_SLEEP_WAKEUP_UNDEFINED);
+    wakeNote = "awake (button)";
   }
 
-  goToSleep(secondsToNextWake());
+  const uint32_t sleepS = secondsToNextWake();
+  if (wakeNote.length()) appendLog(wakeNote + ": next wake in " + String((sleepS + 30) / 60) + " min");
+  goToSleep(sleepS);
 }
 
 void loop() {}

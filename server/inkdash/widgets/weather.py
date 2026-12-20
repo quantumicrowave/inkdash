@@ -254,8 +254,11 @@ class Weather(Widget):
         stats_fit = rx <= x0 + w - 120
         label_w = (rx - x - 10) if stats_fit else (w - (x - x0))
         ls = max(12, min(19, tsize * 0.24))
-        c.text_box((x + 3, y0 + h * 0.46 + tsize * 0.46, label_w, max(ls * 2.6, h - (h * 0.46 + tsize * 0.46))),
-                   f"{label} · feels {round(cur['apparent_temperature'])}°", max_size=ls, min_size=11)
+        # the condition on one line; "feels" only when it fits beside it, never wrapped under
+        feels = f"{label} · feels {round(cur['apparent_temperature'])}°"
+        line = feels if c.measure(feels, ls)[0] <= label_w else label
+        c.text((x + 3, y0 + h * 0.46 + tsize * 0.5), line, size=c.fit_size(line, label_w, ls, 11), anchor="la",
+               max_width=label_w)
         wind_u = "mph" if self.units(ctx) == "imperial" else "km/h"
         sunset = clock((daily.get("sunset") or [""])[0][11:16], ctx.clock12)
         sunrise = clock((daily.get("sunrise") or [""])[0][11:16], ctx.clock12)

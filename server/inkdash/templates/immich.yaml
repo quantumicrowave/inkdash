@@ -1,10 +1,9 @@
-name: Immich album
-description: "Photos from an Immich album, with where and when they were taken."
+name: Immich photos
+description: "Photos from a photo list, with where and when they were taken."
 grid: [1, 1]
 style: {padding: 14}
 variables:
-  album: {label: Album, type: immich_album, default: ""}
-  fit: {label: Fit, type: select, options: [[contain, The whole photo], [cover, Fill the screen]], default: contain}
+  list: {label: Photo list, type: photo_list, default: ""}
 widgets:
   - type: immich
-    options: {album: "${album}", fit: "${fit}"}
+    options: {list: "${list}"}

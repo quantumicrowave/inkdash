@@ -2,6 +2,19 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.11.0] - 2026-12-20
+
+Server and X4 firmware 1.11.0.
+
+- **The day, redone.** Rotations (dashboards taking turns) are defined once and the day is a bar split into parts, each playing a rotation or nothing: drag the divisions, split and remove parts; parts can't overlap. A rotation in two parts carries on from one to the next. The 1.10 timeline is converted once.
+- The X4 tab **saves as you go**; its Save button is gone. A new **At the next sync** card says what the X4 will download and delete, which dashboards and settings change, whether it installs firmware, and what it shows until the sync after.
+- **Photos tab:** photo lists of one or more Immich albums, with order, fit and caption, a grid of the photos as the X4 shows them, and photos you can leave out. An Immich dashboard plays a list.
+- **Immich 3:** album photos come through the metadata search (the album no longer lists them), so albums no longer look empty. The Connections tab checks Readwise and Immich when you save, says what's wrong in words (with the container name to use inside Docker), and lists the permissions an Immich key needs: `album.read`, `asset.read`, `asset.view`. Templates whose connection doesn't work can't be picked in the gallery.
+- A dashboard whose highlight list, collection or photo list was deleted plays the first one there is instead of showing an error.
+- Day at a glance: this week's reading as seven days, the condition without a wrapped "feels" line.
+- X4: a *Today* screen in the menu with the parts of the day still to come; *Orientation* and the *Web UI* QR code are gone from the menu (orientation stays in the web UI); the divider runs the menu's full height; the menu opens at once (it no longer adds up the SD card's free space, which took seconds on a big card).
+- X4: after a crash, a watchdog or a voltage dip the X4 carries on with the plan asleep instead of waking as if POWER was pressed, and every start is logged with its reason; button wakes and timed wakes with nothing to change are logged with the time to the next wake.
+
 ## [1.10.0] - 2026-12-18
 
 Server only; the X4 stays on firmware 1.9.0.

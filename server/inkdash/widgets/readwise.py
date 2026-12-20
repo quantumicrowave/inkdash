@@ -182,9 +182,12 @@ def list_rules(ctx, opts: dict) -> dict:
     options (source, categories, min_words, max_words, books, exclude_books, authors, tags)."""
     lid = opts.get("list")
     if lid:
-        rules = (ctx.cfg.highlight_lists or {}).get(lid)
-        if rules is None:
-            raise ValueError(f"there is no highlight list '{lid}' any more: choose one in this dashboard's settings")
+        lists = ctx.cfg.highlight_lists or {}
+        rules = lists.get(lid)
+        if rules is None:  # deleted: play the first list there is
+            if not lists:
+                raise ValueError("make a highlight list on the Highlights tab")
+            rules = next(iter(lists.values()))
         return dict(rules)
     return dict(opts)
 
@@ -563,7 +566,7 @@ class ReadingStreak(Widget):
                    "The highlights metric counts Readwise highlights per day instead.")
     options = {
         "metric": {"default": "minutes", "help": "What shades a day: minutes | words | xp | sessions | highlights | auto"},
-        "layout": {"default": "heatmap", "help": "heatmap (weeks across, like GitHub) | calendar (month grid with day numbers)"},
+        "layout": {"default": "heatmap", "help": "heatmap (weeks across, like GitHub) | calendar (month grid with day numbers) | week (this week, large)"},
         "weeks": {"default": 18, "type": "int", "help": "Weeks shown (the heatmap shows fewer if they don't fit)."},
         "thresholds": {"default": None, "type": "list",
                        "help": "Four lower bounds for the shades, e.g. [1, 2000, 6000, 12000] words."},
@@ -633,10 +636,37 @@ class ReadingStreak(Widget):
 
         weeks = int(self.opts["weeks"] or 18)
         shades = [0, 0.33, 0.67, 0.85, 1.0]
-        if self.opts["layout"] == "calendar":
+        if self.opts["layout"] == "week":
+            self._week(c, today, level, shades, streak, week_txt)
+        elif self.opts["layout"] == "calendar":
             self._calendar(c, today, weeks, level, shades, streak, week_txt, goal_txt)
         else:
             self._heatmap(c, today, weeks, level, shades, streak, week_txt + " this week" + (" · " + goal_txt if goal_txt else ""))
+
+    def _week(self, c, today, level, shades, streak, week_txt):
+        """The streak, large, over this week's seven days (for small spaces)."""
+        c.icon("fire" if streak else "fire-off", (0, 20), size=34, anchor="lm")
+        c.text((42, 20), f"{streak}-day streak" if streak != 1 else "1-day streak", size=24, weight="bold", anchor="lm",
+               max_width=c.w - 42)
+        gap = 7
+        cell = min((c.w - 6 * gap) / 7, c.h - 40 - 30 - 22)
+        x0, y = (c.w - (7 * cell + 6 * gap)) / 2, 40 + (c.h - 40 - 22 - cell - 20) / 2 + 20
+        monday = today - timedelta(days=today.weekday())
+        for i, lab in enumerate("MTWTFSS"):
+            day = monday + timedelta(days=i)
+            x = x0 + i * (cell + gap)
+            c.text((x + cell / 2, y - 5), lab, size=13, weight="bold" if day == today else "medium", anchor="md")
+            if day > today:
+                c.rect((x, y, cell, cell), radius=6, outline=170)
+                continue
+            lv = level(day.isoformat())
+            if lv:
+                c.gray((x, y, cell, cell), shades[lv], radius=6)
+            else:
+                c.rect((x, y, cell, cell), radius=6)
+            if day == today:
+                c.rect((x - 3, y - 3, cell + 6, cell + 6), width=2, radius=8)
+        c.text((c.w / 2, y + cell + 12), week_txt + " this week", size=16, anchor="ma", max_width=c.w)
 
     def _calendar(self, c, today, weeks, level, shades, streak, week_txt, goal_txt):
         """Month-style grid: weekdays across, weeks down, day numbers in the cells."""

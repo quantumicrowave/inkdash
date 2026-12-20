@@ -22,7 +22,7 @@ Path(CFG, "dashboards").mkdir(parents=True)
 Path(CFG, "settings.yaml").write_text("""slots: [weather, reading, highlights, art]
 timeline:
   - {from: "07:00", to: "09:00", dashboards: [review], minutes: {review: 60}}
-""")
+""")  # converted on load
 for name, body in {"weather": "template: weather\nvariables: {place: {name: Madrid, latitude: 40.4, longitude: -3.7}}\n",
                    "reading": "template: reading\n", "highlights": "template: highlights\n", "art": "template: art\n",
                    "review": "template: review\nname: Morning review\n",
@@ -49,46 +49,67 @@ with TestClient(A.app) as c:
     check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "template names")
     check(A.cfg.get_dashboard("review")["name"] == "Morning review", "a name of your own")
 
-    # ---- timeline maths
-    A.cfg.save_settings(A.cfg.settings | {"timeline": [
-        {"from": "07:00", "to": "09:00", "dashboards": ["review"], "minutes": {"review": 30}},
-        {"from": "09:00", "to": "07:00", "dashboards": ["highlights", "art"], "minutes": {"highlights": 60, "art": 60}}],
-        "device": A.cfg.device | {"sync_times": ["06:00", "12:00", "18:00"]}})
+    # ---- timeline maths: rotations and the parts of the day
+    def plan(rotations, day, **extra):
+        A.cfg.save_settings(A.cfg.settings | {"rotations": rotations, "day": day} | extra)
+    MORNING = {"name": "Morning", "dashboards": ["review"], "minutes": {"review": 30}}
+    REST = {"name": "Rest", "dashboards": ["highlights", "art"], "minutes": {"highlights": 60, "art": 60}}
+    plan({"morning": MORNING, "rest": REST}, [{"at": "07:00", "rotation": "morning"}, {"at": "09:00", "rotation": "rest"}],
+         device=A.cfg.device | {"sync_times": ["06:00", "12:00", "18:00"]})
     tz = A._now().tzinfo
     day = datetime(2026, 12, 18, tzinfo=tz)
     t = schedule.turn_at(A.cfg, day.replace(hour=7, minute=45))
     check(t.dashboard == "review" and t.visit == 1, f"07:45 is the review's 2nd turn: {t}")
     check(not t.advance and schedule.item_for("daily", t, 5, 0) is None, "the Daily Review stays by default")
-    A.cfg.save_settings(A.cfg.settings | {"timeline": [dict(A.cfg.settings["timeline"][0], stay=[])]
-                                          + A.cfg.settings["timeline"][1:]})
+    plan({"morning": MORNING | {"stay": []}, "rest": REST}, A.cfg.settings["day"])
     t = schedule.turn_at(A.cfg, day.replace(hour=7, minute=45))
     check(t.advance and schedule.item_for("daily", t, 5, 0) == 1, "...and moves on when not in `stay`")
-    A.cfg.save_settings(A.cfg.settings | {"timeline": [dict(A.cfg.settings["timeline"][0], stay=["review"])]
-                                          + A.cfg.settings["timeline"][1:]})
+    plan({"morning": MORNING | {"stay": ["review"]}, "rest": REST}, A.cfg.settings["day"])
     t1 = schedule.turn_at(A.cfg, day.replace(hour=10, minute=5))
     t2 = schedule.turn_at(A.cfg, day.replace(hour=11, minute=5))
     t3 = schedule.turn_at(A.cfg, day.replace(hour=12, minute=5))
-    check((t1.dashboard, t2.dashboard, t3.dashboard) == ("art", "highlights", "art"), "block 2 alternates hourly")
+    check((t1.dashboard, t2.dashboard, t3.dashboard) == ("art", "highlights", "art"), "the rest alternates hourly")
     check(t3.day_visit == t1.day_visit + 1, "art moves on one item each time it comes round")
     t_night = schedule.turn_at(A.cfg, day.replace(hour=3))
-    check(t_night is not None and t_night.block == 1, "the 09:00-07:00 block covers the night")
+    check(t_night is not None and t_night.dashboard in ("art", "highlights"), "the 09:00 part runs through the night")
     check(schedule.next_sync(A.cfg, day.replace(hour=12, minute=30)).hour == 18, "next sync 18:00")
     check(schedule.next_sync(A.cfg, day.replace(hour=19)).hour == 6, "after 18:00 the next is 06:00")
     ch = schedule.changes(A.cfg, day.replace(hour=6), day.replace(hour=10))
     check([x.strftime("%H:%M") for x in ch] == ["07:00", "07:30", "08:00", "08:30", "09:00", "10:00"],
           f"changes: {[x.strftime('%H:%M') for x in ch]}")
+    # one rotation in two parts carries on from the first part to the second
+    plan({"rest": REST | {"minutes": {"art": 30, "highlights": 30}}},
+         [{"at": "09:00", "rotation": "rest"}, {"at": "10:00", "rotation": None}, {"at": "14:00", "rotation": "rest"},
+          {"at": "15:00", "rotation": None}])
+    a1 = schedule.turn_at(A.cfg, day.replace(hour=9, minute=5))
+    a2 = schedule.turn_at(A.cfg, day.replace(hour=14, minute=5))
+    check(a1.dashboard == a2.dashboard == "highlights" and a2.day_visit == a1.day_visit + 1,
+          f"the afternoon part picks up where the morning left off: {a1.day_visit} {a2.day_visit}")
+    check(schedule.turn_at(A.cfg, day.replace(hour=12)) is None, "a part with nothing leaves the screen be")
+    # the old timeline converts once
+    from inkdash.config import _from_timeline
+    rot, parts = _from_timeline([{"from": "06:00", "to": "09:00", "dashboards": ["weather"]},
+                                 {"from": "12:00", "to": "13:00", "dashboards": ["weather"]},
+                                 {"from": "13:00", "to": "06:00", "dashboards": ["art"]}])
+    check(len(rot) == 2 and [p["at"] for p in parts] == ["06:00", "09:00", "12:00", "13:00"]
+          and parts[1]["rotation"] is None and parts[0]["rotation"] == parts[2]["rotation"], f"converted: {parts}")
 
     # each dashboard its own minutes: art 45, highlights the default 15 (a round is an hour)
-    old_tl = A.cfg.settings["timeline"]
-    A.cfg.save_settings(A.cfg.settings | {"timeline": [{"from": "10:00", "to": "12:00", "dashboards": ["highlights", "art"],
-                                                       "minutes": {"art": 45}}]})
+    plan({"r": {"name": "R", "dashboards": ["highlights", "art"], "minutes": {"art": 45}}},
+         [{"at": "10:00", "rotation": "r"}, {"at": "12:00", "rotation": None}])
     seq = [schedule.turn_at(A.cfg, day.replace(hour=10, minute=m)).dashboard for m in (0, 14, 15, 59)]
     seq.append(schedule.turn_at(A.cfg, day.replace(hour=11, minute=0)).dashboard)
     check(seq == ["highlights", "highlights", "art", "art", "highlights"], f"per-dashboard minutes: {seq}")
     ch = [x.strftime("%H:%M") for x in schedule.changes(A.cfg, day.replace(hour=9, minute=59), day.replace(hour=11, minute=20))]
     check(ch == ["10:00", "10:15", "11:00", "11:15"], f"changes follow them: {ch}")
     check(schedule.turn_at(A.cfg, day.replace(hour=11, minute=5)).visit == 1, "second round")
-    A.cfg.save_settings(A.cfg.settings | {"timeline": old_tl})
+    plan({"morning": MORNING | {"stay": ["review"]}, "rest": REST},
+         [{"at": "07:00", "rotation": "morning"}, {"at": "09:00", "rotation": "rest"}])
+    try:
+        plan({}, [{"at": "07:00", "rotation": "nope"}])
+        check(False, "a part with an unknown rotation should be refused")
+    except Exception as e:
+        check("nope" in str(e), str(e))
 
     # ---- the manifest
     H = {"Authorization": f"Bearer {A.cfg.secret('device_token')}"}
@@ -245,7 +266,29 @@ with TestClient(A.app) as c:
           "server log downloads")
     check("attachment" in c.get("/api/device-log", params={"download": 1}).headers.get("content-disposition", ""),
           "X4 log downloads")
-    tl = c.get("/api/timeline/preview").json()
-    check(len(tl["turns"]) > 10, "timeline preview")
+    # ---- what the next sync changes on the X4
+    ns = c.get("/api/next-sync").json()
+    check(not ns["first"] and isinstance(ns["download"]["frames"], int) and ns["plan"], f"next sync preview: {ns.get('download')}")
+    s0 = A.cfg.settings
+    A.cfg.save_settings(s0 | {"device": s0["device"] | {"manual_hold_minutes": 9}})
+    ns = c.get("/api/next-sync").json()
+    check({"what": "hold", "from": 5, "to": 9} in ns["settings"], f"a setting change shows: {ns['settings']}")
+    A.cfg.save_settings(s0)
+    m = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H).text
+    check(any(l.startswith("r ") for l in m.splitlines()), "the day's parts go to the X4")
+
+    # ---- photos: lists of Immich albums (canned Immich 3 API)
+    A.cfg.save_secrets({"immich_url": "http://immich:2283", "immich_key": "k"})
+    conn = c.get("/api/connections", params={"force": 1}).json()
+    check(conn["immich"]["ok"], f"Immich connects: {conn['immich']}")
+    r = c.put("/api/photos/lists", json={"lists": {"lisbon": {"name": "Lisbon", "albums": ["album-1"], "order": "oldest"}}})
+    check(r.status_code == 200, r.text)
+    g = c.get("/api/photos/assets", params={"list": "lisbon"}).json()
+    check(g["count"] == 3 and g["items"][0]["label"]["title"] == "Lisbon, Portugal", f"an album's photos: {g}")
+    c.put("/api/photos/hidden", json={"list": "lisbon", "asset": g["items"][0]["id"], "hidden": True})
+    check(c.get("/api/photos/assets", params={"list": "lisbon"}).json()["count"] == 2, "a photo left out")
+    r = c.post("/api/dashboards", json={"template": "immich"})
+    check(c.get(f"/api/preview/{r.json()['id']}.png").headers.get("X-Page-Count") == "2", "a photos dashboard plays the list")
+    check(c.put("/api/photos/lists", json={"lists": {"x": {"order": "sideways"}}}).status_code == 400, "bad list refused")
 
 print(f"core checks passed: {ok}")

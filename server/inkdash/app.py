@@ -22,13 +22,14 @@ from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import art as artlib
+from . import photos
 from . import firmware, plugins, render, schedule, sources, sync
 from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigError,
                      dump_yaml, new_art_id, slugify, validate_dashboard)
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -289,7 +290,92 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     extra = {"now": int(time.time()), "sync": int(nxt.timestamp()), "hold": hold,
              "orientation": cfg.orientation, "ui": state("server").get("ui_url", ""),
              "firmware": (fw or {}).get("version", "")}
-    return _manifest_text(manifest, extra, plan_lines(now, manifest))
+    # what the X4 has after this sync, for the web UI's "next sync" preview
+    dev["sent"] = {"at": time.time(), "keys": sorted(_all_keys(manifest)), "settings": _device_settings(extra),
+                   "dashboards": {d["id"]: d["name"] for d in manifest.get("dashboards") or [] if d and d["keys"]}}
+    dev.save()
+    return _manifest_text(manifest, extra, plan_lines(now, manifest) + day_lines(now))
+
+
+def _all_keys(manifest: dict) -> set[str]:
+    keys: set[str] = set()
+    for d in manifest.get("dashboards") or []:
+        if d and d["keys"]:
+            keys |= set(d["keys"]) | {v[2] for v in d.get("variants") or []} | ({d["done"]} if d.get("done") else set())
+    return keys
+
+
+def _device_settings(extra: dict) -> dict:
+    return {"orientation": extra["orientation"], "hold": extra["hold"] // 60, "firmware": extra["firmware"],
+            "syncs": [t for t in cfg.device.get("sync_times") or []]}
+
+
+def day_lines(now: datetime) -> list[str]:
+    """The day's parts for the X4's own Today screen: `r start end label`, from yesterday's
+    last part to the end of tomorrow; the label is written out ("06:00-09:00 Morning:
+    Weather, Daily Review", %-escaped), since the X4 knows no time zone."""
+    out = []
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    for b in schedule.blocks(cfg):
+        r = cfg.rotations.get(b.rotation or "") or {}
+        for k in (-1, 0, 1):
+            a = day0 + timedelta(days=k, minutes=b.start)
+            z = a + timedelta(minutes=b.length)
+            if z > day0 and a < day0 + timedelta(days=2):
+                names = ", ".join((cfg.get_dashboard(d) or {}).get("name", d) for d in b.dashboards)
+                span = "all day" if b.length >= 1440 else \
+                    f"{plugins.clock(a.strftime('%H:%M'), cfg.clock12)}-{plugins.clock(z.strftime('%H:%M'), cfg.clock12)}"
+                label = f"{span} {r.get('name') or b.rotation}: {names}"
+                out.append(f"r {int(a.timestamp())} {int(z.timestamp())} {quote(label, safe='')}")
+    return sorted(out, key=lambda l: int(l.split()[1]))
+
+
+@app.get("/api/next-sync")
+async def next_sync_preview():
+    """What changes on the X4 at its next sync: frames to download and to delete, dashboards,
+    settings, firmware, and what it will show until the sync after."""
+    manifest = await sync.ready(cfg, http, state, wait=20)
+    if not manifest:
+        return {"building": True, **sync.progress}
+    dev = state("device")
+    sent = dev.get("sent") or {}
+    now = _now()
+    have, want = set(sent.get("keys") or []), _all_keys(manifest)
+    new, gone = want - have, have - want
+    packed = sum(sync.frame_path(k).stat().st_size for k in new if sync.frame_path(k).exists())
+    per = []
+    for d in manifest.get("dashboards") or []:
+        if d and d["keys"]:
+            mine = set(d["keys"]) | {v[2] for v in d.get("variants") or []} | ({d["done"]} if d.get("done") else set())
+            n = len(mine & new)
+            per.append({"id": d["id"], "name": d["name"], "new": n, "screens": len(d["keys"]),
+                        "added": d["id"] not in (sent.get("dashboards") or {})})
+    removed = [name for did, name in (sent.get("dashboards") or {}).items()
+               if did not in {d["id"] for d in manifest.get("dashboards") or [] if d and d["keys"]}]
+    hold = int(cfg.device.get("manual_hold_minutes", 5)) * 60
+    fw = firmware.local_info()
+    now_set = _device_settings({"orientation": cfg.orientation, "hold": hold, "firmware": (fw or {}).get("version", "")})
+    changes = [{"what": k, "from": (sent.get("settings") or {}).get(k), "to": v} for k, v in now_set.items()
+               if sent and (sent.get("settings") or {}).get(k) != v]
+    nxt = schedule.next_sync(cfg, now)
+    after = schedule.next_sync(cfg, nxt + timedelta(minutes=2))
+    plan = []
+    for b in schedule.blocks(cfg):
+        r = cfg.rotations.get(b.rotation or "") or {}
+        for k in (0, 1, 2):
+            a = nxt.replace(hour=0, minute=0) + timedelta(days=k - 1, minutes=b.start)
+            z = a + timedelta(minutes=b.length)
+            if z > nxt and a < after:
+                plan.append({"from": max(a, nxt).isoformat(), "to": min(z, after).isoformat(), "rotation": r.get("name") or b.rotation,
+                             "dashboards": [(cfg.get_dashboard(d) or {}).get("name", d) for d in b.dashboards]})
+    plan.sort(key=lambda x: x["from"])
+    device_fw = dev.get("fw") or ""
+    return {"next_sync": nxt.isoformat(), "following": after.isoformat(), "last_sync": sent.get("at"),
+            "first": not sent, "download": {"frames": len(new), "bytes": packed}, "delete": len(gone),
+            "kept": len(want & have), "dashboards": per, "removed": removed, "settings": changes,
+            "firmware": {"offered": now_set["firmware"], "device": device_fw,
+                         "installs": bool(now_set["firmware"] and device_fw and now_set["firmware"] != device_fw)},
+            "plan": plan}
 
 
 def _note_picks(picks: str, manifest: dict) -> None:
@@ -601,22 +687,6 @@ async def put_settings(request: Request):
     return {"ok": True, "settings": cfg.settings}
 
 
-@app.get("/api/timeline/preview")
-async def timeline_preview(day: str = ""):
-    """What the timeline shows through one day, turn by turn (for the Schedule editor)."""
-    now = _now()
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    out, last = [], None
-    for t in [start] + schedule.changes(cfg, start, start + timedelta(days=1) - timedelta(seconds=1)):
-        tr = schedule.turn_at(cfg, t)
-        cur = (tr.dashboard, tr.block) if tr else None
-        if cur != last or tr:
-            out.append({"at": t.strftime("%H:%M"), "dashboard": tr.dashboard if tr else None,
-                        "block": tr.block if tr else None})
-            last = cur
-    return {"turns": out, "syncs": cfg.device.get("sync_times") or []}
-
-
 @app.get("/api/geocode")
 async def geocode(q: str):
     r = await http.json("https://geocoding-api.open-meteo.com/v1/search",
@@ -716,11 +786,18 @@ async def list_templates():
         if d.get("_template"):
             used.setdefault(d["_template"], []).append(did)
     out = []
+    conn = await _connections()
     for t in sources.templates().values():
         src = sources.SOURCES[t["source"]]
+        needs = [x for x in src["secrets"] if not cfg.secret(x)]
+        c = conn.get(src["id"]) or {}
+        # a refused key blocks; Readwise merely unreachable for a moment doesn't
+        broken = c.get("error", "") if not needs and src["secrets"] and not c.get("ok") and (
+            src["id"] == "immich" or "refused" in c.get("error", "")) else ""
+        if not broken and t["source"] == "immich" and not cfg.photo_lists:
+            broken = "make a photo list on the Photos tab first"
         out.append({k: t[k] for k in ("id", "source", "name", "description", "variables")}
-                   | {"dashboards": used.get(t["id"], []), "color": src["color"],
-                      "needs": [x for x in src["secrets"] if not cfg.secret(x)]})
+                   | {"dashboards": used.get(t["id"], []), "color": src["color"], "needs": needs, "broken": broken})
     return out
 
 
@@ -739,17 +816,123 @@ async def template(tid: str, resolved: bool = False):
 
 
 # ---------------------------------------------------------------------- connections
-@app.get("/api/immich/albums")
-async def immich_albums():
-    """Your Immich albums (for an Immich dashboard's settings)."""
-    from .widgets import immich
+async def _connections(force: bool = False) -> dict:
+    """Whether Readwise and Immich answer with the keys given (checked at most every 10 min,
+    and whenever a key changes)."""
+    st = state("connections")
+    if not force and time.time() - st.get("at", 0) < 600:
+        return st.get("result") or {}
+    out = {}
+    token = cfg.secret("readwise_token")
+    if token:
+        try:
+            r = await http.client.get("https://readwise.io/api/v2/auth/", headers={"Authorization": f"Token {token}"})
+            out["readwise"] = {"ok": r.status_code == 204, "set": True,
+                               "error": "" if r.status_code == 204 else
+                               ("Readwise refused the token" if r.status_code == 401 else f"Readwise answered HTTP {r.status_code}")}
+        except Exception as e:
+            out["readwise"] = {"ok": False, "set": True, "error": f"can't reach Readwise ({type(e).__name__})"}
+    else:
+        out["readwise"] = {"ok": False, "set": False, "error": "no token yet"}
+    out["immich"] = await photos.check(cfg, http)
+    st["at"], st["result"] = time.time(), out
+    st.save()
+    return out
 
-    ctx = render.make_context(cfg, http, state, 0, {})
+
+@app.get("/api/connections")
+async def connections(force: int = 0):
+    return await _connections(bool(force))
+
+
+# ---------------------------------------------------------------------- photos (Immich)
+@app.get("/api/photos")
+async def photo_lists():
+    """The photo lists, and the Immich albums they can play."""
+    out = {"lists": cfg.photo_lists, "albums": [], "error": ""}
     try:
-        url, headers = immich.connection(ctx)
-        return {"albums": await immich.albums(http, url, headers)}
+        out["albums"] = await photos.albums(cfg, http)
     except ValueError as e:
-        return {"albums": [], "error": str(e)}
+        out["error"] = str(e)
+    return out
+
+
+@app.put("/api/photos/lists")
+async def put_photo_lists(request: Request):
+    body = await request.json()
+    cfg.save_photo_lists(body.get("lists", body))
+    render.CACHE.entries.clear()
+    sync.mark_dirty()
+    return {"ok": True, "lists": cfg.photo_lists}
+
+
+@app.get("/api/photos/assets")
+async def photo_assets(list: str = "", rules: str = ""):
+    """The photos a list plays, in its order, with the hidden ones marked. `rules` (JSON): a
+    list's unsaved settings; else the saved list `list`."""
+    lst = json.loads(rules) if rules else (cfg.photo_lists or {}).get(list)
+    if lst is None:
+        raise HTTPException(404, "no such photo list")
+    items = await photos.list_assets(cfg, http, lst, include_hidden=True)
+    return {"count": sum(not x["_hidden"] for x in items), "hidden": sum(x["_hidden"] for x in items),
+            "items": [{"id": x["id"], "hidden": x["_hidden"], "label": photos.label(x), "taken": photos.taken(x)[:10]}
+                      for x in items]}
+
+
+@app.get("/api/photos/thumb/{asset}.jpg")
+async def photo_thumb(asset: str):
+    if not re.fullmatch(r"[0-9a-f-]{36}", asset):
+        raise HTTPException(400, "bad asset id")
+    raw = await photos.picture(cfg, http, asset)
+    return Response(artlib.as_jpeg(raw, 360), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/photos/render/{asset}.png")
+async def photo_render(asset: str, fit: str = "contain", caption: int = 1, w: int = 776, h: int = 436,
+                       scale: float = 1.0):
+    """How a photo looks on the X4."""
+    if not re.fullmatch(r"[0-9a-f-]{36}", asset):
+        raise HTTPException(400, "bad asset id")
+    raw = await photos.picture(cfg, http, asset)
+    meta = {"title": "", "artist": "", "date": "", "museum": ""}
+    for lst in (cfg.photo_lists or {}).values():  # the label, from a list that has it cached
+        for album in lst.get("albums") or []:
+            try:
+                found = next((x for x in await photos.album_assets(cfg, http, album) if x["id"] == asset), None)
+            except ValueError:
+                found = None
+            if found:
+                meta = photos.label(found)
+                break
+        else:
+            continue
+        break
+    item = {"fit": fit if fit in ("contain", "cover") else "contain", "dither": "floyd", "caption": "auto",
+            "adjust": {"autocontrast": True}}
+    img = artlib.render_item(raw, meta, item, int(w), int(h), render.tone_levels(cfg, {}), caption=bool(caption))
+    if scale < 1:
+        img = img.resize((int(img.width * scale), int(img.height * scale)))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.put("/api/photos/hidden")
+async def photo_hide(request: Request):
+    """{list, asset, hidden}: leave a photo out of a list, or bring it back."""
+    body = await request.json()
+    lists = copy.deepcopy(cfg.photo_lists or {})
+    lst = lists.get(str(body.get("list")))
+    if lst is None:
+        raise HTTPException(404, "no such photo list")
+    hidden = [x for x in lst.get("hidden") or [] if x != body.get("asset")]
+    if body.get("hidden"):
+        hidden.append(str(body.get("asset")))
+    lst["hidden"] = hidden
+    cfg.save_photo_lists(lists)
+    render.CACHE.entries.clear()
+    sync.mark_dirty()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------- highlights
@@ -927,7 +1110,7 @@ async def put_secrets(request: Request):
         raise HTTPException(400, "expected {name: value} with lowercase names")
     cfg.save_secrets({k: (str(v) if v is not None else None) for k, v in body.items()})
     render.CACHE.entries.clear()
-    return {"ok": True}
+    return {"ok": True, "connections": await _connections(force=True)}
 
 
 # ---------------------------------------------------------------------- firmware

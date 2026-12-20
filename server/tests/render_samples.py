@@ -149,11 +149,15 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
     if "collectionapi.metmuseum.org" in url and "/objects/" in url:
         return {"title": "Cypresses", "artistDisplayName": "Vincent van Gogh", "objectDate": "1889",
                 "primaryImage": "art://1", "primaryImageSmall": "art://1", "isPublicDomain": True}
-    if "immich:2283/api/albums" in url:
-        return {"id": "album-1", "albumName": "Lisbon", "assets": [
-            {"id": f"asset-{i}", "type": "IMAGE", "exifInfo": {"city": "Lisbon", "country": "Portugal",
-                                                              "dateTimeOriginal": f"2024-05-0{i + 1}T10:00:00Z"}}
-            for i in range(3)]}
+    if "immich:2283/api/search/metadata" in url:  # Immich 3: an album's photos come from the search
+        return {"assets": {"nextPage": None, "items": [
+            {"id": f"00000000-0000-0000-0000-00000000000{i}", "type": "IMAGE",
+             "exifInfo": {"city": "Lisbon", "country": "Portugal", "dateTimeOriginal": f"2024-05-0{i + 1}T10:00:00Z"}}
+            for i in range(3)] if body["albumIds"] == ["album-1"] else []}}
+    if "immich:2283/api/server/ping" in url:
+        return {"res": "pong"}
+    if url.endswith("immich:2283/api/albums"):
+        return [{"id": "album-1", "albumName": "Lisbon", "assetCount": 3}]
     if "air-quality-api.open-meteo" in url:
         hours = 24
         return {"current": {"european_aqi": 34, "pm2_5": 9.4, "pm10": 17.2, "ozone": 61},
@@ -195,11 +199,12 @@ async def main(out: Path):
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config()
     cfg.secrets |= {"readwise_token": "x", "immich_url": "http://immich:2283", "immich_key": "k"}
+    cfg.photo_lists = {"lisbon": {"name": "Lisbon", "albums": ["album-1"], "order": "oldest"}}
     http, state = Http(), State()
     plugins.load_builtins()
     from inkdash.sources import resolve_dashboard
 
-    cases = [(p.stem, p.stem, {"album": "album-1"} if p.stem == "immich" else None)
+    cases = [(p.stem, p.stem, {"list": "lisbon"} if p.stem == "immich" else None)
              for p in sorted(TEMPLATE_DIR.glob("*.yaml"))]
     for name, tid, variables in cases:
         dash = resolve_dashboard({"template": tid, "variables": variables}, cfg.settings)

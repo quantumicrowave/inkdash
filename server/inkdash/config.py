@@ -10,6 +10,7 @@ A v1 /config/config.yaml (everything in one file) is split into these on first s
 from __future__ import annotations
 
 import os
+import copy
 import re
 import secrets as pysecrets
 import shutil
@@ -29,6 +30,7 @@ ART_DIR = CONFIG_DIR / "art"
 LIBRARY_FILE = ART_DIR / "library.yaml"
 OLD_COLLECTIONS = ART_DIR / "collections.yaml"
 HIGHLIGHT_LISTS_FILE = CONFIG_DIR / "highlight-lists.yaml"
+PHOTO_LISTS_FILE = CONFIG_DIR / "photo-lists.yaml"
 FIRMWARE_DIR = CONFIG_DIR / "firmware"
 BACKUP_DIR = DATA_DIR / "backups"
 
@@ -44,8 +46,8 @@ ENV_SECRETS = {
 # name -> (help, is_secret). Non-secret values are shown in plain text fields.
 KNOWN_SECRETS = {
     "readwise_token": ("Readwise access token: https://readwise.io/access_token", True),
-    "immich_url": ("Immich server address, e.g. http://immich:2283", False),
-    "immich_key": ("Immich API key (Account settings → API keys)", True),
+    "immich_url": ("Immich server address, e.g. http://immich_server:2283", False),
+    "immich_key": ("Immich API key (Account settings → API keys; album.read, asset.read, asset.view)", True),
 }
 
 DEVICE_W, DEVICE_H = 800, 480
@@ -66,9 +68,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "units": "metric",
     "clock": "24",  # or "12": how times are written, in the web UI and on the X4
     "slots": ["weather", "reading", "highlights", "art"],
-    # what the X4 shows by itself through the day: blocks of dashboards taking turns
-    "timeline": [{"from": "06:00", "to": "06:00", "dashboards": ["highlights", "art"], "minutes": {"art": 60}}],
+    # what the X4 shows by itself: rotations (dashboards taking turns), and the day split
+    # into parts, each playing one rotation (or none: the screen stays as it is)
+    "rotations": {"all-day": {"name": "All day", "dashboards": ["highlights", "art"], "minutes": {"art": 60}}},
+    "day": [{"at": "06:00", "rotation": "all-day"}],
 }
+WHOLE_KEYS = ("rotations", "day")  # given as a whole, never merged with the defaults
 # keys from earlier versions that mean nothing now (dropped when settings are saved)
 DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
 OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
@@ -130,6 +135,7 @@ class Config:
         self.dash_errors: dict[str, str] = {}
         self.art: dict[str, Any] = {"artworks": {}, "collections": {}}
         self.highlight_lists: dict[str, Any] = {}
+        self.photo_lists: dict[str, Any] = {}
         self.secrets: dict[str, Any] = {}
         self.error: str | None = None
         self.bootstrap()
@@ -213,7 +219,7 @@ class Config:
 
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
-        files = [SETTINGS_FILE, SECRETS_FILE, LIBRARY_FILE, HIGHLIGHT_LISTS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
+        files = [SETTINGS_FILE, SECRETS_FILE, LIBRARY_FILE, HIGHLIGHT_LISTS_FILE, PHOTO_LISTS_FILE, *sorted(DASH_DIR.glob("*.yaml"))]
         return tuple((str(p), p.stat().st_mtime) for p in files if p.exists())
 
     def reload(self, force: bool = False) -> None:
@@ -223,7 +229,7 @@ class Config:
         with self._lock:
             errors = []
             try:
-                s = deep_merge(DEFAULT_SETTINGS, read_yaml(SETTINGS_FILE))
+                s = _whole(read_yaml(SETTINGS_FILE))
                 if s["device"].get("firmware_repo") in OLD_FIRMWARE_REPOS:
                     s["device"]["firmware_repo"] = DEFAULT_SETTINGS["device"]["firmware_repo"]
                 validate_settings(s)
@@ -256,6 +262,10 @@ class Config:
             except Exception as e:
                 errors.append(f"highlight-lists.yaml: {e}")
             try:
+                self.photo_lists = read_yaml(PHOTO_LISTS_FILE).get("lists") or {} if PHOTO_LISTS_FILE.exists() else {}
+            except Exception as e:
+                errors.append(f"photo-lists.yaml: {e}")
+            try:
                 self.secrets = read_yaml(SECRETS_FILE)
             except Exception as e:
                 errors.append(f"secrets.yaml: {e}")
@@ -264,9 +274,7 @@ class Config:
 
     # ---- writes -------------------------------------------------------------------
     def save_settings(self, data: dict) -> None:
-        s = deep_merge(DEFAULT_SETTINGS, data)
-        if "timeline" in data:  # a list: given as a whole, not merged
-            s["timeline"] = data["timeline"]
+        s = _whole(data)
         validate_settings(s)
         _backup(SETTINGS_FILE)
         atomic_write(SETTINGS_FILE, dump_yaml(s))
@@ -299,12 +307,14 @@ class Config:
         p.unlink(missing_ok=True)
         s = dict(self.settings)
         s["slots"] = [x if x != did else None for x in s.get("slots", [])]
-        s["timeline"] = [b | {"dashboards": [x for x in b.get("dashboards") or [] if x != did]}
-                         | ({"stay": [x for x in b["stay"] if x != did]} if isinstance(b.get("stay"), list) else {})
-                         | ({"minutes": {k: v for k, v in b["minutes"].items() if k != did}}
-                            if isinstance(b.get("minutes"), dict) else {})
-                         for b in s.get("timeline") or []]
-        s["timeline"] = [b for b in s["timeline"] if b["dashboards"]]
+        rot = copy.deepcopy(s.get("rotations") or {})
+        for r in rot.values():
+            r["dashboards"] = [x for x in r.get("dashboards") or [] if x != did]
+            if isinstance(r.get("stay"), list):
+                r["stay"] = [x for x in r["stay"] if x != did]
+            if isinstance(r.get("minutes"), dict):
+                r["minutes"] = {k: v for k, v in r["minutes"].items() if k != did}
+        s["rotations"] = rot
         self.save_settings(s)
 
     @property
@@ -322,6 +332,13 @@ class Config:
         if HIGHLIGHT_LISTS_FILE.exists():
             _backup(HIGHLIGHT_LISTS_FILE)
         atomic_write(HIGHLIGHT_LISTS_FILE, dump_yaml({"lists": lists}))
+        self.reload(force=True)
+
+    def save_photo_lists(self, lists: dict) -> None:
+        validate_photo_lists(lists)
+        if PHOTO_LISTS_FILE.exists():
+            _backup(PHOTO_LISTS_FILE)
+        atomic_write(PHOTO_LISTS_FILE, dump_yaml({"lists": lists}))
         self.reload(force=True)
 
     def save_secrets(self, updates: dict[str, str | None]) -> None:
@@ -398,13 +415,21 @@ class Config:
         return [s if self.visible(s) else None for s in slots]
 
     @property
-    def timeline(self) -> list[dict]:
-        return [b for b in self.settings.get("timeline") or [] if isinstance(b, dict)]
+    def rotations(self) -> dict[str, dict]:
+        return {k: v for k, v in (self.settings.get("rotations") or {}).items() if isinstance(v, dict)}
+
+    @property
+    def day(self) -> list[dict]:
+        """The day's parts, sorted by start time."""
+        parts = [p for p in self.settings.get("day") or [] if isinstance(p, dict)]
+        return sorted(parts, key=lambda p: _minutes(p.get("at", "00:00")))
 
     def timeline_dashboards(self) -> list[str]:
+        """Dashboards in a rotation the day plays."""
         out: list[str] = []
-        for b in self.timeline:
-            for did in b.get("dashboards") or []:
+        rot = self.rotations
+        for p in self.day:
+            for did in (rot.get(p.get("rotation") or "") or {}).get("dashboards") or []:
                 if did not in out:
                     out.append(did)
         return out
@@ -420,6 +445,49 @@ class Config:
 
 # ---- validation --------------------------------------------------------------------
 _HHMM = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def _minutes(hhmm: str) -> int:
+    h, m = str(hhmm).split(":")
+    return int(h) * 60 + int(m)
+
+
+def _whole(raw: dict) -> dict:
+    """Settings with the defaults filled in; rotations and the day are taken as given."""
+    raw = dict(raw or {})
+    if "timeline" in raw and "day" not in raw:
+        raw["rotations"], raw["day"] = _from_timeline(raw["timeline"])
+    raw.pop("timeline", None)
+    s = deep_merge({k: v for k, v in DEFAULT_SETTINGS.items() if k not in WHOLE_KEYS}, raw)
+    for k in WHOLE_KEYS:
+        s[k] = copy.deepcopy(raw[k] if k in raw else DEFAULT_SETTINGS[k])
+    return s
+
+
+def _from_timeline(tl) -> tuple[dict, list]:
+    """1.10's timeline blocks as rotations and day parts (blocks with the same dashboards
+    become one rotation)."""
+    rot: dict = {}
+    day: list = []
+    blocks = sorted((b for b in tl or [] if isinstance(b, dict) and b.get("dashboards")),
+                    key=lambda b: _minutes(b.get("from", "00:00")))
+    for b in blocks:
+        body = {"dashboards": list(b["dashboards"]), "minutes": dict(b.get("minutes") or {})}
+        if isinstance(b.get("stay"), list):
+            body["stay"] = list(b["stay"])
+        rid = next((k for k, r in rot.items() if {x: r[x] for x in body} == body), None)
+        if not rid:
+            rid = f"rotation-{len(rot) + 1}"
+            rot[rid] = {"name": f"Rotation {len(rot) + 1}"} | body
+        day = [p for p in day if p["at"] != b["from"]] + [{"at": b["from"], "rotation": rid}]
+        if b.get("to") and b["to"] != b["from"] and not any(x.get("from") == b["to"] for x in blocks):
+            day.append({"at": b["to"], "rotation": None})
+    seen, out = set(), []
+    for p in sorted(day, key=lambda p: _minutes(p["at"])):
+        if p["at"] not in seen:
+            seen.add(p["at"])
+            out.append(p)
+    return rot, out
 
 
 def validate_settings(s: dict) -> None:
@@ -439,22 +507,31 @@ def validate_settings(s: dict) -> None:
     slots = s.get("slots") or []
     if not isinstance(slots, list) or len(slots) > SLOTS:
         raise ConfigError("slots must be a list of up to 4 dashboard ids")
-    tl = s.get("timeline") or []
-    if not isinstance(tl, list):
-        raise ConfigError("timeline must be a list of blocks")
-    for i, blk in enumerate(tl):
-        if not isinstance(blk, dict):
-            raise ConfigError(f"timeline block {i + 1}: must be a mapping")
-        for k in ("from", "to"):
-            if not _HHMM.match(str(blk.get(k, ""))):
-                raise ConfigError(f"timeline block {i + 1}: `{k}` must be HH:MM")
-        if not isinstance(blk.get("dashboards"), list) or not blk["dashboards"]:
-            raise ConfigError(f"timeline block {i + 1}: needs at least one dashboard")
-        if "stay" in blk and not isinstance(blk["stay"], list):
-            raise ConfigError(f"timeline block {i + 1}: `stay` must be a list of dashboards")
-        mins = blk.get("minutes") or {}
+    rot = s.get("rotations") or {}
+    if not isinstance(rot, dict):
+        raise ConfigError("rotations must be a mapping of id -> rotation")
+    for rid, r in rot.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", str(rid)):
+            raise ConfigError(f"rotation id '{rid}': lowercase letters, digits and dashes")
+        if not isinstance(r, dict) or not isinstance(r.get("dashboards", []), list):
+            raise ConfigError(f"rotation '{rid}': dashboards must be a list")
+        if "stay" in r and not isinstance(r["stay"], list):
+            raise ConfigError(f"rotation '{rid}': `stay` must be a list of dashboards")
+        mins = r.get("minutes") or {}
         if not isinstance(mins, dict) or any(not 1 <= int(v or 0) <= 1440 for v in mins.values()):
-            raise ConfigError(f"timeline block {i + 1}: each dashboard's minutes must be 1-1440")
+            raise ConfigError(f"rotation '{rid}': each dashboard's minutes must be 1-1440")
+    day = s.get("day") or []
+    if not isinstance(day, list):
+        raise ConfigError("day must be a list of parts")
+    seen = set()
+    for i, p in enumerate(day):
+        if not isinstance(p, dict) or not _HHMM.match(str(p.get("at", ""))):
+            raise ConfigError(f"day part {i + 1}: `at` must be HH:MM")
+        if _minutes(p["at"]) in seen:
+            raise ConfigError(f"day: two parts start at {p['at']}")
+        seen.add(_minutes(p["at"]))
+        if p.get("rotation") and p["rotation"] not in rot:
+            raise ConfigError(f"day part at {p['at']}: no rotation '{p['rotation']}'")
 
 
 def validate_dashboard(d: dict, settings: dict | None = None) -> None:
@@ -510,6 +587,26 @@ def validate_art(art: dict) -> None:
 # match join at the next sync.
 DEFAULT_HIGHLIGHT_LISTS = {"favourites": {"name": "Favourites", "source": "favorites", "min_words": 6}}
 LIST_KEYS = {"name", "source", "categories", "min_words", "max_words", "books", "exclude_books", "authors", "tags"}
+
+
+PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden"}
+
+
+def validate_photo_lists(lists: dict) -> None:
+    if not isinstance(lists, dict):
+        raise ConfigError("photo lists: a mapping of id -> list")
+    for lid, l in lists.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", str(lid)):
+            raise ConfigError(f"photo list id '{lid}': lowercase letters, digits and dashes")
+        if not isinstance(l, dict) or not isinstance(l.get("albums", []), list):
+            raise ConfigError(f"photo list '{lid}': albums must be a list of Immich album ids")
+        if l.get("order", "shuffle") not in ("shuffle", "newest", "oldest"):
+            raise ConfigError(f"photo list '{lid}': order is shuffle, newest or oldest")
+        if l.get("fit", "contain") not in ("contain", "cover"):
+            raise ConfigError(f"photo list '{lid}': fit is contain or cover")
+        unknown = set(l) - PHOTO_KEYS
+        if unknown:
+            raise ConfigError(f"photo list '{lid}': unknown {', '.join(sorted(unknown))}")
 
 
 def validate_highlight_lists(lists: dict) -> None:

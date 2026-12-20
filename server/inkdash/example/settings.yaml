@@ -13,8 +13,12 @@ location:
 units: metric
 # Dashboards on the four front buttons (ids of files in /config/dashboards)
 slots: [weather, reading, highlights, art]
-# What the X4 shows by itself through the day. A block's dashboards take turns, each on
-# screen for its minutes (15 unless `minutes` says otherwise); each time one comes round
-# it shows its next highlight or artwork. Outside every block the X4 leaves the screen as it is.
-timeline:
-  - {from: "06:00", to: "06:00", dashboards: [highlights, art], minutes: {art: 60}}
+# What the X4 shows by itself. A rotation is a group of dashboards taking turns, each on
+# screen for its minutes (15 unless `minutes` says otherwise); each time one comes round it
+# shows its next highlight or artwork, unless it `stay`s where you left it.
+rotations:
+  all-day: {name: All day, dashboards: [highlights, art], minutes: {art: 60}}
+# The day, split at these times: each part plays a rotation until the next one starts
+# (no rotation: the screen stays as it is).
+day:
+  - {at: "06:00", rotation: all-day}
