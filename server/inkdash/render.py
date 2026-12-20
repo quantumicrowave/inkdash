@@ -254,13 +254,14 @@ SIDE_RIGHT = ("next", "random", "")
 
 def side_for(dash: dict, lead) -> tuple:
     """The side buttons' actions: the dashboard's own choice, else its widget's. The Daily
-    Review's are fixed; hiding is only for highlights."""
+    Review's are fixed; hiding is for highlights and photos."""
     base = tuple(lead.side) if lead is not None and lead.side else ()
     want = dash.get("side")
     if not base or base == ("previous", "review") or not isinstance(want, list) or len(want) != 2:
         return base
     left, right = (str(x or "") for x in want)
-    if left not in SIDE_LEFT or right not in SIDE_RIGHT or (left == "hide" and "hide" not in base):
+    can_hide = "hide" in base or getattr(lead, "can_hide", False)
+    if left not in SIDE_LEFT or right not in SIDE_RIGHT or (left == "hide" and not can_hide):
         return base
     return (left, right)
 

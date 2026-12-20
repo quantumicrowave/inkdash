@@ -523,14 +523,30 @@ class ReadingSession(Widget):
         elif fb == "caption" and data.get("caption"):
             heading, recap = "YOUR NOTE", data["caption"]
         elif fb != "none" and b.get("summary"):
-            heading, recap, italic = "ABOUT THE BOOK", b["summary"], False
+            heading, recap, italic = "ABOUT THE BOOK", _sentences(b["summary"], 220), False
         if data.get("caption") and heading != "YOUR NOTE" and recap:
             recap = data["caption"] + "\n\n" + recap
         if not recap:
             return
         c.text((0, top), heading, size=12, weight="bold")
-        c.text_box((0, top + 20, c.w, c.h - top - 20), recap, max_size=22, min_size=12, family="serif",
+        # never smaller than 16 px: what doesn't fit is cut, not shrunk to an unreadable size
+        c.text_box((0, top + 20, c.w, c.h - top - 20), recap, max_size=22, min_size=16, family="serif",
                    italic=italic, line_spacing=1.3)
+
+
+def _sentences(text: str, limit: int) -> str:
+    """The first sentences of a blurb, up to about `limit` characters (at least one sentence,
+    cut at a word with … if that one is longer)."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    parts = re.split(r"(?<=[.!?…])\s+", text)
+    out = ""
+    for p in parts:
+        if out and len(out) + 1 + len(p) > limit:
+            break
+        out = f"{out} {p}".strip()
+    if len(out) > limit * 1.4:
+        out = out[: int(limit * 1.4)].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return out
 
 
 def _ts(iso: str | None) -> float:

@@ -18,6 +18,7 @@ def the_list(ctx, lid: str) -> dict:
 class Immich(Widget):
     name = "immich"
     side = ("previous", "next")
+    can_hide = True  # a side button can leave a photo out of its list
     side_help = "previous / next photo"
     rotates = "continuous"
     title = "Immich photos"

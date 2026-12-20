@@ -89,7 +89,7 @@ async function openPane(id) {
   $("#m-side-row").hidden = fixed;
   if (!fixed) {
     const cur = (d.side?.length ? d.side : ws).join(",");
-    const presets = SIDE_PRESETS.filter(([v]) => !v.startsWith("hide") || ws.includes("hide"));
+    const presets = SIDE_PRESETS.filter(([v]) => !v.startsWith("hide") || d.can_hide);
     $("#m-side").innerHTML = presets.map(([v, n]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${n}</option>`).join("")
       + (presets.some(([v]) => v === cur) ? "" : `<option value="${esc(cur)}" selected>${esc(cur.replace(",", " · ") || "Nothing")}</option>`);
   }

@@ -2,6 +2,19 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.13.3] - 2026-12-20
+
+Server only.
+
+- Photos can have a hide button too (*Discard · Next* or *Discard · Random*): a photo hidden on the X4 leaves its photo list, and the Photos tab lists it under *Hidden*.
+- Readwise Books: *About the book* shows the blurb's first sentence or two, never smaller than 16 px, instead of the whole blurb squeezed into small type.
+
+## [1.13.2] - 2026-12-20
+
+Server only.
+
+- A picture with its label beside it now runs from the top of the screen to the bottom whenever the label can make do with 170 px or more (it used to take a fixed 230 px, which left paintings like Matisse's *The Red Studio* with white over and under). The label takes whatever room is left, up to 300 px, and goes under the picture only when that leaves the picture bigger. A picture much wider than the screen still leaves white on two sides unless its fit is *Fill the screen*.
+
 ## [1.13.1] - 2026-12-20
 
 Server only; the X4 stays on firmware 1.13.0.

@@ -272,17 +272,22 @@ def _render(raw, meta, item, w, h, levels, caption) -> Image.Image:
     has_text = any(meta.get(k) for k in ("title", "artist", "museum"))
     if not has_text:
         mode = "none"
-    side_w, below_h, gap = 230, 58, 18
+    side_w, min_side, below_h, gap = 300, 170, 58, 18
     m = 14  # the label keeps clear of the screen's edges (the picture may touch them)
     fit = item.get("fit", "contain")
     if mode == "auto":
         if fit == "cover":
             mode = "below"
         else:
+            # whichever leaves the picture bigger: the label beside it (as narrow as 170 px,
+            # so a picture can run from top to bottom) or under it
             probe = prepare(raw, item, w, h)
-            mode = "side" if w - probe.width >= side_w * 0.8 + gap + m else "below"
+            ar = probe.width / max(1, probe.height)
+            side_w_pic = min(w - gap - m - min_side, h * ar)
+            below_h_pic = min(h - below_h, w / ar)
+            mode = "side" if side_w_pic * side_w_pic / ar >= below_h_pic * below_h_pic * ar else "below"
     if mode == "side":
-        pic = prepare(raw, item, w - side_w - gap - m, h)
+        pic = prepare(raw, item, w - gap - m - min_side, h)
     elif mode == "below":
         pic = prepare(raw, item, w, h - below_h)
     else:
@@ -293,7 +298,7 @@ def _render(raw, meta, item, w, h, levels, caption) -> Image.Image:
     d = ImageDraw.Draw(canvas)
     d.fontmode = "L" if levels else "1"
     if mode == "side":
-        cap_w = min(side_w, w - pic.width - gap - m)
+        cap_w = min(side_w, w - pic.width - gap - m)  # all the room left, up to 300 px
         total = pic.width + gap + cap_w
         x0 = (w - total) // 2
         y0 = (h - pic.height) // 2

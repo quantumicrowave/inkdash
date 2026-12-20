@@ -30,7 +30,7 @@ from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigEr
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.13.1"
+VERSION = "1.13.3"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -214,21 +214,46 @@ async def device_firmware():
     return FileResponse(f, media_type="application/octet-stream")
 
 
+def _photo_list_of(did: str) -> str | None:
+    """The photo list an Immich dashboard plays (the first list if its own is gone)."""
+    dash = cfg.get_dashboard(did) or {}
+    for w in dash.get("widgets") or []:
+        if w.get("type") == "immich":
+            lists = cfg.photo_lists or {}
+            lid = str((w.get("options") or {}).get("list") or "")
+            return lid if lid in lists else next(iter(lists), None)
+    return None
+
+
 def _hide_from_device(keys: list[str], manifest: dict) -> int:
-    """Highlights hidden with a side button on the X4 (it sends their frame keys)."""
+    """Highlights and photos hidden with a side button on the X4 (it sends their frame keys)."""
     st = state("highlights")
     hid = st.setdefault("hidden", {})
     n = 0
+    photo_lists = None
     for d in manifest.get("dashboards") or []:
-        for key, hl_id in zip((d or {}).get("keys") or [], (d or {}).get("ids") or []):
-            if key in keys and hl_id and hl_id not in hid:
+        lid = _photo_list_of(d["id"]) if d else None
+        for key, item_id in zip((d or {}).get("keys") or [], (d or {}).get("ids") or []):
+            if key not in keys or not item_id:
+                continue
+            if lid:  # a photo: left out of its list
+                photo_lists = photo_lists if photo_lists is not None else copy.deepcopy(cfg.photo_lists or {})
+                lst = photo_lists.get(lid)
+                if lst is not None and item_id not in (lst.get("hidden") or []):
+                    lst["hidden"] = list(lst.get("hidden") or []) + [item_id]
+                    n += 1
+                continue
+            hl_id = item_id
+            if hl_id not in hid:
                 hid[hl_id] = {"at": time.time(), "from": "X4", "dashboard": d["id"]}
                 n += 1
+    if photo_lists is not None:
+        cfg.save_photo_lists(photo_lists)
     if n:
         st.save()
         sync.mark_dirty()
         render.CACHE.entries.clear()
-        log.info("hid %d highlight%s from the X4", n, "s" if n != 1 else "")
+        log.info("hid %d item%s from the X4", n, "s" if n != 1 else "")
     return n
 
 
@@ -796,6 +821,7 @@ def _dash_view(did: str, d: dict) -> dict:
             "side_help": lead.side_help if lead is not None else "",
             "side": list(render.side_for(d, lead)),
             "widget_side": list(lead.side) if lead is not None and lead.side else [],
+            "can_hide": bool(lead is not None and (getattr(lead, "can_hide", False) or "hide" in (lead.side or ()))),
             "rotates": lead.rotates if lead is not None else None,
             "template_name": (tpl or {}).get("name"),
             "variables": d.get("_variables") or {}, "variable_specs": (tpl or {}).get("variables") or {},

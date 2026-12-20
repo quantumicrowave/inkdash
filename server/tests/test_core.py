@@ -328,6 +328,21 @@ with TestClient(A.app) as c:
     check(c.get("/api/photos/assets", params={"list": "lisbon"}).json()["count"] == 2, "a photo left out")
     r = c.post("/api/dashboards", json={"template": "immich"})
     check(c.get(f"/api/preview/{r.json()['id']}.png").headers.get("X-Page-Count") == "2", "a photos dashboard plays the list")
+    pid = r.json()["id"]
+    c.patch(f"/api/dashboards/{pid}", json={"side": ["hide", "next"]})
+    check(c.get(f"/api/preview/{pid}.png").headers["X-Side"] == "hide,next", "photos can have a hide button")
+    A.cfg.save_settings(A.cfg.settings | {"slots": A.cfg.settings["slots"][:3] + [pid]})
+    for _ in range(30):
+        m = c.get("/api/device/manifest", params={"fw": "1.13.0"}, headers=H)
+        if m.status_code == 200:
+            break
+        time.sleep(2)
+    man = A.state("sync")["manifest"]
+    d = next(x for x in man["dashboards"] if x and x["id"] == pid)
+    before = len(A.cfg.photo_lists["lisbon"].get("hidden") or [])
+    c.get("/api/device/manifest", params={"fw": "1.13.0", "hidden": d["keys"][0]}, headers=H)
+    check(len(A.cfg.photo_lists["lisbon"].get("hidden") or []) == before + 1 and d["ids"][0] in A.cfg.photo_lists["lisbon"]["hidden"],
+          "a photo hidden on the X4 leaves its list")
     check(c.put("/api/photos/lists", json={"lists": {"x": {"order": "sideways"}}}).status_code == 400, "bad list refused")
     # a photo tuned on its own; the rest follow the list's defaults
     lists = c.get("/api/photos").json()["lists"]
