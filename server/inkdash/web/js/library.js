@@ -3,7 +3,9 @@
 // core.js, dashboards.js, library.js, setup.js, boot.js.
 
 // ------------------------------------------------------------------ art: one pool, collections point into it
-const ART_W = 772, ART_H = 434;
+// the whole screen: art and photos fill it edge to edge, as on the X4
+const portraitX4 = () => (S.settings?.device?.orientation || "landscape").startsWith("portrait");
+const artW = () => portraitX4() ? 480 : 800, artH = () => portraitX4() ? 800 : 480;
 async function loadArtLib() { S.art = await json("/api/art"); }
 async function openArt() { await loadArtLib(); if (S.artCol === undefined) S.artCol = ""; renderArt(); }
 function artInView() {
@@ -64,7 +66,7 @@ async function artThumb(id, img) {
   if (!img) return;
   const key = id + "|" + JSON.stringify(S.art.artworks[id] || {}) + "|" + JSON.stringify(S.settings?.device?.gray_levels || "");
   if (thumbs.has(key)) { img.src = thumbs.get(key); return; }
-  try { const r = await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}&scale=0.5`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  try { const r = await api(`/api/art/render.png?w=${artW()}&h=${artH()}&scale=0.5`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
         const url = URL.createObjectURL(await r.blob()); thumbs.set(key, url); img.src = url; }
   catch (e) { const d = document.createElement("div"); d.className = "err"; d.textContent = e.message; img.replaceWith(d); }
 }
@@ -172,8 +174,8 @@ function aePreview(now) {
   aeTimer = setTimeout(async () => {
     $("#ae-status").textContent = "rendering…";
     try { const r = edit.kind === "photo"
-            ? await api(`/api/photos/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ list: S.plist, asset: edit.id, item: aeCollect() }) })
-            : await api(`/api/art/render.png?w=${ART_W}&h=${ART_H}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artwork: aeCollect() }) });
+            ? await api(`/api/photos/render.png?w=${artW()}&h=${artH()}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ list: S.plist, asset: edit.id, item: aeCollect() }) })
+            : await api(`/api/art/render.png?w=${artW()}&h=${artH()}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artwork: aeCollect() }) });
           const url = URL.createObjectURL(await r.blob());
           if (seq !== aeSeq || edit !== S.edit) return;
           $("#ae-preview").src = url; $("#ae-status").textContent = ""; }
@@ -240,7 +242,7 @@ $("#ae-crop").onclick = () => setCropMode(!S.cropOn);
 $("#ae-fitx4").onclick = () => {
   // the largest box of the X4's shape (as held) centred on the picture
   const img = $("#ae-src"), portrait = (S.settings?.device?.orientation || "landscape").startsWith("portrait");
-  const want = portrait ? 480 / 800 : ART_W / ART_H, have = img.naturalWidth / img.naturalHeight;
+  const want = artW() / artH(), have = img.naturalWidth / img.naturalHeight;
   let w = 1, h = 1; if (have > want) w = want / have; else h = have / want;
   S.edit.item.crop = [(1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2].map(v => +v.toFixed(4)); setCropMode(true); aePreview();
 };
@@ -507,7 +509,13 @@ async function loadPhotos() {
   const pr = r.progress, waiting = r.items.filter(x => !x.stored).length;
   $("#pl-count").textContent = "Photos"
     + (waiting ? ` · ${pr.running ? `downloading to the server (${pr.done} of ${pr.total})` : `${waiting} not on the server yet`}` : "");
-  if (waiting && !S.plPoll) S.plPoll = setTimeout(() => { S.plPoll = null; if ($("#photos").classList.contains("active")) loadPhotos(); }, 5000);
+  // while photos come down to the server only the count moves; the grid stays as it is
+  if (waiting && !S.plPoll) S.plPoll = setInterval(async () => {
+    if (!$("#photos").classList.contains("active")) { clearInterval(S.plPoll); S.plPoll = null; return; }
+    let pr; try { pr = await json("/api/photos/progress"); } catch (e) { return; }
+    $("#pl-count").textContent = "Photos" + (pr.running ? ` · downloading to the server (${pr.done} of ${pr.total})` : "");
+    if (!pr.running) { clearInterval(S.plPoll); S.plPoll = null; }
+  }, 4000);
   const rules = encodeURIComponent(JSON.stringify(l));
   grid.innerHTML = items.slice(0, 200).map(x => `<div class="card artitem ${x.hidden ? "hidden" : ""}" data-photo="${esc(x.id)}">
       <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?rules=${rules}&scale=0.4" alt="">

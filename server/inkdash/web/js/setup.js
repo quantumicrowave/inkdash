@@ -134,7 +134,7 @@ function renderDay() {
     S.dayAt = minute; renderDay();
     try {
       const at = await json(`/api/at?minute=${Math.min(1439, Math.max(0, minute))}`);
-      if (at.dashboard) { setPreview({ id: at.dashboard }); S.page = at.page; refreshPreview(); toast(`${hmStr(mhm(minute))}: ${dashName(at.dashboard)}`); }
+      if (at.dashboard) { setPreview({ id: at.dashboard }, undefined, at.page); toast(`${hmStr(mhm(minute))}: ${dashName(at.dashboard)}`); }
       else toast(`${hmStr(mhm(minute))}: nothing planned`);
     } catch (err) { toast(err.message, "bad"); }
   });

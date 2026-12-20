@@ -2,6 +2,16 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.13.1] - 2026-12-20
+
+Server only; the X4 stays on firmware 1.13.0.
+
+- Art and photos fill the whole screen, edge to edge, as the artwork editor's preview always showed them (the X4 used to keep a margin all round and a strip at the top, so pictures came out smaller with white over and under). The X4's status icon sits in the top-right corner; the label keeps clear of the edges. The editor previews the full screen, in portrait too.
+- The preview no longer shows *Invalid image request* when you click quickly (a day part, the side buttons): only the newest picture is drawn.
+- *On this day* photo lists: the 30 searches (one per year) run a few at a time and are kept for a few hours; a year that fails is skipped instead of failing the list. Photos are downloaded from Immich once each, four at a time, and no longer crowd everything else out of the server's cache, which made the grid's pictures fail and vanish.
+- While photos are downloading, the Photos grid stays put and only the count moves.
+- An error without a message now says what the server answered (e.g. a proxy timeout).
+
 ## [1.13.0] - 2026-12-20
 
 Server and X4 firmware 1.13.0.

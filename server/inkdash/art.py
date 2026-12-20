@@ -273,15 +273,16 @@ def _render(raw, meta, item, w, h, levels, caption) -> Image.Image:
     if not has_text:
         mode = "none"
     side_w, below_h, gap = 230, 58, 18
+    m = 14  # the label keeps clear of the screen's edges (the picture may touch them)
     fit = item.get("fit", "contain")
     if mode == "auto":
         if fit == "cover":
             mode = "below"
         else:
             probe = prepare(raw, item, w, h)
-            mode = "side" if w - probe.width >= side_w * 0.8 + gap else "below"
+            mode = "side" if w - probe.width >= side_w * 0.8 + gap + m else "below"
     if mode == "side":
-        pic = prepare(raw, item, w - side_w - gap, h)
+        pic = prepare(raw, item, w - side_w - gap - m, h)
     elif mode == "below":
         pic = prepare(raw, item, w, h - below_h)
     else:
@@ -292,18 +293,20 @@ def _render(raw, meta, item, w, h, levels, caption) -> Image.Image:
     d = ImageDraw.Draw(canvas)
     d.fontmode = "L" if levels else "1"
     if mode == "side":
-        cap_w = min(side_w, w - pic.width - gap)
+        cap_w = min(side_w, w - pic.width - gap - m)
         total = pic.width + gap + cap_w
         x0 = (w - total) // 2
         y0 = (h - pic.height) // 2
         canvas.paste(pic, (x0, y0))
-        _label(d, (x0 + pic.width + gap, y0, cap_w, pic.height), meta, align_bottom=True)
+        lab_h = min(pic.height, h - m - y0)  # the last line above the bottom edge
+        _label(d, (x0 + pic.width + gap, y0, cap_w, lab_h), meta, align_bottom=True)
     elif mode == "below":
         x0 = (w - pic.width) // 2
         y0 = max(0, (h - below_h - pic.height) // 2)
         canvas.paste(pic, (x0, y0))
-        _label(d, (x0, y0 + pic.height + 10, max(pic.width, 300), below_h - 10), meta, align_bottom=False,
-               one_line=True)
+        lx = max(x0, m)
+        _label(d, (lx, y0 + pic.height + 10, min(max(pic.width, 300), w - lx - m), below_h - 10), meta,
+               align_bottom=False, one_line=True)
     else:
         canvas.paste(pic, ((w - pic.width) // 2, (h - pic.height) // 2))
     if levels:

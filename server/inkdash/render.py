@@ -146,11 +146,16 @@ def layout(dash: dict) -> list[tuple[dict, tuple[int, int, int, int]]]:
     style = dash.get("style") or {}
     pad = int(style.get("padding", 14))
     # the X4 draws its status (asleep / awake / loading) in the top margin
-    pad_top = max(pad, STATUS_STRIP_H)
+    # full_bleed: the whole screen, edge to edge (pictures); the X4's status icon then sits
+    # over the top-right corner instead of in a strip of its own
+    if style.get("full_bleed"):
+        pad = 0
+    pad_top = pad if style.get("full_bleed") else max(pad, STATUS_STRIP_H)
+    pad_bottom = pad
     gap = int(style.get("gap", 10))
     cols, rows = dash.get("grid", [4, 8])
     cw = (W - 2 * pad - (cols - 1) * gap) / cols
-    rh = (H - pad - pad_top - (rows - 1) * gap) / rows
+    rh = (H - pad_bottom - pad_top - (rows - 1) * gap) / rows
     out = []
     for w in dash.get("widgets") or []:
         c, r, sw, sh = w.get("area", [0, 0, cols, rows])

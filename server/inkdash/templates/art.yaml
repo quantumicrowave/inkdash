@@ -2,7 +2,7 @@ name: Art
 description: "One artwork at a time from a collection, with its label."
 refresh: full
 grid: [1, 1]
-style: {padding: 14}
+style: {full_bleed: true}
 variables:
   collection: {label: Collection, type: collection, default: classics}
 widgets:

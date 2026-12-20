@@ -103,6 +103,8 @@ class Http:
             r.raise_for_status()
             return r.content
 
+        if ttl <= 0:  # big files stored elsewhere: don't push everything else out of the cache
+            return await go()
         return await self._cached(self._key("bytes", url), ttl, go)
 
     async def close(self):

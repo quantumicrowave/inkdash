@@ -11,7 +11,7 @@ const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "d
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   if (!r.ok) {
-    let msg = r.statusText;
+    let msg = r.statusText || `the server answered ${r.status}${r.status >= 502 ? " (it, or the proxy in front of it, timed out)" : ""}`;
     try { const j = await r.json(); msg = j.error || j.detail || msg; } catch (e) {}
     throw new Error(msg);
   }
@@ -220,8 +220,8 @@ function previewScale(w, h) {
   return portrait ? Math.min(1, (window.innerHeight - 250) / 800, maxW / 480) : Math.min(1, maxW / 800, (window.innerHeight - 230) / 480);
 }
 // p: what to preview (null: an empty screen); slot: the front button that shows it, when empty
-function setPreview(p, slot) {
-  S.preview = p; S.page = 0;
+function setPreview(p, slot, page = 0) {
+  S.preview = p; S.page = page;
   $$("[data-front]").forEach(x => x.classList.toggle("cur", p ? S.status?.slots?.[+x.dataset.front] === p.id : +x.dataset.front === slot));
   if (p) { refreshPreview(); return; }
   // an empty screen, at the panel's shape for the current orientation
@@ -233,18 +233,25 @@ function setPreview(p, slot) {
   const img = $("#preview"); img.src = cv.toDataURL(); img.style.width = w * previewScale(w, h) + "px";
   $("#boxes").innerHTML = ""; $("#preview-title").textContent = "Empty button"; $("#side-legend").textContent = ""; $("#pv-screen").textContent = "";
 }
+// Only the newest request draws: quick clicks used to swap the picture while the browser was
+// still decoding the one before ("Invalid image request").
 async function refreshPreview() {
   const p = S.preview; if (!p) return;
+  const gen = S.pvGen = (S.pvGen || 0) + 1;
   const scr = $("#screen"); scr.classList.add("loading");
   try {
     const dirty = !p.text && S.cur === p.id && $("#ed-yaml").value && $("#ed-yaml").value !== S.saved;
     const q = `page=${S.page}` + (S.pvBW ? "&bw=1" : "") + (S.pvSide ? "&side=1" : "");
     const r = p.text || dirty ? await api(`/api/preview.png?${q}`, { method: "POST", body: p.text || $("#ed-yaml").value })
                               : await api(`/api/preview/${p.id}.png?${q}`);
+    const fresh = new Image();
+    fresh.src = URL.createObjectURL(await r.blob()); await fresh.decode();
+    if (gen !== S.pvGen) return;  // a newer one is on its way
     const img = $("#preview");
-    img.src = URL.createObjectURL(await r.blob()); await img.decode();
-    const scale = previewScale(img.naturalWidth, img.naturalHeight);
-    img.style.width = img.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.src = fresh.src;
+    const scale = previewScale(fresh.naturalWidth, fresh.naturalHeight);
+    img.style.width = fresh.naturalWidth * scale + "px"; img.classList.toggle("native", scale >= 1);
     $("#preview-title").textContent = p.text ? (p.draft ? `${p.name} (unsaved)` : `Template: ${p.name}`) : (dashName(p.id) || "") + (dirty ? " (unsaved)" : "");
     S.side = (r.headers.get("X-Side") || "").split(","); if (!S.side.some(Boolean)) S.side = [];
     S.sideHelp = decodeURIComponent(r.headers.get("X-Side-Help") || "");
@@ -260,8 +267,8 @@ async function refreshPreview() {
       d.textContent = b.type; d.onclick = () => jumpToWidget(i); el.appendChild(d);
     });
     $("#preview-msg").innerHTML = "";
-  } catch (e) { $("#preview-msg").innerHTML = `<div class="msg bad">Preview: ${esc(e.message)}</div>`; }
-  finally { scr.classList.remove("loading"); }
+  } catch (e) { if (gen === S.pvGen) $("#preview-msg").innerHTML = `<div class="msg bad">Preview: ${esc(e.message)}</div>`; }
+  finally { if (gen === S.pvGen) scr.classList.remove("loading"); }
 }
 function sidePress(which) {
   const a = S.side[which];

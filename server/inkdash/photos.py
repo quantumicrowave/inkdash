@@ -5,6 +5,7 @@ shown, so the X4's frames never wait on Immich; copies unused for a month are de
 """
 from __future__ import annotations
 
+import asyncio
 import random
 import time
 from datetime import date, datetime
@@ -110,22 +111,42 @@ def taken(x: dict) -> str:
     return (x.get("exifInfo") or {}).get("dateTimeOriginal") or x.get("localDateTime") or x.get("fileCreatedAt") or ""
 
 
+_days: dict[str, tuple[float, list[dict]]] = {}  # on-this-day results, per day (a few hours)
+
+
 async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
-    """Photos from the whole library taken on this day in earlier years, newest year first."""
+    """Photos from the whole library taken on this day in earlier years, newest year first.
+    Looked up once every few hours: 30 searches, a few at a time; a year that fails is
+    skipped (and the result not kept, so it's asked again next time)."""
     url, headers = connection(cfg)
-    out = []
-    for y in range(today.year - 1, today.year - 1 - years, -1):
+    hit = _days.get(today.isoformat())
+    if hit and hit[0] > time.time():
+        return hit[1]
+    sem = asyncio.Semaphore(4)
+    failed = []
+
+    async def year(y):
         try:
             day = today.replace(year=y)
         except ValueError:  # 29 February
-            continue
-        try:
-            r = await http.json(f"{url}/search/metadata", method="POST", headers=headers, ttl=6 * 3600,
-                                body={"takenAfter": f"{day}T00:00:00.000Z", "takenBefore": f"{day}T23:59:59.999Z",
-                                      "type": "IMAGE", "withExif": True, "size": 200})
-        except Exception as e:
-            raise ValueError(explain(e, url))
-        out += ((r or {}).get("assets") or {}).get("items") or []
+            return []
+        async with sem:
+            try:
+                r = await http.json(f"{url}/search/metadata", method="POST", headers=headers,
+                                    body={"takenAfter": f"{day}T00:00:00.000Z", "takenBefore": f"{day}T23:59:59.999Z",
+                                          "type": "IMAGE", "withExif": True, "size": 200})
+            except Exception as e:
+                failed.append(explain(e, url))
+                return []
+        return ((r or {}).get("assets") or {}).get("items") or []
+
+    found = await asyncio.gather(*(year(y) for y in range(today.year - 1, today.year - 1 - years, -1)))
+    out = [x for f in found for x in f]
+    if failed and not out:
+        raise ValueError(failed[0])
+    if not failed:
+        _days.clear()
+        _days[today.isoformat()] = (time.time() + 6 * 3600, out)
     return out
 
 
@@ -235,19 +256,28 @@ async def picture(cfg, http, asset_id: str) -> bytes:
     if p.exists():
         p.touch()
         return p.read_bytes()
-    url, headers = connection(cfg)
-    try:
-        raw = await http.bytes(f"{url}/assets/{asset_id}/thumbnail?size=preview", headers=headers | {"Accept": "*/*"},
-                               ttl=60)
-    except Exception as e:
-        raise ValueError(explain(e, url))
-    artlib.check_image(raw)
-    p.write_bytes(raw)
+    lock = _fetching.setdefault(asset_id, asyncio.Lock())
+    async with lock, _downloads:  # each photo once, and a few at a time
+        if p.exists():
+            return p.read_bytes()
+        url, headers = connection(cfg)
+        try:
+            raw = await http.bytes(f"{url}/assets/{asset_id}/thumbnail?size=preview",
+                                   headers=headers | {"Accept": "*/*"}, ttl=0)
+        except Exception as e:
+            raise ValueError(explain(e, url))
+        artlib.check_image(raw)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_bytes(raw)
+        tmp.replace(p)
+    _fetching.pop(asset_id, None)
     prune()
     return raw
 
 
 _pruned = [0.0]
+_fetching: dict[str, asyncio.Lock] = {}
+_downloads = asyncio.Semaphore(4)
 
 
 def prune(days: int = 30) -> None:

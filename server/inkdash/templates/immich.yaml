@@ -1,7 +1,7 @@
 name: Immich photos
 description: "Photos from a photo list, with where and when they were taken."
 grid: [1, 1]
-style: {padding: 14}
+style: {full_bleed: true}
 variables:
   list: {label: Photo list, type: photo_list, default: ""}
 widgets:

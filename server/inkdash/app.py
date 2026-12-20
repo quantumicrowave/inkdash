@@ -30,7 +30,7 @@ from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigEr
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -1064,14 +1064,14 @@ async def _photo_png(lst: dict, asset: str, item: dict | None, w: int, h: int, s
 
 
 @app.get("/api/photos/render/{asset}.png")
-async def photo_render(asset: str, list: str = "", rules: str = "", w: int = 776, h: int = 436, scale: float = 1.0):
+async def photo_render(asset: str, list: str = "", rules: str = "", w: int = 800, h: int = 480, scale: float = 1.0):
     """How a photo looks on the X4, as list `list` shows it (or with its unsaved `rules`)."""
     lst = json.loads(rules) if rules else (cfg.photo_lists or {}).get(list) or {}
     return await _photo_png(lst, _asset_id(asset), None, w, h, scale)
 
 
 @app.post("/api/photos/render.png")
-async def photo_render_draft(request: Request, w: int = 776, h: int = 436):
+async def photo_render_draft(request: Request, w: int = 800, h: int = 480):
     """{list, asset, item}: a photo with unsaved changes, for the editor."""
     body = await request.json()
     lst = (cfg.photo_lists or {}).get(str(body.get("list"))) or {}
@@ -1456,7 +1456,7 @@ async def art_source(id: str):
 
 
 @app.post("/api/art/render.png")
-async def art_render(request: Request, w: int = 776, h: int = 436, scale: float = 1.0):
+async def art_render(request: Request, w: int = 800, h: int = 480, scale: float = 1.0):
     """How an artwork will look on the X4: {id} or {artwork: {...unsaved changes, id}}."""
     body = await request.json()
     arts = cfg.art.get("artworks") or {}
