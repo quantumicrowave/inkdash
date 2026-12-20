@@ -42,10 +42,13 @@ _task: asyncio.Task | None = None
 progress = {"done": 0, "total": 0, "running": False}
 
 
+_full_next = True  # the first build after starting, and after any change, redraws everything
+
+
 def mark_dirty() -> None:
-    """Settings or dashboards changed: rebuild soon."""
-    global _dirty
-    _dirty = True
+    """Settings or dashboards changed: rebuild soon, every dashboard."""
+    global _dirty, _full_next
+    _dirty = _full_next = True
 
 
 def device_dashboards(cfg: Config) -> list[str | None]:
@@ -164,6 +167,11 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
         items0 = await render.fetch_all(dash, ctx0)
         plan.append((n, did, dash, ctx0, items0, min(MAX_ITEMS, render.page_count(items0) or 1)))
     progress.update(done=0, total=sum(p[5] for p in plan if p), running=True)
+    prev = {d["id"]: d for d in (state("sync").get("manifest") or {}).get("dashboards") or [] if d}
+    global _full_next
+    full = _full_next or time.time() - state("sync").get("full_at", 0) > FULL_EVERY
+    _full_next = False
+    reused = 0
     for p in plan:
         if p is None:
             dashboards.append(None)
@@ -172,6 +180,18 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
         lead, lead_e = lead_widget(items0)
         side = render.side_for(dash, lead) or ("", "")
         ahead = horizon_changes(cfg, dash, items0, ctx0)
+        # Nothing that draws it changed since the last build (its settings, the data of its
+        # first screen, how many screens, the times it changes): keep last build's frames.
+        sig = _key(dash, f"sig:{count}", items0, ctx0, levels, side) + ":" + hashlib.sha1(
+            json.dumps([str(t) for t in ahead] + [ctx0.now.date().isoformat()]).encode()).hexdigest()[:8]
+        old = prev.get(did)
+        if not full and old and old.get("sig") == sig and old.get("n") == n and _all_there(old):
+            for k in _keys_of(old):
+                frame_path(k).touch()
+            dashboards.append(old)
+            progress["done"] += count
+            reused += 1
+            continue
         keys, ids, variants = [], [], []
         for k in range(count):
             ctx = ctx0 if k == 0 else render.make_context(cfg, http, state, k, dash, absolute=True)
@@ -215,18 +235,32 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
         dashboards.append({"n": n, "id": did, "name": dash.get("name", did), "keys": keys, "ids": ids,
                            "current": min(current, max(0, len(keys) - 1)), "side": list(side),
                            "rotates": lead.rotates if lead is not None else None,
-                           "refresh": dash.get("refresh") or "", "variants": variants, "done": done})
+                           "refresh": dash.get("refresh") or "", "variants": variants, "done": done, "sig": sig})
     manifest = {"built": time.time(), "dashboards": dashboards}
     st = state("sync")
     st["manifest"] = manifest
+    if full:
+        st["full_at"] = time.time()
     st.save()
     _last_build = time.time()
     _prune()
+    progress["reused"] = reused
     took = time.time() - t0
     if took > 2:
-        log.info("sync manifest: %d dashboards, %d frames, %.1f s", sum(1 for d in dashboards if d),
-                 sum(len(d["keys"]) + len(d["variants"]) for d in dashboards if d), took)
+        log.info("sync manifest: %d dashboards (%d unchanged), %d frames, %.1f s", sum(1 for d in dashboards if d),
+                 reused, sum(len(d["keys"]) + len(d["variants"]) for d in dashboards if d), took)
     return manifest
+
+
+FULL_EVERY = 3 * 3600  # every dashboard redrawn at least this often, whatever the signatures say
+
+
+def _keys_of(d: dict) -> list[str]:
+    return list(d.get("keys") or []) + [v[2] for v in d.get("variants") or []] + ([d["done"]] if d.get("done") else [])
+
+
+def _all_there(d: dict) -> bool:
+    return all(frame_path(k).exists() for k in _keys_of(d))
 
 
 def horizon_changes(cfg: Config, dash: dict, items, ctx) -> list:

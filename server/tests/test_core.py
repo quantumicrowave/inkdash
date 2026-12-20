@@ -277,6 +277,45 @@ with TestClient(A.app) as c:
     m = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H).text
     check(any(l.startswith("r ") for l in m.splitlines()), "the day's parts go to the X4")
 
+    # ---- a rebuild with nothing changed keeps the frames it has
+    import asyncio as _aio
+    from inkdash import sync as _sync
+    _aio.run(_sync.build(A.cfg, A.http, A.state))
+    _sync._full_next = False
+    _aio.run(_sync.build(A.cfg, A.http, A.state))
+    n = sum(1 for d in A.state("sync")["manifest"]["dashboards"] if d)
+    check(_sync.progress.get("reused") == n, f"unchanged dashboards reused: {_sync.progress.get('reused')} of {n}")
+    _sync.mark_dirty()
+
+    # ---- backup and restore
+    import io as _bio, zipfile as _zip
+    r = c.get("/api/backup")
+    z = _zip.ZipFile(_bio.BytesIO(r.content))
+    check("settings.yaml" in z.namelist() and any(n.startswith("dashboards/") for n in z.namelist())
+          and "secrets.yaml" not in z.namelist(), f"backup: {z.namelist()[:6]}")
+    before = A.cfg.settings["device"]["manual_hold_minutes"]
+    A.cfg.save_settings(A.cfg.settings | {"device": A.cfg.settings["device"] | {"manual_hold_minutes": 33}})
+    r = c.post("/api/restore", files={"file": ("b.zip", r.content, "application/zip")})
+    check(r.status_code == 200 and A.cfg.settings["device"]["manual_hold_minutes"] == before, f"restored: {r.text}")
+    bad = _bio.BytesIO()
+    with _zip.ZipFile(bad, "w") as zz:
+        zz.writestr("inkdash-backup.json", "{}"); zz.writestr("settings.yaml", "day: [{at: '25:00'}]")
+    r = c.post("/api/restore", files={"file": ("b.zip", bad.getvalue(), "application/zip")})
+    check(r.status_code == 400 and A.cfg.settings["device"]["manual_hold_minutes"] == before, "a bad backup changes nothing")
+
+    # ---- planned wakes checked against the X4's log
+    dev = A.state("device")
+    t0 = int(time.time()) - 5000
+    dev["prev_sent"] = {"at": t0, "wakes": [t0 + 600, t0 + 1200, t0 + 1800]}
+    dev["sent"] = dict(dev.get("sent") or {}) | {"at": t0 + 4000}
+    dev.save()
+    logtxt = f"{t0 + 605} timer, no WiFi: showed dashboard 2 item 3\n{t0 + 1560} started: crash, firmware 1.12.0\n{t0 + 1790} timer, no WiFi: nothing to change: next wake in 9 min\n"
+    c.post("/api/device/log", content=logtxt, headers=H)
+    wc = c.get("/api/status").json()["device"]["wake_check"]
+    check(wc["planned"] == 3 and wc["missed"] == 1 and wc["first_missed"] == t0 + 1200 and len(wc["restarts"]) == 1,
+          f"missed wakes and restarts found: {wc}")
+    check("sent" not in c.get("/api/status").json()["device"], "status stays small")
+
     # ---- photos: lists of Immich albums (canned Immich 3 API)
     A.cfg.save_secrets({"immich_url": "http://immich:2283", "immich_key": "k"})
     conn = c.get("/api/connections", params={"force": 1}).json()
@@ -302,6 +341,13 @@ with TestClient(A.app) as c:
     one = next(x for x in g["items"] if x["id"] == aid)
     check(one["label"]["title"] == "Alfama" and one["changed"], "its own title")
     check(c.post("/api/photos/render.png", json={"list": "lisbon", "asset": aid, "item": {"dither": "none"}}).status_code == 200, "editor render")
+
+    # an "on this day" list: today's photos from earlier years, the whole library
+    lists = c.get("/api/photos").json()["lists"]
+    lists["memories"] = {"name": "On this day", "source": "on-this-day"}
+    check(c.put("/api/photos/lists", json={"lists": lists}).status_code == 200, "on-this-day list saved")
+    g = c.get("/api/photos/assets", params={"list": "memories"}).json()
+    check(g["count"] == 1 and g["items"][0]["label"]["title"] == "Porto, Portugal", f"photos from this day in 2019: {g}")
 
     # ---- side buttons chosen per dashboard
     c.patch("/api/dashboards/art", json={"side": ["random", "next"]})

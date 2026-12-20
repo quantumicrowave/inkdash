@@ -165,7 +165,7 @@ class Config:
 
     def _art_examples(self) -> None:
         """The public-domain works inkdash ships with go to /config/art/examples. A new
-        library starts with them as artworks, in a "Public domain classics" collection."""
+        library starts with them as artworks, in a "Default" collection."""
         src, dst = EXAMPLE_DIR / "art", ART_DIR / "examples"
         dst.mkdir(parents=True, exist_ok=True)
         for p in src.glob("*"):
@@ -181,7 +181,7 @@ class Config:
             artworks[p.stem] = {"file": f"examples/{p.name}", "title": lines[0], "artist": lines[1],
                                 "year": lines[2], "place": lines[3]}
             classics.append(p.stem)
-        cols = {"classics": {"name": "Public domain classics", "items": classics}}
+        cols = {"classics": {"name": "Default", "items": classics}}
         # pictures in the collections of 1.9 (uploads) become artworks too
         old = (read_yaml(OLD_COLLECTIONS).get("collections") or {}) if OLD_COLLECTIONS.exists() else {}
         for cid, c in old.items():
@@ -254,6 +254,9 @@ class Config:
             try:
                 lib = read_yaml(LIBRARY_FILE)
                 self.art = {"artworks": lib.get("artworks") or {}, "collections": lib.get("collections") or {}}
+                c = self.art["collections"].get("classics")
+                if isinstance(c, dict) and c.get("name") == "Public domain classics":  # renamed in 1.13
+                    c["name"] = "Default"
             except Exception as e:
                 errors.append(f"library.yaml: {e}")
             try:
@@ -589,7 +592,7 @@ DEFAULT_HIGHLIGHT_LISTS = {"favourites": {"name": "Favourites", "source": "favor
 LIST_KEYS = {"name", "source", "categories", "min_words", "max_words", "books", "exclude_books", "authors", "tags"}
 
 
-PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden", "defaults", "photos"}
+PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden", "defaults", "photos", "source"}
 
 
 def validate_photo_lists(lists: dict) -> None:
@@ -600,6 +603,8 @@ def validate_photo_lists(lists: dict) -> None:
             raise ConfigError(f"photo list id '{lid}': lowercase letters, digits and dashes")
         if not isinstance(l, dict) or not isinstance(l.get("albums", []), list):
             raise ConfigError(f"photo list '{lid}': albums must be a list of Immich album ids")
+        if l.get("source", "albums") not in ("albums", "on-this-day"):
+            raise ConfigError(f"photo list '{lid}': source is albums or on-this-day")
         if l.get("order", "shuffle") not in ("shuffle", "newest", "oldest"):
             raise ConfigError(f"photo list '{lid}': order is shuffle, newest or oldest")
         if l.get("fit", "contain") not in ("contain", "cover"):

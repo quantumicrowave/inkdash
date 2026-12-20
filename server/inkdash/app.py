@@ -11,6 +11,7 @@ import os
 import re
 import secrets as pysecrets
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,7 +30,7 @@ from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigEr
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -293,8 +294,12 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
              "orientation": cfg.orientation, "ui": state("server").get("ui_url", ""),
              "firmware": (fw or {}).get("version", "")}
     # what the X4 has after this sync, for the web UI's "next sync" preview
+    if dev.get("sent"):  # the X4 sends its log after this; it's checked against the plan before
+        dev["prev_sent"] = {k: dev["sent"].get(k) for k in ("at", "wakes")}
     dev["sent"] = {"at": time.time(), "keys": sorted(_all_keys(manifest)), "settings": _device_settings(extra),
-                   "dashboards": {d["id"]: d["name"] for d in manifest.get("dashboards") or [] if d and d["keys"]}}
+                   "dashboards": {d["id"]: d["name"] for d in manifest.get("dashboards") or [] if d and d["keys"]},
+                   # the timed wakes this plan asks for, to check against the X4's log later
+                   "wakes": [int(t.timestamp()) for t in schedule.changes(cfg, now, nxt)][:400]}
     dev.save()
     return _manifest_text(manifest, extra, plan_lines(now, manifest) + day_lines(now))
 
@@ -330,6 +335,23 @@ def day_lines(now: datetime) -> list[str]:
                 label = f"{span} {r.get('name') or b.rotation}: {names}"
                 out.append(f"r {int(a.timestamp())} {int(z.timestamp())} {quote(label, safe='')}")
     return sorted(out, key=lambda l: int(l.split()[1]))
+
+
+@app.get("/api/at")
+async def shown_at(minute: int):
+    """What the day plays at a minute of today (0-1439): the dashboard and its screen."""
+    now = _now()
+    t = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=max(0, min(1439, minute)))
+    tr = schedule.turn_at(cfg, t)
+    if not tr:
+        return {"dashboard": None, "page": 0, "time": t.isoformat()}
+    manifest = state("sync").get("manifest") or {}
+    d = next((x for x in manifest.get("dashboards") or [] if x and x["id"] == tr.dashboard), None)
+    page = 0
+    if d and d["keys"]:
+        k = schedule.item_for(d.get("rotates"), tr, len(d["keys"]), d["current"])
+        page = d["current"] if k is None else k
+    return {"dashboard": tr.dashboard, "page": page, "time": t.isoformat(), "stays": not tr.advance}
 
 
 @app.get("/api/next-sync")
@@ -553,7 +575,32 @@ async def device_log_upload(request: Request):
     st = state("device_log")
     st["text"], st["at"] = body, time.time()
     st.save()
+    _check_wakes(body)
     return PlainTextResponse("ok\n")
+
+
+def _check_wakes(text: str) -> None:
+    """Compare the wakes the last plan asked for with the ones the X4 logged: a planned wake
+    with no log line within 5 minutes of it was missed (asleep too long, a restart, no battery)."""
+    dev = state("device")
+    prev, cur = dev.get("prev_sent") or {}, dev.get("sent") or {}
+    since, until = prev.get("at") or 0, (cur.get("at") or time.time()) - 120
+    entries = []
+    for line in text.splitlines():
+        stamp, _, rest = line.partition(" ")
+        if stamp.isdigit() and int(stamp) > 1_600_000_000:
+            entries.append((int(stamp), rest))
+    due = [w for w in prev.get("wakes") or [] if since + 60 < w < until - 180]
+    if not due:
+        return
+    missed = [w for w in due if not any(abs(t - w) <= 300 for t, _ in entries)]
+    dev["wake_check"] = {"at": time.time(), "planned": len(due), "missed": len(missed),
+                         "first_missed": missed[0] if missed else None,
+                         "restarts": [rest for t, rest in entries if since < t < until + 120 and rest.startswith("started: ")
+                                      and "power on" not in rest]}
+    dev.save()
+    if missed:
+        log.warning("the X4 missed %d of %d planned wakes since its last sync", len(missed), len(due))
 
 
 def _device_log_text() -> str:
@@ -582,6 +629,90 @@ def _attachment(name: str) -> dict:
     return {"Content-Disposition": f'attachment; filename="{name}-{time.strftime("%Y%m%d-%H%M")}.txt"'}
 
 
+# ---------------------------------------------------------------------- backup and restore
+BACKUP_FILES = ("settings.yaml", "highlight-lists.yaml", "photo-lists.yaml", "art/library.yaml")
+
+
+@app.get("/api/backup")
+async def backup():
+    """Everything you've set up, as a zip: settings, dashboards, highlight and photo lists, the
+    art library with your own pictures, and the highlights you hid. Not the keys and tokens
+    (secrets.yaml), nor caches and frames, which come back by themselves."""
+    from .config import CONFIG_DIR
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in BACKUP_FILES:
+            p = CONFIG_DIR / name
+            if p.exists():
+                z.write(p, name)
+        for p in sorted((CONFIG_DIR / "dashboards").glob("*.yaml")):
+            z.write(p, f"dashboards/{p.name}")
+        for p in sorted(artlib.UPLOADS.glob("*")) if artlib.UPLOADS.exists() else []:
+            if p.is_file():
+                z.write(p, f"art/uploads/{p.name}")
+        z.writestr("hidden-highlights.json", json.dumps(state("highlights").get("hidden") or {}))
+        z.writestr("inkdash-backup.json", json.dumps({"version": VERSION, "at": time.time()}))
+    name = f"inkdash-backup-{time.strftime('%Y%m%d-%H%M')}.zip"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/restore")
+async def restore(file: UploadFile = File(...)):
+    """A backup from /api/backup put back. Everything is checked before anything is written;
+    the files it replaces are kept in /config/data/backups."""
+    from .config import CONFIG_DIR, _backup, atomic_write, _whole, validate_settings, validate_highlight_lists, \
+        validate_photo_lists, validate_art
+    try:
+        z = zipfile.ZipFile(io.BytesIO(await file.read()))
+        names = set(z.namelist())
+    except zipfile.BadZipFile:
+        raise HTTPException(400, "that isn't an inkdash backup (not a zip file)")
+    if "inkdash-backup.json" not in names:
+        raise HTTPException(400, "that isn't an inkdash backup")
+    texts: dict[str, str] = {}
+    try:
+        for name in names:
+            if name in BACKUP_FILES or re.fullmatch(r"dashboards/[a-z0-9][a-z0-9_-]{0,39}\.yaml", name):
+                texts[name] = z.read(name).decode("utf-8")
+        if "settings.yaml" in texts:
+            validate_settings(_whole(yaml.safe_load(texts["settings.yaml"]) or {}))
+        if "highlight-lists.yaml" in texts:
+            validate_highlight_lists((yaml.safe_load(texts["highlight-lists.yaml"]) or {}).get("lists") or {})
+        if "photo-lists.yaml" in texts:
+            validate_photo_lists((yaml.safe_load(texts["photo-lists.yaml"]) or {}).get("lists") or {})
+        if "art/library.yaml" in texts:
+            lib = yaml.safe_load(texts["art/library.yaml"]) or {}
+            validate_art({"artworks": lib.get("artworks") or {}, "collections": lib.get("collections") or {}})
+        for name, text in texts.items():
+            if name.startswith("dashboards/") and not isinstance(yaml.safe_load(text), dict):
+                raise ValueError(f"{name}: not a dashboard")
+    except Exception as e:
+        raise HTTPException(400, f"the backup doesn't check out, nothing was changed: {e}")
+    for name, text in texts.items():
+        p = CONFIG_DIR / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists():
+            _backup(p)
+        atomic_write(p, text)
+    pics = 0
+    for name in names:
+        m = re.fullmatch(r"art/uploads/([^/\\]+)", name)
+        if m and not m.group(1).startswith("."):
+            artlib.UPLOADS.mkdir(parents=True, exist_ok=True)
+            (artlib.UPLOADS / m.group(1)).write_bytes(z.read(name))
+            pics += 1
+    if "hidden-highlights.json" in names:
+        st = state("highlights")
+        st["hidden"] = (st.get("hidden") or {}) | json.loads(z.read("hidden-highlights.json"))
+        st.save()
+    cfg.reload(force=True)
+    render.CACHE.entries.clear()
+    sync.mark_dirty()
+    return {"ok": True, "files": len(texts), "pictures": pics,
+            "dashboards": sum(1 for n in texts if n.startswith("dashboards/"))}
+
+
 @app.post("/api/device/update")
 async def device_update():
     """'Check for updates' on the X4: fetch the newest release from GitHub if it's newer
@@ -606,7 +737,17 @@ async def index(request: Request):
     if srv.get("ui_url") != url and not url.startswith(("http://127.", "http://localhost")):
         srv["ui_url"] = url
         srv.save()
-    return (WEB / "index.html").read_text(encoding="utf-8")
+    return (WEB / "index.html").read_text(encoding="utf-8").replace("@V@", VERSION)
+
+
+@app.get("/web/{name:path}")
+async def web_file(name: str):
+    """The web UI's style sheet and scripts."""
+    p = (WEB / name).resolve()
+    if not p.is_relative_to(WEB.resolve()) or not p.is_file() or p.suffix not in (".css", ".js"):
+        raise HTTPException(404, "no such file")
+    return FileResponse(p, media_type="text/css" if p.suffix == ".css" else "text/javascript",
+                        headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/icon.png")
@@ -618,7 +759,7 @@ async def icon():
 async def status():
     cfg.reload()
     now = _now()
-    dev = dict(state("device"))
+    dev = {k: v for k, v in state("device").items() if k not in ("sent", "prev_sent")}
     manual = dev.get("manual_until", 0) > time.time()
     tr = schedule.turn_at(cfg, now)
     return {
@@ -907,14 +1048,10 @@ def _asset_id(asset: str) -> str:
 
 async def _photo_png(lst: dict, asset: str, item: dict | None, w: int, h: int, scale: float) -> Response:
     raw = await photos.picture(cfg, http, asset)
-    found = None
-    for album in lst.get("albums") or []:
-        try:
-            found = next((x for x in await photos.album_assets(cfg, http, album) if x["id"] == asset), None)
-        except ValueError:
-            pass
-        if found:
-            break
+    try:
+        found = next((x for x in await photos.list_assets(cfg, http, lst, include_hidden=True) if x["id"] == asset), None)
+    except ValueError:
+        found = None
     meta = photos.meta_for(lst, found or {"id": asset})
     it = photos.item_for(lst, asset) | (item or {})
     meta |= {k: it[k] for k in ("title", "date") if it.get(k)}

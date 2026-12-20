@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import random
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 
@@ -110,9 +110,39 @@ def taken(x: dict) -> str:
     return (x.get("exifInfo") or {}).get("dateTimeOriginal") or x.get("localDateTime") or x.get("fileCreatedAt") or ""
 
 
-async def list_assets(cfg, http, lst: dict, include_hidden: bool = False) -> list[dict]:
-    """A photo list's photos in the order it plays them (hidden ones left out unless asked)."""
+async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
+    """Photos from the whole library taken on this day in earlier years, newest year first."""
+    url, headers = connection(cfg)
+    out = []
+    for y in range(today.year - 1, today.year - 1 - years, -1):
+        try:
+            day = today.replace(year=y)
+        except ValueError:  # 29 February
+            continue
+        try:
+            r = await http.json(f"{url}/search/metadata", method="POST", headers=headers, ttl=6 * 3600,
+                                body={"takenAfter": f"{day}T00:00:00.000Z", "takenBefore": f"{day}T23:59:59.999Z",
+                                      "type": "IMAGE", "withExif": True, "size": 200})
+        except Exception as e:
+            raise ValueError(explain(e, url))
+        out += ((r or {}).get("assets") or {}).get("items") or []
+    return out
+
+
+async def list_assets(cfg, http, lst: dict, include_hidden: bool = False, today: date | None = None) -> list[dict]:
+    """A photo list's photos in the order it plays them (hidden ones left out unless asked).
+    An "on this day" list takes today's photos from earlier years, from the whole library."""
     seen, assets = set(), []
+    if lst.get("source") == "on-this-day":
+        found = await on_this_day(cfg, http, today or date.today())
+        for x in found:
+            if x.get("id") and x["id"] not in seen:
+                seen.add(x["id"])
+                assets.append(x)
+        hidden = set(lst.get("hidden") or [])
+        if include_hidden:
+            return [x | {"_hidden": x["id"] in hidden} for x in assets]
+        return [x for x in assets if x["id"] not in hidden]
     for album in lst.get("albums") or []:
         for x in await album_assets(cfg, http, album):
             if x.get("id") and x["id"] not in seen:
@@ -188,7 +218,7 @@ def stored(asset_id: str) -> bool:
     return (STORE / f"{asset_id}.jpg").exists()
 
 
-def label(asset: dict) -> dict:
+def label(asset: dict, today: date | None = None) -> dict:
     ex = asset.get("exifInfo") or {}
     where = ", ".join(x for x in (ex.get("city"), ex.get("country")) if x)
     try:

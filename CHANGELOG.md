@@ -2,6 +2,35 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.13.0] - 2026-12-20
+
+Server and X4 firmware 1.13.0.
+
+**Reliability.**
+- X4: firmware 1.11 and 1.12 crashed during every sync with the server reachable, most likely by running out of stack (the plan got bigger in 1.11). The crash restart then looked like a button press (*awake (button)* in the log), lost what the X4 knew, so the next timed wake synced again and crashed again: the X4 stayed on WiFi and awake instead of following the day. The stack is twice as big now and the plan is read without using it.
+- X4: what it knows now survives a crash restart (it used to be wiped), and the log says where a crash happened (*started: crash while sync: reading the manifest*). A crash during a sync counts as a failed sync, retried after 15 minutes, then 30, 60…, instead of on every wake.
+- X4: a firmware download that fails is retried at the next two syncs (it used to be tried once per version), waits up to 30 s for the server, and is logged with the reason.
+- The server checks the X4's log against the wakes the plan asked for: *Last report → Wakes* and the header chip say how many were missed and whether it restarted on its own.
+- The server redraws only the dashboards whose settings or data changed (all of them at least every 3 hours, and after any change you make).
+
+**Content.**
+- Photo lists can play *On this day*: photos taken today in earlier years, from the whole Immich library.
+- A click on the day bar shows on the preview what the X4 shows at that moment.
+
+**Web UI.**
+- Deleting a dashboard, rotation, artwork, collection or list no longer asks first: *Undo* stays on screen for 8 seconds.
+- A search box on the Highlights tab looks through the text, book and author of every highlight in the list, shown, hidden or filtered.
+- ☰ → *Back up* downloads your settings, dashboards, lists, art library with your pictures and hidden highlights as a zip (not your keys); *Restore a backup…* checks it all before replacing anything.
+- Side buttons are chosen as one preset for both: Previous · Next, Previous · Random, Random · Next, Random · Random, Discard · Next and Discard · Random (highlights), or Nothing.
+- The tabs come in three groups, set apart by dividers: Dashboards and Rotations; Highlights, Art and Photos; Device and Connections. The X4 tab is now Device.
+- The bundled art collection is called *Default* (it was *Public domain classics*).
+- Selecting artworks no longer redraws the grid, and thumbnails are kept until an artwork changes, so pictures don't reload on every click.
+- The preview's controls are one bar under the X4: the screen and side buttons on the left, *4 grays · Quick B&W* and *Icons* on the right, what the X4 holds below.
+- *Refetch all data* moved down the ☰ menu, above *Logs*.
+- The highlight and photo grids show one group at a time, with its count: *Shown*, *Hidden* and *Filtered* for highlights, *Shown* and *Hidden* for photos, so hidden ones no longer mix in with what plays.
+- A photo list's albums are chosen in a window with each album's cover and photo count, and change only when you confirm it.
+- The web UI is split into a style sheet and five scripts (`web/js/`), and `tests/ui_test.py` checks it in a browser at desktop and phone widths.
+
 ## [1.12.0] - 2026-12-20
 
 Server and X4 firmware 1.12.0.

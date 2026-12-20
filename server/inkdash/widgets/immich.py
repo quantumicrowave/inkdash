@@ -30,7 +30,8 @@ class Immich(Widget):
 
     def cache_key(self, ctx):
         lst = the_list(ctx, self.opts["list"])
-        return f"{ctx.page}:{sorted(lst.items())}"
+        day = ctx.now.date().isoformat() if lst.get("source") == "on-this-day" else ""
+        return f"{ctx.page}:{day}:{sorted(lst.items(), key=str)}"
 
     def page_count(self, data):
         return data.get("count")
@@ -40,9 +41,10 @@ class Immich(Widget):
 
     async def fetch(self, ctx):
         lst = the_list(ctx, self.opts["list"])
-        assets = await photos.list_assets(ctx.cfg, ctx.http, lst)
+        assets = await photos.list_assets(ctx.cfg, ctx.http, lst, today=ctx.now.date())
         if not assets:
-            raise ValueError("no photos in this list: add an album with photos on the Photos tab")
+            raise ValueError("no photos taken on this day in earlier years" if lst.get("source") == "on-this-day"
+                             else "no photos in this list: add an album with photos on the Photos tab")
         asset = assets[ctx.page % len(assets)]
         raw = await photos.picture(ctx.cfg, ctx.http, asset["id"])
         return {"asset": {"id": asset["id"]}, "label": photos.meta_for(lst, asset), "raw": raw, "count": len(assets),

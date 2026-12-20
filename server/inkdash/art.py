@@ -17,7 +17,7 @@ that play them:
       adjust: {brightness, contrast, gamma, sharpness, filter, autocontrast}
       caption: auto | side | below | none
   collections:
-    classics: {name: Public domain classics, items: [the-great-wave, ...]}
+    classics: {name: Default, items: [the-great-wave, ...]}
 
 Pictures come from uploads, from a direct link the server downloads once (both kept in
 /config/art/uploads), or from the public-domain examples inkdash ships with.

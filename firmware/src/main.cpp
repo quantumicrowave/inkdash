@@ -52,7 +52,7 @@
 #include "FbGfx.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.12.0"
+#define FW_VERSION "1.13.0"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -120,7 +120,16 @@ struct RtcState {
   uint32_t cardMB;       // what inkdash's frames take on the SD card (counted at each sync)
 };
 static constexpr uint32_t RTC_MAGIC = 0x1D4A5D0C;
-RTC_DATA_ATTR RtcState st;
+// RTC_NOINIT: kept through deep sleep *and* through a restart after a crash (RTC_DATA would be
+// reset then, so a crash used to look like a cold start: awake, state lost, a sync every wake).
+// After power-on it holds garbage, which the magic number catches.
+RTC_NOINIT_ATTR RtcState st;
+// Where the X4 was when it last crashed: set at each stage, logged after a crash restart.
+RTC_NOINIT_ATTR char crumb[32];
+static void at(const char* stage) {
+  strncpy(crumb, stage, sizeof crumb - 1);
+  crumb[sizeof crumb - 1] = 0;
+}
 
 String serverUrl;
 String deviceToken;
@@ -242,10 +251,11 @@ static std::vector<uint64_t> hiddenKeys;  // sorted
 static uint64_t keyValue(const char* k) { return strtoull(k, nullptr, 16); }
 
 static void loadPlan() {
+  at("loading the plan");
   planC.clear(), planW.clear(), planV.clear(), planR.clear();
   FsFile f = SdMan.open((String(SD_ROOT) + "/plan.txt").c_str(), O_RDONLY);
   if (f) {
-    char line[200];
+    static char line[200];  // static: off the stack, which a sync already fills
     while (f.available()) {
       if (f.fgets(line, sizeof line) <= 0) break;
       unsigned a, b, c;
@@ -266,7 +276,7 @@ static void loadPlan() {
         dashes[a].sticky = true;
       else if (line[0] == 'r' && planR.size() < 24) {
         unsigned za;
-        char lab[160];
+        static char lab[160];
         if (sscanf(line + 2, "%u %u %159s", &a, &za, lab) == 3) {
           PlanR r{a, za, {}};
           size_t o = 0;  // %-decode
@@ -885,26 +895,33 @@ static WiFiClient* makeClient() {
 }
 
 
+static void appendLog(const String& line);
+
 static void maybeUpdateFirmware(const String& advertised, bool manual = false) {
   if (advertised.isEmpty() || advertised == FW_VERSION) return;
   if (!manual && batteryPercent() < 30) return;
-  // Try each advertised version once; a broken image must not cause a boot loop.
+  // Each advertised version gets three tries on its own (a dropped download is retried at
+  // the next sync), so a broken image can't cause a boot loop; the menu can always try again.
   prefs.begin("inkdash", false);
   const String tried = prefs.getString("ota_tried", "");
-  if (tried == advertised && !manual) {
+  const uint8_t tries = tried == advertised ? prefs.getUChar("ota_tries", 0) : 0;
+  if (tries >= 3 && !manual) {
     prefs.end();
     return;
   }
   prefs.putString("ota_tried", advertised);
+  prefs.putUChar("ota_tries", tries + 1);
   prefs.end();
   messageScreen("Updating", ("Firmware " + advertised).c_str(), "Do not turn off");
   WiFiClient* client = makeClient();
-  httpUpdate.rebootOnUpdate(true);
+  HTTPUpdate update(30000);  // patient: through a reverse proxy the first bytes can take a while
+  update.rebootOnUpdate(true);
   const String url = serverUrl + "/api/device/firmware?token=" + deviceToken;
-  const auto r = httpUpdate.update(*client, url);
+  const auto r = update.update(*client, url);
   delete client;
   if (r == HTTP_UPDATE_FAILED) {
-    messageScreen("Update failed", httpUpdate.getLastErrorString().c_str(), "Continuing with", FW_VERSION);
+    appendLog("firmware " + advertised + " failed (try " + String(tries + 1) + " of 3): " + update.getLastErrorString());
+    messageScreen("Update failed", update.getLastErrorString().c_str(), "Continuing with", FW_VERSION);
     delay(3000);
   }
 }
@@ -1077,6 +1094,7 @@ static SyncResult syncNow(bool progress) {
   http.setReuse(true);  // one connection for the manifest and all frames
   http.setTimeout(30000);
   syncDownloaded = syncFailed = 0;
+  at("sync: listing the card");
   const std::vector<uint64_t> have = framesOnCard();
   String url = serverUrl + "/api/device/manifest?bat=" + batteryPercent() + "&mv=" + batteryMv() +
                "&rssi=" + WiFi.RSSI() + "&fw=" FW_VERSION + "&sd=" +
@@ -1172,6 +1190,7 @@ static SyncResult syncNow(bool progress) {
     FsFile m = SdMan.open(mpath.c_str(), O_RDONLY);
     FsFile dashOut = SdMan.open((String(SD_ROOT) + "/dash.new").c_str(), O_WRONLY | O_CREAT | O_TRUNC);
     FsFile keysOut;
+    at("sync: reading the manifest");
     FsFile planOut = SdMan.open((String(SD_ROOT) + "/plan.new").c_str(), O_WRONLY | O_CREAT | O_TRUNC);
     int curDash = -1;
     char line[200];
@@ -1257,6 +1276,7 @@ static SyncResult syncNow(bool progress) {
   }
 
   // Download what's missing, on the same connection. POWER stops (the rest comes next time).
+  at("sync: downloading frames");
   std::sort(missing.begin(), missing.end());
   missing.erase(std::unique(missing.begin(), missing.end()), missing.end());  // a frame can be listed twice
   size_t failed = 0, done = 0;
@@ -1280,9 +1300,11 @@ static SyncResult syncNow(bool progress) {
   }
   syncDownloaded = done - failed;
   syncFailed = failed;
+  at("sync: sending the log");
   uploadLog(http, *client);
   delete client;
 
+  at("sync: swapping files");
   st.cardMB = (uint32_t)((uint64_t)keep.size() * QUICK_FRAME_BYTES >> 20);
   // Swap the new dashboard files in.
   for (uint8_t n = 0; n < MAX_DASH; n++) {
@@ -1319,6 +1341,7 @@ static SyncResult syncNow(bool progress) {
   if (failed) snprintf(st.lastResult, sizeof st.lastResult, "%u frames missing", (unsigned)failed);
   else strlcpy(st.lastResult, "OK", sizeof st.lastResult);
   if (!failed) st.lastSync = nowEpoch();
+  at("sync: firmware check");
   if (firmware.length()) maybeUpdateFirmware(firmware);
   return failed ? SyncResult::Partial : SyncResult::Ok;
 }
@@ -1386,6 +1409,7 @@ static SyncResult syncAndShow(EInkDisplay::RefreshMode mode, bool progress) {
 
 // ---- sleep -----------------------------------------------------------------
 [[noreturn]] static void goToSleep(uint32_t seconds) {
+  at("going to sleep");
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   freeink::PowerManager::waitForPowerButtonRelease();
@@ -2073,6 +2097,7 @@ static void drawLowBattery() {
 // ---- modes ----------------------------------------------------------------------
 // Timed wake: sync with the server, show what it says, sleep.
 static void scheduledRefresh() {
+  at("timed sync");
   liveBadge = Status::Asleep;  // the new frame goes on screen with the moon: we sleep right after
   liveText = "";
   st.sinceFull++;
@@ -2095,6 +2120,7 @@ static String wakeNote;  // logged with the time to the next wake, just before s
 // A timed wake between syncs: move on to what the plan says (next highlight, today's
 // artwork, the schedule's dashboard) straight from the SD card. No WiFi.
 static void offlineRefresh() {
+  at("timed wake, no WiFi");
   liveBadge = Status::Asleep;
   liveText = "";
   uint8_t dash;
@@ -2154,6 +2180,7 @@ static void pushReviewDone() {
 // once and shown in quick black and white; the 4 grays come back when it goes to sleep.
 // The choice is remembered and told to the server at the next sync.
 static void interactive(bool wokeByPower) {
+  at("awake");
   // The press that woke us only wakes: let it go before reading buttons, so it isn't
   // also taken as "open the menu" (short) or "sleep again" (long).
   if (wokeByPower) freeink::PowerManager::waitForPowerButtonRelease();
@@ -2260,6 +2287,10 @@ static void sayGoodbye(uint16_t bat) {
 }
 
 // ---- entry ----------------------------------------------------------------------
+// The default 8 KB stack for setup() is tight for a TLS connection, the manifest and the
+// plan at once; a stack overflow is a crash.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
 void setup() {
   BoardConfig::holdPowerRails();
   Serial.begin(115200);
@@ -2267,6 +2298,9 @@ void setup() {
 
   const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
   const esp_reset_reason_t reset = esp_reset_reason();
+  char lastStage[sizeof crumb];  // where a crash happened (only meaningful after one)
+  for (size_t i = 0; i < sizeof lastStage; i++) lastStage[i] = isprint((unsigned char)crumb[i]) ? crumb[i] : 0;
+  lastStage[sizeof lastStage - 1] = 0;
   // A crash, a watchdog or a dip in the battery restarts the chip without anyone pressing
   // anything: carry on with the plan, asleep, instead of waking up as if POWER was pressed.
   const bool unexpected = cause == ESP_SLEEP_WAKEUP_UNDEFINED && st.magic == RTC_MAGIC &&
@@ -2313,8 +2347,9 @@ void setup() {
     static const char* const WHY[] = {"unknown", "power on", "external pin", "software restart", "crash",
                                       "interrupt watchdog", "task watchdog", "watchdog", "deep sleep",
                                       "low voltage (brownout)", "SDIO", "USB", "JTAG"};
-    appendLog(String("started: ") + (reset < sizeof WHY / sizeof *WHY ? WHY[reset] : "other") + ", firmware " +
-              FW_VERSION + ", battery " + batteryPercent() + "%");
+    appendLog(String("started: ") + (reset < sizeof WHY / sizeof *WHY ? WHY[reset] : "other") +
+              (unexpected && lastStage[0] ? String(" while ") + lastStage : String()) + ", firmware " + FW_VERSION +
+              ", battery " + batteryPercent() + "%");
     if (!unexpected && nowEpoch()) {  // what the day has on now, not the first dashboard
       uint8_t d;
       int16_t k;
@@ -2324,6 +2359,12 @@ void setup() {
   }
 
   if (unexpected) {
+    // a crash during a sync counts as a failed sync: retried later, not on every wake
+    if (!strncmp(lastStage, "sync", 4) || !strcmp(lastStage, "timed sync")) {
+      const uint32_t now = nowEpoch();
+      st.failures = min<uint8_t>(st.failures + 1, 6);
+      if (now) st.nextSyncAt = now + min<uint32_t>(900u << (st.failures - 1), st.syncEveryS ? st.syncEveryS : 3 * 3600);
+    }
     offlineRefresh();
   } else if (cause == ESP_SLEEP_WAKEUP_TIMER) {
     const uint32_t now = nowEpoch();

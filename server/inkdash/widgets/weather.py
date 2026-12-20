@@ -280,7 +280,8 @@ class Weather(Widget):
             yy = y0 + h * (row + 0.5) / rows
             xx = rx + col * cw
             c.icon(ic, (xx, yy), size=rs * 1.35, anchor="lm")
-            c.text((xx + rs * 1.6, yy), txt, size=rs, anchor="lm", max_width=cw - rs * 1.7)
+            c.text((xx + rs * 1.6, yy), txt, size=c.fit_size(txt, cw - rs * 1.7, rs, max(12, rs * 0.85)), anchor="lm",
+                   max_width=cw - rs * 1.7)
 
     def _full(self, c, data, ctx, icon, label, adv):
         if c.h > c.w * 1.3:  # portrait: room for the days as a list under everything
@@ -362,7 +363,8 @@ class Weather(Widget):
             for k, (ic, txt) in enumerate(stats):
                 xx, yy = rx + (k % 2) * cw, sy + sh * (k // 2 + 0.5) / 2
                 c.icon(ic, (xx, yy), size=rs * 1.35, anchor="lm")
-                c.text((xx + rs * 1.6, yy), txt, size=rs, anchor="lm", max_width=cw - rs * 1.7)
+                c.text((xx + rs * 1.6, yy), txt, size=c.fit_size(txt, cw - rs * 1.7, rs, max(12, rs * 0.85)), anchor="lm",
+                   max_width=cw - rs * 1.7)
         if compact:
             return
         y = top_h + 10
