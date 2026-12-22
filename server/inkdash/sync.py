@@ -125,7 +125,7 @@ async def _frame(dash: dict, items, ctx, levels, key: str, side) -> None:
 
 async def _done_frame(dash: dict, w, e, ctx, levels) -> str | None:
     """The screen after the last Daily Review highlight."""
-    key = hashlib.sha1(json.dumps(["done", w.name, ctx.now.date().isoformat(), _digest(_stable(e.data)),
+    key = hashlib.sha1(json.dumps(["done", 2, w.name, ctx.now.date().isoformat(), _digest(_stable(e.data)),
                                    dash.get("orientation"), levels], default=str).encode()).hexdigest()[:16]
     path = FRAMES / f"{key}.z"
     if not path.exists():
@@ -205,6 +205,7 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
             log.warning("%s: %s; the X4 keeps its last screens", did, lead_e.error)
             continue
         keys, ids, variants = [], [], []
+        ahead_ids: dict[str, str] = {}  # frames drawn ahead that show another item than now
         for k in range(count):
             ctx = ctx0 if k == 0 else render.make_context(cfg, http, state, k, dash, absolute=True)
             items = items0 if k == 0 else await render.fetch_all(dash, ctx)
@@ -234,10 +235,19 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
                 if stamps(items, c2) == last:
                     continue
                 last = stamps(items, c2)
-                vkey = _key(dash, ref or str(k), items, c2, levels, side)
+                then = items
+                if any(w is not None and w.ahead_fetch for _, _, w, _ in items):
+                    then = await render.fetch_all(dash, c2)
+                    if any(e is not None and e.data is None and e.error for _, _, _, e in then):
+                        continue  # not to be had yet: today's stays, and the next build tries again
+                tw, te = lead_widget(then)
+                tref = (tw.item_id(te.data) if tw is not None and te is not None and te.data is not None else "") or ""
+                vkey = _key(dash, tref or ref or str(k), then, c2, levels, side)
                 try:
-                    await _frame(dash, items, c2, levels, vkey, side)
+                    await _frame(dash, then, c2, levels, vkey, side)
                     variants.append([k, int(t.timestamp()), vkey])
+                    if tref and tref != ref:
+                        ahead_ids[vkey] = tref
                 except Exception:
                     log.exception("rendering %s item %d for %s failed", did, k, t)
             progress["done"] += 1
@@ -253,7 +263,7 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
         dashboards.append({"n": n, "id": did, "name": dash.get("name", did), "keys": keys, "ids": ids,
                            "current": min(current, max(0, len(keys) - 1)), "side": list(side),
                            "rotates": lead.rotates if lead is not None else None,
-                           "refresh": dash.get("refresh") or "", "variants": variants, "done": done, "sig": sig,
+                           "refresh": dash.get("refresh") or "", "variants": variants, "ahead_ids": ahead_ids, "done": done, "sig": sig,
                            "layout": layout, "drawn": 0 if lead_e is not None and lead_e.data is None else time.time()})
     manifest = {"built": time.time(), "dashboards": dashboards}
     st = state("sync")

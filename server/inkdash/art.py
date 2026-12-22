@@ -389,25 +389,36 @@ def _plain(v: str) -> str:
     return re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", lambda m: m.group(2) or m.group(1), v).strip()
 
 
+def csv_text(data: bytes) -> str:
+    """UTF-8, or the Windows encoding that Excel saves a plain CSV in."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")
+
+
 def parse_csv(text: str) -> list[dict]:
-    """Rows of {title, artist, year, place, image} from a CSV with a header row; other
-    columns are ignored."""
+    """Rows of {title, artist, year, place, image} from a CSV with a header row, separated by
+    commas, semicolons or tabs; other columns and empty rows are ignored."""
     import csv
     import io
 
-    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+    text = text.lstrip("\ufeff\r\n ")
+    first = text.split("\n", 1)[0]
+    rows = list(csv.reader(io.StringIO(text), delimiter=max(",;\t", key=first.count)))
     if not rows:
-        return []
+        raise ValueError("that CSV is empty")
     head = [h.strip().lower() for h in rows[0]]
     col = {k: next((head.index(n) for n in names if n in head), None) for k, names in CSV_FIELDS.items()}
     if col["image"] is None:
-        raise ValueError("the CSV needs a column with each picture's link (image, url or link)")
+        raise ValueError("the first row must name the columns, one of them `image` with each picture's link; found: "
+                         + (", ".join(h for h in head if h)[:200] or "nothing"))
     out = []
     for r in rows[1:]:
         get = lambda k: _plain(r[col[k]]) if col[k] is not None and col[k] < len(r) else ""
-        if not get("image"):
-            continue
-        out.append({k: get(k) for k in CSV_FIELDS})
+        row = {k: get(k) for k in CSV_FIELDS}
+        if any(row.values()):
+            out.append(row)
     return out
 
 

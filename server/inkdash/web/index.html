@@ -126,7 +126,7 @@
         <div class="add-art">
           <label class="upload-btn"><input type="file" id="art-upload" accept="image/*" multiple hidden><span class="primary-like">Upload pictures</span></label>
           <div class="inline grow"><input type="url" id="art-link" placeholder="…or paste a link to a picture"><button id="art-link-go" style="flex:0">Add</button></div>
-          <label class="upload-btn"><input type="file" id="art-csv" accept=".csv,text/csv" hidden><span class="btn">Import a CSV</span></label>
+          <button id="art-csv-open">Import a CSV</button>
         </div>
         <div class="row" style="margin-top:10px">
           <input type="search" id="art-q" placeholder="Search title or artist" style="max-width:260px">
@@ -281,6 +281,22 @@
   <div class="row"><h2 class="grow" id="aw-title">Albums</h2><button id="aw-close">Cancel</button><button class="primary" id="aw-ok">Use these albums</button></div>
   <p class="help">Tick the albums this list plays. Photos added to them later join the list by themselves.</p>
   <div class="cards album-cards" id="aw-cards"></div>
+</div></div>
+
+<!-- ============================================== artworks from a CSV -->
+<div id="csv-win" class="modal"><div class="dialog small-dlg">
+  <div class="row"><h2 class="grow">Import a CSV</h2><button id="csv-close">Cancel</button>
+    <label class="upload-btn"><input type="file" id="art-csv" accept=".csv,text/csv" hidden><span class="primary-like">Choose a file</span></label></div>
+  <p class="help">One row per artwork. The first row names the columns:</p>
+  <table>
+    <tr><th>image</th><td>A direct link to the picture (JPEG, PNG, WebP…), not to a web page. Needed.</td></tr>
+    <tr><th>title</th><td>also <code>name</code> or <code>file name</code></td></tr>
+    <tr><th>artist</th><td>also <code>painter</code> or <code>author</code></td></tr>
+    <tr><th>year</th><td>also <code>date</code></td></tr>
+    <tr><th>location</th><td>also <code>museum</code> or <code>place</code></td></tr>
+  </table>
+  <p class="help">Other columns are ignored. Artworks you already have (same title and artist) are skipped.</p>
+  <p><a href="#" id="csv-example">Download an example</a></p>
 </div></div>
 
 <!-- ============================================== artwork editor -->

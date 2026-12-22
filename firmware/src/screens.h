@@ -10,6 +10,8 @@
 
 #include <vector>
 
+#include "state.h"
+
 namespace screens {
 
 struct Rect {
@@ -147,11 +149,6 @@ inline void progress(Adafruit_GFX& g, const Progress& p, uint8_t pct) {
 }
 
 // ---- the schedule -------------------------------------------------------------------
-struct Part {
-  uint32_t a, z;                 // epoch seconds
-  String day, span, name, what;  // "Tuesday 22 December", "06:00-09:00", rotation, its dashboards
-};
-
 static constexpr int16_t TIME_W = 150;
 
 // Draws the parts from `first` on, as many as fit; returns the index of the first one that
@@ -176,7 +173,7 @@ inline size_t schedulePage(Adafruit_GFX& g, const Rect& r, const std::vector<Par
       if (draw) {
         g.setTextColor(1);
         g.setFont(&FreeSansBold9pt7b);
-        put(g, p.day, x, y + 20);
+        put(g, fit(g, p.day, r.right - 28 - x), x, y + 20);
       }
       y += 30;
       day = p.day;
@@ -187,7 +184,7 @@ inline size_t schedulePage(Adafruit_GFX& g, const Rect& r, const std::vector<Par
       g.setTextColor(cur ? 0 : 1);
       g.setFont(&FreeSans9pt7b);
       int16_t ty = y + 22;
-      put(g, cur && narrow ? p.span + "  now" : p.span, x + 12, ty);
+      put(g, fit(g, cur && narrow ? p.span + "  now" : p.span, narrow ? room : TIME_W - 8), x + 12, ty);
       if (narrow) ty += 22;
       else if (cur) put(g, "now", x + 12, ty + 21);
       g.setFont(&FreeSansBold9pt7b);

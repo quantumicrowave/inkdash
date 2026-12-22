@@ -79,7 +79,7 @@ async function loadDevice() {
     ["Next sync", S.status.next_sync ? fmtDayTime(new Date(S.status.next_sync * 1000)) : "–"],
     ["Battery", t.battery !== undefined ? `${t.battery}%` + (t.mv ? ` · ${t.mv} mV` : "") + batteryLeft(t.battery_history || []) : "–"],
     ["Wakes", t.wake_check ? { html: `<span class="${t.wake_check.missed || (t.wake_check.restarts || []).length ? "bad-text" : ""}">${esc(wakeText(t.wake_check))}</span>` } : "checked after its next sync"],
-    ["SD card", t.sd_total_mb ? `inkdash uses ${mb(t.sd_used_mb * 1e6)} of ${mb(t.sd_total_mb * 1e6)}` : "–"],
+    ["SD card", t.sd_problem ? { html: `<span class="bad-text">${t.sd_problem === "full" ? "full" : "can't be written to"}: some screens couldn't be saved. Make room on it, or format it in the X4's menu.</span>` } : t.sd_total_mb ? `inkdash uses ${mb(t.sd_used_mb * 1e6)} of ${mb(t.sd_total_mb * 1e6)}` : "–"],
     ["WiFi", t.rssi ? `${t.rssi} dBm` : "–"], ["Firmware", t.fw], ["IP", t.ip]];
   $("#telemetry").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v && v.html ? v.html : esc(v ?? "–")}</td></tr>`).join("");
   drawBattery(t.battery_history || []);
@@ -303,7 +303,8 @@ $("#fw-check").onclick = async () => {
   $("#fw-latest").textContent = "Checking…";
   const r = await json("/api/firmware/latest");
   if (r.error) { $("#fw-latest").innerHTML = `<div class="msg bad">${esc(r.error)}</div>`; $("#fw-fetch").disabled = true; return; }
-  $("#fw-latest").innerHTML = `Latest release: <b>${esc(r.version)}</b> (${esc((r.published || "").slice(0, 10))})` + (r.newer ? "" : " · already offered");
+  $("#fw-latest").innerHTML = `Latest release: <b>${esc(r.version)}</b> (${esc((r.published || "").slice(0, 10))})` + (r.newer ? "" : " · already offered")
+    + (r.held ? `<div class="help">${esc(r.held)} is out too. Update the server first, then it can be offered.</div>` : "");
   $("#fw-fetch").disabled = !r.newer;
 };
 $("#fw-fetch").onclick = async () => {

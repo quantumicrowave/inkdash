@@ -1,4 +1,4 @@
-# On every push to main: ghcr.io/<owner>/inkdash:latest, a firmware.bin artifact, and a
+# On every push to main, once the tests pass: ghcr.io/<owner>/inkdash:latest and :<version>, a firmware.bin artifact, and a
 # firmware-v* release when FW_VERSION is new.
 name: build
 on:
@@ -9,7 +9,19 @@ permissions:
   contents: write   # firmware releases
   packages: write
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    env: {TZ: Europe/Madrid}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r server/requirements.txt
+      - run: g++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined -Ifirmware/tests/host firmware/tests/test_plan.cpp -o /tmp/test_plan && /tmp/test_plan
+      - run: python server/tests/test_core.py
+      - run: python server/tests/test_x4_plan.py
   image:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,18 +32,26 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: owner
-        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      # `latest`, and once per version a tag that stays, to go back to
+      - id: tags
+        run: |
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/inkdash"
+          V=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' server/inkdash/__init__.py)
+          test -n "$V"
+          { echo "tags<<END"; echo "$IMG:latest"
+            docker manifest inspect "$IMG:$V" >/dev/null 2>&1 || echo "$IMG:$V"
+            echo END; } | tee -a "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: server
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ steps.owner.outputs.name }}/inkdash:latest
+          tags: ${{ steps.tags.outputs.tags }}
           # the package page reads a multi-platform image's description from its index
           annotations: |
             index:org.opencontainers.image.description=E-paper dashboards for the Xteink X4: Readwise highlights and reading, weather, art and Immich photos, drawn by a small self-hosted server.
   firmware:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

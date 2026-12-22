@@ -113,14 +113,26 @@ $("#art-link-go").onclick = async () => {
   catch (e) { tell("Couldn't download that picture", e.message); }
   b.disabled = false; b.textContent = "Add";
 };
+$("#art-csv-open").onclick = () => $("#csv-win").classList.add("open");
+$("#csv-close").onclick = () => $("#csv-win").classList.remove("open");
+$("#csv-example").onclick = e => {
+  e.preventDefault();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["title,artist,year,location,image\n"
+    + '"Impression, Sunrise",Claude Monet,1872,"Musée Marmottan Monet, Paris",https://example.org/sunrise.jpg\n'
+    + "Wheat Field with Cypresses,Vincent van Gogh,1889,The Met,https://example.org/cypresses.jpg\n"], { type: "text/csv" }));
+  a.download = "inkdash-art-example.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 $("#art-csv").onchange = async () => {
   const f = $("#art-csv").files[0]; $("#art-csv").value = ""; if (!f) return;
+  $("#csv-win").classList.remove("open");
   const fd = new FormData(); fd.append("file", f);
   toast("Downloading the pictures…");
   try {
     const r = await json(`/api/art/import?collection=${encodeURIComponent(S.artCol || "")}`, { method: "POST", body: fd });
     await loadArtLib(); renderArt();
     tell(`${r.added} artwork${r.added === 1 ? "" : "s"} added`, (r.skipped ? `${r.skipped} already in your art. ` : "")
+      + (r.no_link ? `${r.no_link} without a picture link. ` : "")
       + (r.failed.length ? `Couldn't download: ` + r.failed.map(x => `${x.title} (${x.error})`).join("; ") : ""));
   } catch (e) { tell("Couldn't import that CSV", e.message); }
 };

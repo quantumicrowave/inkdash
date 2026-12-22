@@ -164,11 +164,12 @@ async function loadStatus() {
   // green: synced and on schedule; amber: a sync is overdue; red: the battery ran out
   const overdue = d.last_seen && d.next_wake && Date.now() / 1000 > d.next_wake + 1800;
   const wc = d.wake_check || {}, trouble = wc.missed > 0 || (wc.restarts || []).length > 0;
-  $("#chip-device").className = "chip " + (d.battery_empty ? "bad" : overdue || trouble ? "warn" : d.last_seen ? "good" : "");
+  $("#chip-device").className = "chip " + (d.battery_empty ? "bad" : overdue || trouble || d.sd_problem ? "warn" : d.last_seen ? "good" : "");
   $("#chip-device").innerHTML = d.battery_empty ? `X4: battery empty since ${ago(d.battery_empty)}, charge it`
     : "X4: " + (d.last_seen ? `synced ${ago(d.last_seen)}${next}<span class="wide-only"> · fw ${esc(d.fw || "")}</span>` + (d.battery !== undefined ? ` · ${d.battery}%` : "") : "never seen");
   $("#chip-device").title = trouble ? wakeText(wc) : "Changes you make here reach the X4 at its next sync, or at once with Sync now in its menu.";
   if (trouble && !d.battery_empty) $("#chip-device").innerHTML += ` · <b>${wc.missed ? `missed ${wc.missed} wake${wc.missed === 1 ? "" : "s"}` : "restarted"}</b>`;
+  if (d.sd_problem) $("#chip-device").innerHTML += ` · <b>SD card ${d.sd_problem === "full" ? "full" : "error"}</b>`;
   const ns = s.now_showing || {}, sh = $("#chip-showing");
   sh.hidden = !ns.dashboard;
   if (ns.dashboard) sh.innerHTML = `showing ${esc(dashName(ns.dashboard))}<span class="wide-only">` + (ns.manual ? " (button)" : ns.planned ? " (the day)" : "") + "</span>";
@@ -194,6 +195,7 @@ function renderScreens(d) {
   const ahead = per?.ahead ? ` · ${per.ahead} drawn ahead` : "";
   const why = !per?.ahead ? "" : (d.widgets || []).includes("weather")
     ? `<div class="help">Drawn ahead: the forecast every two hours until after the next sync, swapped in by the X4 without WiFi.</div>`
+    : (d.widgets || []).includes("on_this_day") ? `<div class="help">Drawn ahead: tomorrow's photos, swapped in by the X4 at midnight without WiFi.</div>`
     : `<div class="help">Drawn ahead: these screens for after midnight, swapped in by the X4 without WiFi.</div>`;
   $("#pane-screens").innerHTML = `<span class="screens">${n} screen${n === 1 ? "" : "s"}${ahead}${per ? ` · ${mb(per.bytes)} on the X4` : " · not on the X4 yet"}</span>${why}`;
 }

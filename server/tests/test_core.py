@@ -330,6 +330,23 @@ with TestClient(A.app) as c:
     wc = c.get("/api/status").json()["device"]["wake_check"]
     check(wc["planned"] == 1 and wc["missed"] == 0, f"wakes older than the log aren't missed: {wc}")
 
+    # the X4 says its card is full; the next sync without trouble clears it
+    dev["sent"] = {"at": time.time()}
+    dev.save()
+    c.post("/api/device/log", content=f"{int(time.time())} SD card full: 12 frames couldn't be saved\n", headers=H)
+    check(c.get("/api/status").json()["device"]["sd_problem"] == "full", "a full SD card is noticed")
+    dev["sent"] = {"at": time.time() + 600}
+    c.post("/api/device/log", content=f"{int(time.time())} SD card full: 12 frames couldn't be saved\n", headers=H)
+    check(not c.get("/api/status").json()["device"]["sd_problem"], "and forgotten once it isn't")
+    dev["sent"] = {"at": time.time()}
+
+    # firmware newer than the server waits for it
+    class Rel:
+        async def json(self, *a, **k):
+            return [{"tag_name": f"firmware-v{v}", "assets": [{"name": "x.bin", "browser_download_url": v}]} for v in ("99.0.0", A.VERSION, "1.2.0")]
+    rel = _aio.run(A.firmware.latest_release(A.cfg, Rel()))
+    check(rel["version"] == A.VERSION and rel["held"] == "99.0.0", f"no firmware ahead of the server: {rel}")
+
     # ---- photos: lists of Immich albums (canned Immich 3 API)
     A.cfg.save_secrets({"immich_url": "http://immich:2283", "immich_key": "k"})
     conn = c.get("/api/connections", params={"force": 1}).json()
@@ -471,6 +488,11 @@ with TestClient(A.app) as c:
           and r["ids"][0] in A.cfg.collections["mine"]["items"], f"labelled and in the collection: {a}")
     r = c.post("/api/art/import", files={"file": ("Paintings.csv", csv_text.encode(), "text/csv")}).json()
     check(r["skipped"] == 1 and r["added"] == 0, "already there: skipped")
+    xl = 'Título;Title;Artist;Url\r\nx;Las señoritas;Picasso;https://example.org/a.png\r\ny;Nada;Nadie;\r\n'.encode("cp1252")
+    r = c.post("/api/art/import", files={"file": ("e.csv", xl, "text/csv")}).json()
+    check(r["added"] == 1 and r["no_link"] == 1 and A.cfg.art["artworks"][r["ids"][0]]["title"] == "Las señoritas", f"Excel's CSV: {r}")
+    r = c.post("/api/art/import", files={"file": ("e.csv", b"a,b\n1,2\n", "text/csv")})
+    check(r.status_code == 400 and "a, b" in r.text, f"no image column: {r.text}")
     artlib.download = real_download
 
 print(f"core checks passed: {ok}")

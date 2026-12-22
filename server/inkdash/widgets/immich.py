@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import art as artlib
 from .. import photos
 from ..config import ON_THIS_DAY
-from ..plugins import Widget, register
+from ..plugins import Widget, midnights, register
 
 
 def the_list(ctx, lid: str) -> dict:
@@ -65,6 +65,13 @@ class OnThisDay(Immich):
     title = "On this day"
     description = "Photos taken today in earlier years, from the whole Immich library."
     options = {}
+    ahead_fetch = True  # tomorrow's photos are on the X4 before midnight
+
+    def stamp(self, ctx):
+        return ctx.now.date().isoformat()
+
+    def changes(self, start, end):
+        return midnights(start, end)
 
     def photo_list(self, ctx) -> dict:
         return (ctx.cfg.photo_lists or {}).get(ON_THIS_DAY) or {"source": ON_THIS_DAY}

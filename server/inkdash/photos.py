@@ -111,7 +111,7 @@ def taken(x: dict) -> str:
     return (x.get("exifInfo") or {}).get("dateTimeOriginal") or x.get("localDateTime") or x.get("fileCreatedAt") or ""
 
 
-_days: dict[str, tuple[float, list[dict]]] = {}  # on-this-day results, per day (a few hours)
+_days: dict[str, tuple[float, list[dict]]] = {}  # on-this-day results, per day (a few hours): today's, and tomorrow's to send ahead
 
 
 def forget() -> None:
@@ -156,7 +156,8 @@ async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
     if failed and not out:
         raise ValueError(failed[0])
     if not failed:
-        _days.clear()
+        for d in [d for d, (until, _) in _days.items() if until < time.time()]:
+            del _days[d]
         _days[today.isoformat()] = (time.time() + 6 * 3600, out)
     return out
 

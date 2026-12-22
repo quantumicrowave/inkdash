@@ -7,6 +7,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
+from . import VERSION
 from .config import FIRMWARE_DIR
 
 log = logging.getLogger("inkdash.firmware")
@@ -47,14 +48,16 @@ def _vtuple(v: str) -> tuple:
 
 
 async def latest_release(cfg, http) -> dict:
-    """Newest `firmware-v*` release of the configured repo (published by its GitHub Action)."""
+    """Newest `firmware-v*` release of the configured repo (published by its GitHub Action), up
+    to the server's own version: a newer firmware may expect what this server doesn't send.
+    `held` is the newest one when it has to wait for the server."""
     repo = cfg.device.get("firmware_repo") or "quantumicrowave/inkdash"
     try:
         rels = await http.json(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 20},
                                headers={"Accept": "application/vnd.github+json"}, ttl=600)
     except Exception as e:
         return {"error": f"GitHub: {e}", "repo": repo}
-    best = None
+    best, held = None, ""
     for r in rels or []:
         tag = r.get("tag_name", "")
         if not tag.startswith("firmware-v") or r.get("draft"):
@@ -63,11 +66,16 @@ async def latest_release(cfg, http) -> dict:
         if not asset:
             continue
         v = tag.removeprefix("firmware-v")
+        if _vtuple(v) > _vtuple(VERSION):
+            held = v if not held or _vtuple(v) > _vtuple(held) else held
+            continue
         if best is None or _vtuple(v) > _vtuple(best["version"]):
             best = {"version": v, "url": asset["browser_download_url"], "published": r.get("published_at"),
                     "notes": (r.get("body") or "")[:2000], "repo": repo}
     if not best:
-        return {"error": f"no firmware-v* release with a .bin in {repo}", "repo": repo}
+        return {"error": f"firmware {held} needs the server updated first" if held else
+                f"no firmware-v* release with a .bin in {repo}", "repo": repo, "held": held}
+    best["held"] = held
     cur = local_info()
     best["offered"] = cur["version"] if cur else None
     best["newer"] = cur is None or _vtuple(best["version"]) > _vtuple(cur["version"])

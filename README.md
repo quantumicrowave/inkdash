@@ -50,7 +50,7 @@ docker run -d --name inkdash --restart unless-stopped \
   -v /path/to/inkdash:/config ghcr.io/quantumicrowave/inkdash:latest
 ```
 
-or use [`deploy/docker-compose.yml`](deploy/docker-compose.yml). The image is built for amd64 and arm64.
+or use [`deploy/docker-compose.yml`](deploy/docker-compose.yml). The image is built for amd64 and arm64. `latest` is the newest version; every version also has its own tag, to go back to.
 
 | Port | For |
 |---|---|
@@ -90,7 +90,7 @@ Copy [`deploy/inkdash.subdomain.conf`](deploy/inkdash.subdomain.conf) to SWAG's 
 
 The first sync waits for the server to draw everything, then downloads it, which can take a few minutes with a lot of highlights or photos.
 
-From then on firmware updates arrive over WiFi: in the X4's menu under *Firmware*, or from the **Device** tab. With *Offer new releases automatically* ticked, the X4 installs them by itself at its next sync if the battery is at 30 % or more.
+From then on firmware updates arrive over WiFi: in the X4's menu under *Firmware*, or from the **Device** tab. With *Offer new releases automatically* ticked, the X4 installs them by itself at its next sync if the battery is at 30 % or more. Update the container first: the server only offers firmware up to its own version. A new firmware that crashes three times before its first good sync is dropped, and the X4 goes back to the one before.
 
 ## Using the X4
 
@@ -126,6 +126,25 @@ The left side previews the X4, including its buttons. The tabs on the right:
 
 The ☰ menu has the theme, the clock (12 or 24 hours), backup and restore, and the server's log. A backup holds your settings, dashboards, lists, art and hidden highlights, but not your keys.
 
+### Importing art from a CSV
+
+*Art → Import a CSV* adds many artworks at once. The first row names the columns, and each row after it is one artwork:
+
+```csv
+title,artist,year,location,image
+"Impression, Sunrise",Claude Monet,1872,"Musée Marmottan Monet, Paris",https://example.org/sunrise.jpg
+```
+
+| Column | Also accepted as | |
+|---|---|---|
+| `image` | `url`, `link`, `picture`, `img` | Required: a direct link to the picture, up to 40 MB |
+| `title` | `name`, `file name`, `filename`, `painting`, `artwork` | |
+| `artist` | `painter`, `author`, `creator` | |
+| `year` | `date` | |
+| `location` | `place`, `museum`, `where`, `collection` | |
+
+Columns can be in any order, and others are ignored. Commas, semicolons and tabs all work as separators, so files from Excel and Google Sheets do too. Obsidian's `[[links]]` and `![](image links)` are understood. The server downloads each picture once, adds it to the collection you have open, and tells you which ones failed. Artworks you already have, with the same title and artist, are skipped.
+
 ### Rotations and the day
 
 A **rotation** is a group of dashboards that take turns, each for as many minutes as you set. When one comes round it shows its next highlight, artwork or photo, unless you set it to *stay* where you left it.
@@ -138,7 +157,9 @@ Changes made anywhere in the web page reach the X4 at its next sync (06:00, 12:0
 
 ### If a sync fails
 
-The X4 tries again after 15 minutes, then 30, 60 and every two hours. Its plan reaches past the third sync ahead, so it carries on meanwhile. If Readwise or Immich can't be reached, their dashboards keep the screens they had for up to a day. The *Device* tab says when the X4 missed a wake or restarted on its own.
+The X4 tries again after 15 minutes, then 30, 60 and every two hours. If only some screens didn't download, it gets the rest half an hour later. Its plan reaches past the third sync ahead, so it carries on meanwhile. If Readwise or Immich can't be reached, their dashboards keep the screens they had for up to a day. If the SD card is full, the X4 deletes the screens it no longer needs; when that isn't enough, it keeps what it has and says so.
+
+The *Device* tab says when the X4 missed a wake or restarted on its own.
 
 ## Your own layouts
 
@@ -177,7 +198,7 @@ data/                  caches, drawn screens, and the last 20 versions of each f
 ## How it works
 
 - The server draws each screen as an image in the panel's four grays and packs it for the display. A screen's name is a fingerprint of its content, so a sync downloads only what is new.
-- Every item a side button can reach is on the card already, and so are the screens for later: the weather every two hours, and "today" turning into "yesterday" at midnight.
+- Every item a side button can reach is on the card already, and so are the screens for later: the weather every two hours, "today" turning into "yesterday" at midnight, and tomorrow's photos for *On this day*.
 - The X4 sleeps between changes and wakes by timer. Each wake is written to a log that goes to the server at the next sync, and the server compares it with the plan.
 - What leaves your network: requests to Readwise with your token, to Open-Meteo with the place you chose, to the sites your book covers and linked pictures are on, and to GitHub for new firmware. Nothing is changed in Immich; in Readwise, only the Daily Review is marked done.
 
@@ -194,13 +215,14 @@ pip install -r server/requirements.txt
 INKDASH_CONFIG=./config python -m inkdash.serve   # from server/
 
 python server/tests/test_core.py        # the server, against canned answers, no network
+python server/tests/test_x4_plan.py     # the server's plan, played by the X4's own code (needs g++)
 python server/tests/ui_test.py          # the web page, needs Playwright and Chromium
 python server/tests/render_samples.py   # draws every dashboard into server/samples
 
 cd firmware && ./scripts/get_sdk.sh && pio run -t upload
 ```
 
-A push to `main` builds the image, and a firmware release when the version is new. The [changelog](CHANGELOG.md) lists what changed.
+A push to `main` runs the tests, then builds the image and, when the version is new, a firmware release. The [changelog](CHANGELOG.md) lists what changed.
 
 ## License
 

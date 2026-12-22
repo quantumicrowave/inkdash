@@ -118,6 +118,12 @@ async def run(url: str, width: int) -> None:
         await pg.click('[data-tab="art"]')
         await pg.wait_for_timeout(3500)
         check(await pg.locator(".artitem").count() == 10, "the ten bundled artworks")
+        await pg.click("#art-csv-open")
+        async with pg.expect_download() as dl:
+            await pg.click("#csv-example")
+        text = Path(await (await dl.value).path()).read_text()
+        check(text.startswith("title,artist,year,location,image"), "a CSV example to download")
+        await pg.click("#csv-close")
         renders = []
         pg.on("request", lambda r: renders.append(r.url) if "art/render" in r.url else None)
         await pg.click("#art-select")

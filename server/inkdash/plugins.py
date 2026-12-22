@@ -31,6 +31,8 @@ class Widget:
       rotates      how the day moves its items on: "continuous" (each turn shows the
                    next item, carrying on from day to day), "daily" (from the first item each
                    day) or None (always its own current item, e.g. today's weather)
+      ahead_fetch  frames drawn ahead need other data, not only another stamp (tomorrow's photos):
+                   fetch() is asked again with that time in ctx.now
     """
 
     name: str = ""
@@ -42,6 +44,7 @@ class Widget:
     side: tuple[str, str] | tuple = ()
     side_help: str = ""
     rotates: str | None = None
+    ahead_fetch: bool = False
 
     def __init__(self, opts: dict[str, Any] | None = None):
         self.opts = {k: v.get("default") for k, v in self.options.items()}

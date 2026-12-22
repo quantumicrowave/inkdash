@@ -2,6 +2,25 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.15.0] - 2026-12-22
+
+Server and X4 firmware 1.15.0. Update the server first.
+
+- X4: the schedule showed codes (*18%3A00*) when the firmware was updated before the server. The server now only offers firmware up to its own version, the X4 syncs on the first start of any new firmware, and it never shows a schedule it can't read.
+- X4: a full SD card is dealt with. Screens that are no longer needed are deleted first, to make room; if that isn't enough, the X4 stops downloading, keeps what it has, and says so on its screen and on the Device tab. The lists on the card are only replaced once the new ones are completely written, also when the connection drops halfway.
+- X4: finishing the Daily Review shows the WiFi icon while the server is told, then the eye again, and WiFi goes off.
+- X4: asleep, the X4 no longer stays on *Review complete*: the next dashboard of the day takes over at once. The front button still brings it back.
+- *Review complete* is just the tick, the title and the date, centred.
+- X4: a new firmware that crashes three times before its first good sync is dropped: the X4 goes back to the one before by itself, and doesn't install that version again unless you ask for it.
+- X4: when only some screens download, the rest are fetched half an hour later instead of at the next sync time.
+- On this day has tomorrow's photos ready on the X4 and changes at midnight, not at the morning's first sync. Hiding one after midnight hides that photo.
+- The server image has a tag for each version besides `latest`, to go back to.
+- The X4's decisions (what to show, when to wake) are tested on a computer, on their own and with the server's real plan, and nothing is published unless the tests pass.
+- X4: the storage reading next to *Format SD card* is gone.
+- Web page: messages and *Undo* appear at the top of the window.
+- *Import a CSV* on the Art tab says what the file should look like, with an example to download, before asking for it.
+- CSV files separated by semicolons or tabs, or saved by Excel in the Windows encoding, are read too. Rows without a picture link are counted in the result, and a file without the right columns says which ones it found.
+
 ## [1.14.0] - 2026-12-22
 
 Server and X4 firmware 1.14.0. Update both: the X4's schedule and its Daily Review report need the new server.

@@ -358,16 +358,13 @@ class ReadwiseHighlight(Widget):
     def draw_done(self, c, data, ctx):
         """After the last Daily Review highlight: a quiet, finished page."""
         n = int(data.get("count") or 0)
-        cx, cy = c.w / 2, c.h / 2
         r = min(c.w, c.h) * 0.13
+        cx, cy = c.w / 2, c.h / 2 + r * 1.15  # tick, title and date centred together
         c.draw.ellipse((cx - r, cy - r * 1.9 - r, cx + r, cy - r * 1.9 + r), outline=0, width=3)
         c.icon("check", (cx, cy - r * 1.9), size=r * 1.25, anchor="mm")
         c.text((cx, cy - r * 0.35), "Review complete", size=min(46, c.w * 0.075), family="serif", anchor="mm")
         line = f"{n} highlight{'s' if n != 1 else ''} · {ctx.now.strftime('%A %-d %B')}"
         c.text((cx, cy + r * 0.45), line, size=16, anchor="mm", fill=85 if c.gray4 else 0)
-        c.hline(cy + r * 0.95, cx - 40, cx + 40)
-        c.text((cx, cy + r * 1.45), "Marked as done in Readwise.", size=15, anchor="mm",
-               fill=85 if c.gray4 else 0)
 
 
 @register

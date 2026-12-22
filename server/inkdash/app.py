@@ -23,6 +23,7 @@ import yaml
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
+from . import VERSION
 from . import art as artlib
 from . import firmware, photos, plugins, render, schedule, sources, sync
 from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, ON_THIS_DAY, Config, ConfigError,
@@ -30,7 +31,6 @@ from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, ON_THIS_DAY, Con
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.14.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -245,7 +245,8 @@ def _hide_from_device(keys: list[str], manifest: dict) -> int:
     photo_lists = None
     for d in manifest.get("dashboards") or []:
         lid = _photo_list_of(d["id"]) if d else None
-        for key, item_id in zip((d or {}).get("keys") or [], (d or {}).get("ids") or []):
+        shown = [*zip((d or {}).get("keys") or [], (d or {}).get("ids") or []), *((d or {}).get("ahead_ids") or {}).items()]
+        for key, item_id in shown:
             if key not in keys or not item_id:
                 continue
             if lid:  # a photo: left out of its list
@@ -625,8 +626,24 @@ async def device_log_upload(request: Request):
     st = state("device_log")
     st["text"], st["at"] = body, time.time()
     st.save()
+    _check_card(body)
     _check_wakes(body)
     return PlainTextResponse("ok\n")
+
+
+def _check_card(text: str) -> None:
+    """Whether the X4 couldn't write to its SD card in the sync this log came with."""
+    dev = state("device")
+    since = (dev.get("sent") or {}).get("at", 0) - 120
+    dev["sd_problem"] = ""
+    for line in text.splitlines():
+        stamp, _, rest = line.partition(" ")
+        m = re.search(r"SD card (full|error)", rest)
+        if m and stamp.isdigit() and int(stamp) >= since:
+            dev["sd_problem"] = m.group(1)
+    dev.save()
+    if dev["sd_problem"]:
+        log.warning("the X4 couldn't save on its SD card (%s)", dev["sd_problem"])
 
 
 def _check_wakes(text: str) -> None:
@@ -773,7 +790,7 @@ async def device_update():
     """'Check for updates' on the X4: fetch the newest release from GitHub if it's newer
     than what is offered, then tell the X4 which version it can install."""
     rel = await firmware.latest_release(cfg, http)
-    msg = rel.get("error", "")
+    msg = rel.get("error") or (f"{rel['held']} needs the server updated" if rel.get("held") else "")
     if rel.get("url") and rel.get("newer"):
         try:
             firmware.store(await http.bytes(rel["url"], ttl=60))
@@ -1410,9 +1427,11 @@ async def art_import(file: UploadFile = File(...), collection: str = ""):
     """A CSV of artworks (title, artist, year, location, image link): each picture is downloaded
     once and labelled; ones already in the pool (same title and artist) are skipped."""
     try:
-        rows = artlib.parse_csv((await file.read()).decode("utf-8", "replace"))
+        rows = artlib.parse_csv(artlib.csv_text(await file.read()))
     except ValueError as e:
         raise HTTPException(400, str(e))
+    no_link = sum(not r["image"] for r in rows)
+    rows = [r for r in rows if r["image"]]
     have = {((a.get("title") or "").lower(), (a.get("artist") or "").lower()) for a in (cfg.art.get("artworks") or {}).values()}
     todo = [r for r in rows if (r["title"].lower(), r["artist"].lower()) not in have or not r["title"]]
     skipped = len(rows) - len(todo)
@@ -1440,7 +1459,7 @@ async def art_import(file: UploadFile = File(...), collection: str = ""):
     if added:
         cfg.save_art(art)
         sync.mark_dirty()
-    return {"ok": True, "added": len(added), "skipped": skipped, "failed": failed, "ids": added}
+    return {"ok": True, "added": len(added), "skipped": skipped, "no_link": no_link, "failed": failed, "ids": added}
 
 
 @app.post("/api/art/fetch")

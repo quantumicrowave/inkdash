@@ -154,7 +154,7 @@ async def fake_json(self, url, params=None, headers=None, ttl=0, method="GET", b
             {"id": f"00000000-0000-0000-0000-00000000000{i}", "type": "IMAGE",
              "exifInfo": {"city": "Lisbon", "country": "Portugal", "dateTimeOriginal": f"2024-05-0{i + 1}T10:00:00Z"}}
             for i in range(3)] if body.get("albumIds") == ["album-1"] else
-            [{"id": "00000000-0000-0000-0000-0000000000aa", "type": "IMAGE",
+            [{"id": f"00000000-0000-0000-0000-0000000{body['takenAfter'][8:10]}0aa", "type": "IMAGE",
               "exifInfo": {"city": "Porto", "country": "Portugal", "dateTimeOriginal": body["takenAfter"][:10] + "T12:00:00Z"}}]
             if body.get("takenAfter", "").startswith("2019-") else []}}
     if "immich:2283/api/server/ping" in url:
