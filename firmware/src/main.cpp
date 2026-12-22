@@ -1029,9 +1029,8 @@ static bool dropSome() {
 static SyncResult syncNow(bool progress) {
   if (serverUrl.isEmpty() || WiFi.status() != WL_CONNECTED) return SyncResult::NoServer;
   SdMan.mkdir((String(SD_ROOT) + "/f").c_str());
-  // The client must outlive http: HTTPClient keeps a pointer to it for a kept-alive
-  // connection and stops it when it is destroyed. Deleting the client first (as up to
-  // 1.13.0) made that a use-after-free: the crash at the end of every sync.
+  // The client must outlive http, so it is declared first: HTTPClient keeps a pointer to it
+  // for a kept-alive connection and stops it when it is destroyed.
   std::unique_ptr<WiFiClient> client(makeClient());
   HTTPClient http;
   http.setReuse(true);  // one connection for the manifest and all frames
@@ -1701,9 +1700,7 @@ static String kvGet(const String& body, const char* key) {
 static String deviceApi(const char* method, const String& path, int& code) {
   code = -1;
   if (serverUrl.isEmpty() || WiFi.status() != WL_CONNECTED) return String();
-  // The client must outlive http: HTTPClient keeps a pointer to it for a kept-alive
-  // connection and stops it when it is destroyed. Deleting the client first (as up to
-  // 1.13.0) made that a use-after-free: the crash at the end of every sync.
+  // outlives http, see syncNow
   std::unique_ptr<WiFiClient> client(makeClient());
   HTTPClient http;
   String body;
@@ -2408,9 +2405,7 @@ static void session(bool wokeByPower) {
 // doesn't come up quickly; it's not worth the last of the battery.
 static void sayGoodbye(uint16_t bat) {
   if (serverUrl.isEmpty() || !hasStoredWifi() || !wifiConnect(true)) return;
-  // The client must outlive http: HTTPClient keeps a pointer to it for a kept-alive
-  // connection and stops it when it is destroyed. Deleting the client first (as up to
-  // 1.13.0) made that a use-after-free: the crash at the end of every sync.
+  // outlives http, see syncNow
   std::unique_ptr<WiFiClient> client(makeClient());
   HTTPClient http;
   http.setTimeout(8000);

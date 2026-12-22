@@ -1,3 +1,4 @@
 firmware/.pio/
 firmware/freeink-sdk/
 __pycache__/
+server/samples/
