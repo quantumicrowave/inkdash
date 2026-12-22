@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Save as /boot/config/plugins/dockerMan/templates-user/my-inkdash.xml,
      then Docker > Add Container > Template: inkdash.
-     The image is published by this repo's GitHub Action. Tokens go in the web UI (Secrets tab). -->
+     The image is published by this repo's GitHub Action. Keys go in the web UI (Connections tab). -->
 <Container version="2">
   <Name>inkdash</Name>
   <Repository>ghcr.io/quantumicrowave/inkdash:latest</Repository>
@@ -10,8 +10,8 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/quantumicrowave/inkdash/issues</Support>
   <Project>https://github.com/quantumicrowave/inkdash</Project>
-  <Overview>Server-rendered e-paper dashboards for the Xteink X4: Readwise highlights and reading, weather and art. Dashboards, the day timeline and device settings are edited in the web UI.</Overview>
-  <Category>Tools: HomeAutomation:</Category>
+  <Overview>E-paper dashboards for the Xteink X4: Readwise highlights and reading, weather, art and Immich photos, drawn by a small self-hosted server. Dashboards, the day and the X4's settings are edited in the web UI. Made with AI (vibe coded); use at your own risk.</Overview>
+  <Category>Productivity: Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/quantumicrowave/inkdash/main/docs/icon.png</Icon>
   <Config Name="X4 port (LAN)" Target="8081" Default="8081" Mode="tcp" Type="Port" Display="always" Required="false" Description="Only the X4's endpoints (token protected), never the web UI. Point the X4 at http://[server IP]:8081 for faster, plain-HTTP fetches.">8081</Config>

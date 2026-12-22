@@ -352,7 +352,7 @@ async function loadHighlights() {
   const grid = $("#hl-grid"), want = S.list;
   grid.innerHTML = `<p class="muted">Loading…</p>`;
   let r;
-  try { r = await json(`/api/highlights?rules=${encodeURIComponent(JSON.stringify(l))}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  try { r = await send("POST", "/api/highlights", l); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
   if (S.list !== want) return;
   S.hlR = r; renderHighlights();
 }
@@ -397,6 +397,7 @@ $("#restore-file").onchange = async () => {
 };
 
 // ------------------------------------------------------------------ photos: lists of Immich albums
+const DAY = "on-this-day";
 async function openPhotos() {
   $("#pl-grid").innerHTML = `<p class="muted">Loading…</p>`;
   const r = await json("/api/photos");
@@ -407,13 +408,14 @@ async function openPhotos() {
     $("#pl-grid").innerHTML = ""; $("#pl-count").textContent = ""; $("#pl-save").hidden = $("#pl-delete").hidden = true; return;
   }
   $("#pl-save").hidden = false;
-  if (!S.plist || !r.lists[S.plist]) S.plist = Object.keys(r.lists)[0] || null;
   renderPhotoLists();
 }
 function renderPhotoLists() {
   const lists = S.photos.lists, albums = S.photos.albums || [];
-  $("#pl-chips").innerHTML = Object.entries(lists).map(([id, l]) => `<button class="chip-btn ${id === S.plist ? "on" : ""}" data-pl="${esc(id)}">${esc(l.name || id)}</button>`).join("")
-    + `<button class="chip-btn add" id="pl-new">+ New list</button>`;
+  // the album lists you make, then On this day, which is always there
+  const chip = ([id, l]) => `<button class="chip-btn ${id === S.plist ? "on" : ""}" data-pl="${esc(id)}">${esc(l.name || id)}</button>`;
+  $("#pl-chips").innerHTML = Object.entries(lists).filter(([id]) => id !== DAY).map(chip).join("")
+    + `<button class="chip-btn add" id="pl-new">+ New list</button><span class="sep"></span>` + chip([DAY, lists[DAY]]);
   $$("[data-pl]").forEach(b => b.onclick = () => { S.plist = b.dataset.pl; renderPhotoLists(); });
   $("#pl-new").onclick = async () => {
     const name = await askText("New photo list", ""); if (!name) return;
@@ -421,34 +423,29 @@ function renderPhotoLists() {
     while (lists[id]) id += "-2";
     lists[id] = { name, albums: [], order: "shuffle", defaults: { fit: "contain", caption: "auto", dither: "floyd" } }; S.plist = id; renderPhotoLists(); plChanged();
   };
-  const l = S.plist ? lists[S.plist] : null;
-  $("#pl-delete").hidden = !l;
-  if (!l) { $("#pl-form").innerHTML = `<p class="muted">Make a list from one or more Immich albums; a Photos dashboard plays it.</p>`; $("#pl-grid").innerHTML = ""; $("#pl-count").textContent = ""; return; }
+  if (!lists[S.plist]) S.plist = Object.keys(lists)[0];
+  const l = lists[S.plist], day = S.plist === DAY;
+  $("#pl-delete").hidden = day; $("#pl-save").textContent = day ? "Save" : "Save list";
   const df = l.defaults = l.defaults || {};
-  if (l.fit) { df.fit = df.fit || l.fit; delete l.fit; }
-  if ("caption" in l) { if (l.caption === false) df.caption = "none"; delete l.caption; }
   const sel = (k, opts, v) => `<select data-d="${k}">${opts.map(([o, n]) => `<option value="${o}" ${o === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
-  $("#pl-form").innerHTML = `
+  $("#pl-form").innerHTML = (day ? `<p class="help">Photos taken today in earlier years, from your whole library. A day without any shows the days around it.</p>` : `
     <div class="grid2">
       <div class="field"><label class="f">Name</label><input type="text" data-p="name" value="${esc(l.name || "")}"></div>
       <div class="field"><label class="f">Order</label><select data-p="order">${[["shuffle", "Shuffled"], ["newest", "Newest first"], ["oldest", "Oldest first"]].map(([v, n]) => `<option value="${v}" ${l.order === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
     </div>
-    <div class="field"><label class="f">Plays</label><select data-p="source">
-      <option value="albums" ${l.source !== "on-this-day" ? "selected" : ""}>Photos from albums</option>
-      <option value="on-this-day" ${l.source === "on-this-day" ? "selected" : ""}>On this day: photos taken today in earlier years, from the whole library</option></select></div>
-    <div class="field" ${l.source === "on-this-day" ? "hidden" : ""}><label class="f">Albums</label><div class="row" style="flex-wrap:wrap">${(l.albums || []).map(id => {
+    <div class="field"><label class="f">Albums</label><div class="row" style="flex-wrap:wrap">${(l.albums || []).map(id => {
         const a = albums.find(x => x.id === id);
         return `<span class="chip">${esc(a ? a.name : "an album no longer in Immich")}${a ? ` <span class="muted">${a.count}</span>` : ""}</span>`; }).join("") || `<span class="muted">None yet.</span>`}
-      <button class="small" id="pl-albums">${(l.albums || []).length ? "Change albums…" : "Choose albums…"}</button></div></div>
+      <button class="small" id="pl-albums">${(l.albums || []).length ? "Change albums…" : "Choose albums…"}</button></div></div>`) + `
     <div class="field"><label class="f">Every photo, unless you change it</label><div class="grid4">
       <label class="sub">Fit${sel("fit", [["contain", "Whole photo"], ["cover", "Fill the screen"]], df.fit || "contain")}</label>
       <label class="sub">Label${sel("caption", [["auto", "Beside, or below"], ["side", "Beside"], ["below", "Below"], ["none", "None"]], df.caption || "auto")}</label>
       <label class="sub">Dithering${sel("dither", [["floyd", "Smooth"], ["atkinson", "Crisp"], ["ordered", "Print-like"], ["none", "Flat tones"]], df.dither || "floyd")}</label>
       <label class="sub">Colour filter${sel("filter", [["none", "None"], ["red", "Red"], ["orange", "Orange"], ["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"]], df.adjust?.filter || "none")}</label></div></div>`;
-  $$("#pl-form [data-p]").forEach(i => i.onchange = () => { const k = i.dataset.p; l[k] = i.value.trim(); if (k === "source") renderPhotoLists(); plChanged(); });
+  $$("#pl-form [data-p]").forEach(i => i.onchange = () => { const k = i.dataset.p; l[k] = i.value.trim(); plChanged(); });
   $$("#pl-form [data-d]").forEach(i => i.onchange = () => { const k = i.dataset.d;
     if (k === "filter") df.adjust = { ...(df.adjust || { autocontrast: true }), filter: i.value }; else df[k] = i.value; plChanged(); });
-  $("#pl-albums").onclick = () => openAlbums(l);
+  if (!day) $("#pl-albums").onclick = () => openAlbums(l);
   loadPhotos();
 }
 function plChanged() { $("#pl-msg").innerHTML = `<span class="chip">unsaved</span>`; clearTimeout(S.plt); S.plt = setTimeout(loadPhotos, 500); }
@@ -496,10 +493,10 @@ $("#aw-close").onclick = () => $("#albums-win").classList.remove("open");
 async function loadPhotos() {
   const l = S.photos?.lists?.[S.plist]; if (!l) return;
   const grid = $("#pl-grid"), want = S.plist;
-  if (l.source !== "on-this-day" && !(l.albums || []).length) { grid.innerHTML = `<p class="muted">Choose albums above.</p>`; $("#pl-count").textContent = ""; return; }
+  if (S.plist !== DAY && !(l.albums || []).length) { grid.innerHTML = `<p class="muted">Choose albums above.</p>`; $("#pl-count").textContent = ""; return; }
   grid.innerHTML = `<p class="muted">Loading…</p>`;
   let r;
-  try { r = await json(`/api/photos/assets?rules=${encodeURIComponent(JSON.stringify(l))}`); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  try { r = await send("POST", "/api/photos/assets", l); } catch (e) { grid.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
   if (S.plist !== want) return;
   const out = r.items.filter(x => x.hidden);
   if (S.plView === "out" && !out.length) S.plView = "play";
@@ -516,12 +513,13 @@ async function loadPhotos() {
     $("#pl-count").textContent = "Photos" + (pr.running ? ` · downloading to the server (${pr.done} of ${pr.total})` : "");
     if (!pr.running) { clearInterval(S.plPoll); S.plPoll = null; }
   }, 4000);
-  const rules = encodeURIComponent(JSON.stringify(l));
+  // each picture's address has the list's settings and that photo's own, not the whole list
+  const rules = id => encodeURIComponent(JSON.stringify({ albums: l.albums, source: l.source, defaults: l.defaults, photos: l.photos?.[id] ? { [id]: l.photos[id] } : {} }));
   grid.innerHTML = items.slice(0, 200).map(x => `<div class="card artitem ${x.hidden ? "hidden" : ""}" data-photo="${esc(x.id)}">
-      <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?rules=${rules}&scale=0.4" alt="">
+      <img loading="lazy" src="/api/photos/render/${esc(x.id)}.png?rules=${rules(x.id)}&scale=0.4" alt="">
       <div class="art-cap">${esc([x.label.title, x.label.date].filter(Boolean).join(" · ") || x.taken)}</div>
       <div class="art-tags">${x.changed ? '<span class="tag">edited</span>' : ""}${x.hidden ? '<span class="tag">hidden</span>' : ""}</div></div>`).join("")
-    + (items.length > 200 ? `<p class="muted">…and ${items.length - 200} more.</p>` : "") || `<p class="muted">No photos in these albums.</p>`;
+    + (items.length > 200 ? `<p class="muted">…and ${items.length - 200} more.</p>` : "") || `<p class="muted">${S.plist === DAY ? "No photos around this day in earlier years." : "No photos in these albums."}</p>`;
   $$("[data-photo]").forEach(el => el.onclick = async () => {
     if (!S.photos.lists[S.plist] || $("#pl-msg").textContent.includes("unsaved")) { toast("Save the list first", "bad"); return; }
     openPhotoEditor(el.dataset.photo);

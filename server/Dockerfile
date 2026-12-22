@@ -1,7 +1,9 @@
 FROM python:3.12-slim
 
 LABEL org.opencontainers.image.source="https://github.com/quantumicrowave/inkdash" \
-      org.opencontainers.image.description="inkdash: e-paper dashboards for the Xteink X4"
+      org.opencontainers.image.title="inkdash" \
+      org.opencontainers.image.licenses="Unlicense" \
+      org.opencontainers.image.description="E-paper dashboards for the Xteink X4: Readwise highlights and reading, weather, art and Immich photos, drawn by a small self-hosted server."
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

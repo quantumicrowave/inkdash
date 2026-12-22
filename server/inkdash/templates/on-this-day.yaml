@@ -1,0 +1,6 @@
+name: On this day
+description: "Photos taken today in earlier years, from your whole Immich library."
+grid: [1, 1]
+style: {full_bleed: true}
+widgets:
+  - type: on_this_day

@@ -9,7 +9,9 @@ const S = { status: null, settings: null, cur: null, saved: "", page: 0, timer: 
 const ACTIONS = [["previous", "◀ previous"], ["next", "▶ next"], ["hide", "discard"], ["review", "▶ next, then done"], ["random", "random"], ["", "nothing"]];
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("No answer from inkdash. It may be restarting, or your login expired: reload the page."); }
   if (!r.ok) {
     let msg = r.statusText || `the server answered ${r.status}${r.status >= 502 ? " (it, or the proxy in front of it, timed out)" : ""}`;
     try { const j = await r.json(); msg = j.error || j.detail || msg; } catch (e) {}
@@ -35,20 +37,19 @@ async function setSlots(mut) {
 }
 
 // ------------------------------------------------------------------ dialogs (in the page: browsers can block their own)
-function dialog({ title, body = "", ok = "OK", cancel = "Cancel", danger = false, input = null, choices = null, value = null }) {
+function dialog({ title, body = "", ok = "OK", cancel = "Cancel", danger = false, input = null }) {
   return new Promise(resolve => {
     $("#dlg-title").textContent = title;
     let html = body ? `<p class="muted">${esc(body)}</p>` : "";
     if (input !== null) html += `<input type="text" id="dlg-input" value="${esc(input)}">`;
-    if (choices) html += `<div class="vlist">${choices.map(([v, l]) => `<label class="choice"><input type="radio" name="dlg-c" value="${esc(v)}" ${v === value ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>`;
     $("#dlg-body").innerHTML = html;
     $("#dlg-ok").textContent = ok; $("#dlg-ok").className = danger ? "primary danger-fill" : "primary";
     $("#dlg-cancel").hidden = cancel === null; $("#dlg-cancel").textContent = cancel || "";
     const done = v => { $("#dlg").classList.remove("open"); document.removeEventListener("keydown", key); resolve(v); };
-    const val = () => input !== null ? $("#dlg-input").value : choices ? ($("input[name=dlg-c]:checked")?.value ?? null) : true;
-    const key = e => { if (e.key === "Escape") done(input !== null || choices ? null : false); if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") done(val()); };
+    const val = () => input !== null ? $("#dlg-input").value : true;
+    const key = e => { if (e.key === "Escape") done(input !== null ? null : false); if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") done(val()); };
     $("#dlg-ok").onclick = () => done(val());
-    $("#dlg-cancel").onclick = () => done(input !== null || choices ? null : false);
+    $("#dlg-cancel").onclick = () => done(input !== null ? null : false);
     document.addEventListener("keydown", key);
     $("#dlg").classList.add("open");
     setTimeout(() => ($("#dlg-input") || $("#dlg-ok")).focus(), 30);
@@ -56,7 +57,6 @@ function dialog({ title, body = "", ok = "OK", cancel = "Cancel", danger = false
 }
 const ask = (title, o = {}) => dialog({ title, ...o });
 const askText = (title, value) => dialog({ title, input: value, ok: "Save" });
-const choose = (title, body, choices, value, ok = "OK") => dialog({ title, body, choices, value, ok });
 const tell = (title, body) => dialog({ title, body, cancel: null });
 
 // ------------------------------------------------------------------ corner menu: refetch, theme, logs, about
@@ -158,7 +158,7 @@ async function loadStatus() {
   cc.textContent = errs.length ? `${errs.length} config error${errs.length > 1 ? "s" : ""}` : "config ok";
   cc.className = "chip " + (errs.length ? "bad" : "good"); cc.title = errs.join("\n");
   const d = s.device || {};
-  // 1.8+ syncs every few hours: say when it comes back, so "seen 2 h ago" doesn't look like a fault
+  // it syncs every few hours: say when it comes back, so "seen 2 h ago" doesn't look like a fault
   const next = d.next_wake && d.next_wake * 1000 > Date.now()
     ? ` · next<span class="wide-only"> sync</span> ${fmtTime(new Date(d.next_wake * 1000))}` : "";
   // green: synced and on schedule; amber: a sync is overdue; red: the battery ran out
@@ -171,7 +171,7 @@ async function loadStatus() {
   if (trouble && !d.battery_empty) $("#chip-device").innerHTML += ` · <b>${wc.missed ? `missed ${wc.missed} wake${wc.missed === 1 ? "" : "s"}` : "restarted"}</b>`;
   const ns = s.now_showing || {}, sh = $("#chip-showing");
   sh.hidden = !ns.dashboard;
-  if (ns.dashboard) sh.innerHTML = `showing ${esc(dashName(ns.dashboard))}<span class="wide-only">` + (ns.manual ? " (button)" : ns.timeline ? " (timeline)" : "") + "</span>";
+  if (ns.dashboard) sh.innerHTML = `showing ${esc(dashName(ns.dashboard))}<span class="wide-only">` + (ns.manual ? " (button)" : ns.planned ? " (the day)" : "") + "</span>";
   layoutX4();
 }
 

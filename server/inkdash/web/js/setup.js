@@ -140,7 +140,7 @@ function renderDay() {
   });
   $$("[data-cut]", bar).forEach(el => el.onpointerdown = e => dragCut(e, el, +el.dataset.cut));
   const ns = S.status.now_showing || {};
-  $("#day-now").textContent = ns.manual ? `now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.timeline ? `now: ${dashName(ns.dashboard)}` : "now: nothing planned";
+  $("#day-now").textContent = ns.manual ? `now: ${dashName(ns.dashboard)} (picked on the X4)` : ns.planned ? `now: ${dashName(ns.dashboard)}` : "now: nothing planned";
   renderPartEdit();
 }
 // drag a division between two parts; it can't pass its neighbours (snaps to 5 minutes)
@@ -280,7 +280,7 @@ document.addEventListener("change", e => { if (e.target.closest("#x4tab [data-au
 // Days left at the rate it has been draining since it was last charged (at least half a day of it).
 function batteryLeft(h) {
   let start = 0;
-  for (let j = 1; j < h.length; j++) if (h[j][1] >= h[j - 1][1] + 3) start = j;  // the last charge
+  for (let j = 1; j < h.length; j++) if (h[j][1] >= h[j - 1][1] + 15) start = j;  // the last charge (the X4 reads in steps of 10)
   const seg = h.slice(start);
   if (seg.length < 3) return "";
   const days = (seg[seg.length - 1][0] - seg[0][0]) / 86400, drop = seg[0][1] - seg[seg.length - 1][1];
@@ -291,8 +291,8 @@ function drawBattery(h) {
   if (h.length < 2) { $("#battery-graph").innerHTML = '<div class="help">Battery history appears after a few refreshes.</div>'; return; }
   const W = 420, H = 90, t0 = h[0][0], t1 = h[h.length - 1][0] || t0 + 1;
   const pts = h.map(([t, p]) => `${((t - t0) / (t1 - t0 || 1) * W).toFixed(1)},${(H - p / 100 * H).toFixed(1)}`).join(" ");
-  const days = (t1 - t0) / 86400, est = "";
-  $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg><div class="help">${days.toFixed(1)} days shown${est}</div>`;
+  const days = (t1 - t0) / 86400;
+  $("#battery-graph").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="border:1px solid var(--line);border-radius:6px"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg><div class="help">${days.toFixed(1)} days shown</div>`;
 }
 $("#new-token").onclick = async () => {
   if (!(await ask("Generate a new device token?", { body: "The X4 will need it: open its menu → WiFi setup.", ok: "Generate" }))) return;

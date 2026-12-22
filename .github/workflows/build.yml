@@ -1,4 +1,5 @@
-# Publishes ghcr.io/<you>/inkdash:latest and a firmware.bin artifact on every push to main.
+# On every push to main: ghcr.io/<owner>/inkdash:latest, a firmware.bin artifact, and a
+# firmware-v* release when FW_VERSION is new.
 name: build
 on:
   push:
@@ -27,6 +28,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/${{ steps.owner.outputs.name }}/inkdash:latest
+          # the package page reads a multi-platform image's description from its index
+          annotations: |
+            index:org.opencontainers.image.description=E-paper dashboards for the Xteink X4: Readwise highlights and reading, weather, art and Immich photos, drawn by a small self-hosted server.
   firmware:
     runs-on: ubuntu-latest
     steps:

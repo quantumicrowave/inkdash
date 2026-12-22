@@ -11,6 +11,7 @@ import os
 import re
 import secrets as pysecrets
 import time
+import unicodedata
 import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -23,14 +24,13 @@ from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from . import art as artlib
-from . import photos
-from . import firmware, plugins, render, schedule, sources, sync
-from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, Config, ConfigError,
+from . import firmware, photos, plugins, render, schedule, sources, sync
+from .config import (CONFIG_DIR, DASH_DIR, FIRMWARE_DIR, SLOTS, ON_THIS_DAY, Config, ConfigError,
                      dump_yaml, new_art_id, slugify, validate_dashboard)
 from .store import Http, State
 from .widgets import readwise as rw
 
-VERSION = "1.13.3"
+VERSION = "1.14.0"
 log = logging.getLogger("inkdash")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -63,6 +63,16 @@ UI_PASSWORD = os.environ.get("INKDASH_UI_PASSWORD", "")
 DEVICE_PORT = int(os.environ.get("INKDASH_DEVICE_PORT", "0") or 0)  # serve.py: the LAN port for the X4 only
 
 
+_tasks: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    """Runs in the background (kept hold of until done, or it could be garbage-collected)."""
+    t = asyncio.create_task(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
 async def _background():
     last_fw_check = 0.0
     last_sig = None
@@ -70,7 +80,7 @@ async def _background():
         try:
             cfg.reload()
             await render.warm(cfg, http, state)
-            if cfg.photo_lists and cfg.secret("immich_key"):
+            if cfg.secret("immich_key"):
                 await photos.prefetch(cfg, http)  # new photos in the albums come down too
             if cfg._sig != last_sig:
                 last_sig = cfg._sig
@@ -201,7 +211,7 @@ def _record_telemetry(request: Request, q: dict, now: datetime):
     dev.pop("battery_empty", None)  # it's syncing again
     hist = dev.setdefault("battery_history", [])
     if "battery" in dev and (not hist or time.time() - hist[-1][0] > 600):
-        hist.append([int(time.time()), dev["battery"]])
+        hist.append([int(time.time()), dev["battery"], dev.get("mv")])
         del hist[:-1000]
     dev.save()
 
@@ -218,8 +228,10 @@ def _photo_list_of(did: str) -> str | None:
     """The photo list an Immich dashboard plays (the first list if its own is gone)."""
     dash = cfg.get_dashboard(did) or {}
     for w in dash.get("widgets") or []:
+        if w.get("type") == "on_this_day":
+            return ON_THIS_DAY
         if w.get("type") == "immich":
-            lists = cfg.photo_lists or {}
+            lists = cfg.album_lists
             lid = str((w.get("options") or {}).get("list") or "")
             return lid if lid in lists else next(iter(lists), None)
     return None
@@ -257,23 +269,35 @@ def _hide_from_device(keys: list[str], manifest: dict) -> int:
     return n
 
 
-async def _review_done() -> None:
-    """Every Daily Review highlight was looked at on the X4: mark the review done in Readwise."""
+async def _review_done() -> bool:
+    """Every Daily Review highlight was looked at on the X4: mark the review done in Readwise.
+    False if Readwise couldn't be told."""
     st = state("highlights")
     today = _now().date().isoformat()
     if st.get("review_done") == today:
-        return
+        return True
     token = cfg.secret("readwise_token")
     if not token:
-        return
+        return True  # nobody to tell
     try:
         await http.json("https://readwise.io/api/v2/review/complete/", method="POST",
                         headers={"Authorization": f"Token {token}"})
         st["review_done"] = today
         st.save()
         log.info("Daily Review marked done in Readwise (finished on the X4)")
+        return True
     except Exception as e:
         log.warning("couldn't mark the Daily Review done in Readwise: %s", e)
+        return False
+
+
+@app.post("/api/device/review-done")
+async def device_review_done():
+    """The X4 says so as soon as the last highlight is passed, without a whole sync."""
+    cfg.reload()
+    if not await _review_done():
+        raise HTTPException(502, "Readwise didn't take it")  # the X4 tells the next sync
+    return PlainTextResponse("ok\n")
 
 
 @app.get("/api/device/manifest", response_class=PlainTextResponse)
@@ -302,7 +326,9 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     manifest = await sync.ready(cfg, http, state, wait=15)
     if not manifest:
         p = sync.progress
-        return PlainTextResponse(f"building={p['done']}/{p['total']}\n", status_code=503,
+        # a new firmware needn't wait for the frames
+        fw = (firmware.local_info() or {}).get("version", "")
+        return PlainTextResponse(f"building={p['done']}/{p['total']}\nfirmware={fw}\n", status_code=503,
                                  headers={"Retry-After": "10"})
     _record_telemetry(request, dict(request.query_params), now)
     hold = int(cfg.device.get("manual_hold_minutes", 5)) * 60
@@ -316,17 +342,25 @@ async def device_manifest(request: Request, chosen: int = -1, item: int = 0, ago
     dev.save()
     fw = firmware.local_info()
     extra = {"now": int(time.time()), "sync": int(nxt.timestamp()), "hold": hold,
-             "orientation": cfg.orientation, "ui": state("server").get("ui_url", ""),
+             "orientation": cfg.orientation,
              "firmware": (fw or {}).get("version", "")}
     # what the X4 has after this sync, for the web UI's "next sync" preview
     if dev.get("sent"):  # the X4 sends its log after this; it's checked against the plan before
         dev["prev_sent"] = {k: dev["sent"].get(k) for k in ("at", "wakes")}
+    plan = plan_lines(now, manifest)
     dev["sent"] = {"at": time.time(), "keys": sorted(_all_keys(manifest)), "settings": _device_settings(extra),
                    "dashboards": {d["id"]: d["name"] for d in manifest.get("dashboards") or [] if d and d["keys"]},
                    # the timed wakes this plan asks for, to check against the X4's log later
-                   "wakes": [int(t.timestamp()) for t in schedule.changes(cfg, now, nxt)][:400]}
+                   "wakes": _wakes(plan, now)}
     dev.save()
-    return _manifest_text(manifest, extra, plan_lines(now, manifest) + day_lines(now))
+    return _manifest_text(manifest, extra, plan + day_lines(now))
+
+
+def _wakes(plan: list[str], now: datetime) -> list[int]:
+    """When the X4 wakes to follow these plan lines: another dashboard (w), or the next item
+    of the one on screen (c)."""
+    at = {int(x[1]) if x[0] == "w" else int(x[2]) for x in (line.split() for line in plan)}
+    return sorted(t for t in at if t > now.timestamp())
 
 
 def _all_keys(manifest: dict) -> set[str]:
@@ -342,23 +376,31 @@ def _device_settings(extra: dict) -> dict:
             "syncs": [t for t in cfg.device.get("sync_times") or []]}
 
 
+def _x4_text(s: str) -> str:
+    """Text the X4 draws itself: its fonts are plain ASCII, so accents go (é -> e)."""
+    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
+    return " ".join(s.replace("|", "/").split())
+
+
 def day_lines(now: datetime) -> list[str]:
-    """The day's parts for the X4's own Today screen: `r start end label`, from yesterday's
-    last part to the end of tomorrow; the label is written out ("06:00-09:00 Morning:
-    Weather, Daily Review", %-escaped), since the X4 knows no time zone."""
+    """The day's parts for the Schedule in the X4's menu, from yesterday's last part to the end
+    of tomorrow: `r start end day|span|rotation|dashboards`. The day and the times are written
+    out, since the X4 knows no time zone. A line stays under the 320 bytes the X4 reads."""
     out = []
     day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
     for b in schedule.blocks(cfg):
         r = cfg.rotations.get(b.rotation or "") or {}
+        names = [_x4_text((cfg.get_dashboard(d) or {}).get("name", d)) for d in b.dashboards]
+        what = ", ".join(names)
+        what = what if len(what) <= 180 else what[:178].rstrip(" ,") + ".."
         for k in (-1, 0, 1):
             a = day0 + timedelta(days=k, minutes=b.start)
             z = a + timedelta(minutes=b.length)
             if z > day0 and a < day0 + timedelta(days=2):
-                names = ", ".join((cfg.get_dashboard(d) or {}).get("name", d) for d in b.dashboards)
                 span = "all day" if b.length >= 1440 else \
                     f"{plugins.clock(a.strftime('%H:%M'), cfg.clock12)}-{plugins.clock(z.strftime('%H:%M'), cfg.clock12)}"
-                label = f"{span} {r.get('name') or b.rotation}: {names}"
-                out.append(f"r {int(a.timestamp())} {int(z.timestamp())} {quote(label, safe='')}")
+                out.append(f"r {int(a.timestamp())} {int(z.timestamp())} {a:%A} {a.day} {a:%B}|{_x4_text(span)}|"
+                           f"{_x4_text(r.get('name') or b.rotation)[:60]}|{what}")
     return sorted(out, key=lambda l: int(l.split()[1]))
 
 
@@ -428,7 +470,7 @@ async def next_sync_preview():
 
 
 def _note_picks(picks: str, manifest: dict) -> None:
-    """Where each dashboard was left on the X4, by frame key: a dashboard the timeline
+    """Where each dashboard was left on the X4, by frame key: a dashboard the day
     doesn't move on (the Daily Review) carries on from there after the sync."""
     by_n = {d["n"]: d["id"] for d in manifest.get("dashboards") or [] if d}
     dev = state("device")
@@ -463,16 +505,16 @@ def _manifest_text(manifest: dict, extra: dict, plan: list[str]) -> str:
         if d.get("done"):
             lines.append(f"e {d['n']} {d['done']}")
         if d.get("rotates"):
-            lines.append(f"s {d['n']}")  # stays where it's left on the X4 until the timeline moves it on
+            lines.append(f"s {d['n']}")  # stays where it's left on the X4 until the plan moves it on
         lines += [f"v {d['n']} {k} {t} {key}" for k, t, key in d.get("variants") or []]
     return "\n".join(lines + plan) + "\n"
 
 
 def plan_lines(now: datetime, manifest: dict) -> list[str]:
-    """What the timeline shows until the plan runs out: `w epoch n` (from then on the X4
+    """What the day shows until the plan runs out: `w epoch n` (from then on the X4
     shows dashboard n, -1: leave the screen as it is) and `c n epoch item` (dashboard n's
-    current item from then on: what a front button shows, and what the timeline shows).
-    A dashboard the timeline doesn't move on keeps the item it was left at on the X4."""
+    current item from then on: what a front button shows, and what the day shows).
+    A dashboard the day doesn't move on keeps the item it was left at on the X4."""
     dashes = [d for d in manifest.get("dashboards") or [] if d and d["keys"]]
     by_id = {d["id"]: d for d in dashes}
     bl = schedule.blocks(cfg)
@@ -560,23 +602,6 @@ async def device_settings_get():
                 "offered": (fw or {}).get("version", ""), "server": VERSION})
 
 
-@app.post("/api/device/settings")
-async def device_settings_set(request: Request):
-    """Settings changed in the X4's own menu: orientation (form or query)."""
-    q = dict(request.query_params)
-    try:
-        q |= dict(await request.form())
-    except Exception:
-        pass
-    st = copy.deepcopy(cfg.settings)
-    d = st["device"]
-    if q.get("orientation") in ("landscape", "landscape_flipped", "portrait", "portrait_flipped"):
-        d["orientation"] = q["orientation"]
-    cfg.save_settings(st)
-    render.CACHE.entries.clear()
-    return await device_settings_get()
-
-
 @app.post("/api/device/battery-empty")
 async def device_battery_empty(request: Request):
     """The X4's last word before it stops syncing on a flat battery."""
@@ -606,7 +631,8 @@ async def device_log_upload(request: Request):
 
 def _check_wakes(text: str) -> None:
     """Compare the wakes the last plan asked for with the ones the X4 logged: a planned wake
-    with no log line within 5 minutes of it was missed (asleep too long, a restart, no battery)."""
+    with no log line within 5 minutes of it was missed (asleep too long, a restart, no battery).
+    The X4 keeps only its latest lines, so wakes from before the first one aren't judged."""
     dev = state("device")
     prev, cur = dev.get("prev_sent") or {}, dev.get("sent") or {}
     since, until = prev.get("at") or 0, (cur.get("at") or time.time()) - 120
@@ -615,6 +641,9 @@ def _check_wakes(text: str) -> None:
         stamp, _, rest = line.partition(" ")
         if stamp.isdigit() and int(stamp) > 1_600_000_000:
             entries.append((int(stamp), rest))
+    if not entries:
+        return
+    since = max(since, min(t for t, _ in entries) - 300)
     due = [w for w in prev.get("wakes") or [] if since + 60 < w < until - 180]
     if not due:
         return
@@ -731,6 +760,7 @@ async def restore(file: UploadFile = File(...)):
         st = state("highlights")
         st["hidden"] = (st.get("hidden") or {}) | json.loads(z.read("hidden-highlights.json"))
         st.save()
+    cfg.split_on_this_day()  # a backup from 1.13 or earlier
     cfg.reload(force=True)
     render.CACHE.entries.clear()
     sync.mark_dirty()
@@ -755,13 +785,7 @@ async def device_update():
 
 # ---------------------------------------------------------------------- UI: general
 @app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
-    # remember where the web UI is opened from, so the X4's menu can show it as a QR code
-    srv = state("server")
-    url = str(request.base_url)
-    if srv.get("ui_url") != url and not url.startswith(("http://127.", "http://localhost")):
-        srv["ui_url"] = url
-        srv.save()
+async def index():
     return (WEB / "index.html").read_text(encoding="utf-8").replace("@V@", VERSION)
 
 
@@ -795,7 +819,7 @@ async def status():
         "slots": cfg.slot_ids(),
         "dashboards": [_dash_view(k, v) for k, v in cfg.dashboards.items()],
         "now_showing": {"dashboard": dev.get("manual_dashboard") if manual else (tr.dashboard if tr else None),
-                        "manual": manual, "manual_until": dev.get("manual_until"), "timeline": bool(tr)},
+                        "manual": manual, "manual_until": dev.get("manual_until"), "planned": bool(tr)},
         "next_sync": schedule.next_sync(cfg, now).timestamp(),
         "firmware": firmware.local_info(),
         "orientation": cfg.orientation,
@@ -837,7 +861,9 @@ def _dash_view(did: str, d: dict) -> dict:
 async def refresh_data():
     render.CACHE.entries.clear()
     http._cache.clear()
-    asyncio.create_task(render.warm(cfg, http, state))
+    photos.forget()
+    sync.mark_dirty()
+    _spawn(render.warm(cfg, http, state))
     return {"ok": True}
 
 
@@ -969,7 +995,7 @@ async def list_templates():
         # a refused key blocks; Readwise merely unreachable for a moment doesn't
         broken = c.get("error", "") if not needs and src["secrets"] and not c.get("ok") and (
             src["id"] == "immich" or "refused" in c.get("error", "")) else ""
-        if not broken and t["source"] == "immich" and not cfg.photo_lists:
+        if not broken and t["id"] == "immich" and not cfg.album_lists:
             broken = "make a photo list on the Photos tab first"
         out.append({k: t[k] for k in ("id", "source", "name", "description", "variables")}
                    | {"dashboards": used.get(t["id"], []), "color": src["color"], "needs": needs, "broken": broken})
@@ -1038,7 +1064,7 @@ async def put_photo_lists(request: Request):
     cfg.save_photo_lists(body.get("lists", body))
     render.CACHE.entries.clear()
     sync.mark_dirty()
-    asyncio.create_task(photos.prefetch(cfg, http))  # every photo onto the server now
+    _spawn(photos.prefetch(cfg, http))  # every photo onto the server now
     return {"ok": True, "lists": cfg.photo_lists}
 
 
@@ -1056,6 +1082,13 @@ async def photo_assets(list: str = "", rules: str = ""):
                        "item": photos.item_for(lst, x["id"])}
                       for x in items],
             "defaults": photos.defaults(lst), "progress": photos.progress}
+
+
+@app.post("/api/photos/assets")
+async def photo_assets_draft(request: Request):
+    """The same for a list's unsaved settings, sent whole: with its hidden and edited photos a
+    list is too long for a web address (nginx takes 8 KB)."""
+    return await photo_assets(rules=json.dumps(await request.json()))
 
 
 @app.get("/api/photos/thumb/{asset}.jpg")
@@ -1081,7 +1114,7 @@ async def _photo_png(lst: dict, asset: str, item: dict | None, w: int, h: int, s
     meta = photos.meta_for(lst, found or {"id": asset})
     it = photos.item_for(lst, asset) | (item or {})
     meta |= {k: it[k] for k in ("title", "date") if it.get(k)}
-    img = artlib.render_item(raw, meta, it, int(w), int(h), render.tone_levels(cfg, {}), caption=True)
+    img = artlib.render_item(raw, meta, it, int(w), int(h), render.tone_levels(cfg), caption=True)
     if scale < 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))
     buf = io.BytesIO()
@@ -1140,25 +1173,13 @@ async def photo_progress():
     return photos.progress
 
 
-@app.put("/api/photos/hidden")
-async def photo_hide(request: Request):
-    """{list, asset, hidden}: leave a photo out of a list, or bring it back."""
-    body = await request.json()
-    lists = copy.deepcopy(cfg.photo_lists or {})
-    lst = lists.get(str(body.get("list")))
-    if lst is None:
-        raise HTTPException(404, "no such photo list")
-    hidden = [x for x in lst.get("hidden") or [] if x != body.get("asset")]
-    if body.get("hidden"):
-        hidden.append(str(body.get("asset")))
-    lst["hidden"] = hidden
-    cfg.save_photo_lists(lists)
-    render.CACHE.entries.clear()
-    sync.mark_dirty()
-    return {"ok": True}
-
-
 # ---------------------------------------------------------------------- highlights
+@app.post("/api/highlights")
+async def highlights_draft(request: Request):
+    """The highlights that a list's unsaved rules (the body) pick."""
+    return await highlights(rules=json.dumps(await request.json()))
+
+
 @app.get("/api/highlights")
 async def highlights(list: str = "", rules: str = ""):
     """The highlights a list plays, in its order, with the hidden ones marked and those the
@@ -1231,22 +1252,6 @@ async def hide_highlight(hid: str, request: Request):
     sync.mark_dirty()
     render.CACHE.entries.clear()
     return {"ok": True, "hidden_total": len(hidden)}
-
-
-@app.get("/api/icon/{name}.png")
-async def icon_png(name: str, size: int = 48):
-    """Any Material Design Icon as a PNG, for the web UI."""
-    from PIL import Image, ImageDraw
-
-    from .canvas import _mdi_font, _mdi_map
-
-    cp = _mdi_map().get(name) or _mdi_map()["help-circle-outline"]
-    size = max(12, min(256, size))
-    im = Image.new("LA", (size, size), (0, 0))
-    ImageDraw.Draw(im).text((size / 2, size / 2), chr(cp), font=_mdi_font(size), anchor="mm", fill=(40, 255))
-    buf = io.BytesIO()
-    im.save(buf, "PNG")
-    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=604800"})
 
 
 # ---------------------------------------------------------------------- previews
@@ -1490,7 +1495,7 @@ async def art_render(request: Request, w: int = 800, h: int = 480, scale: float 
     if not a.get("file"):
         raise HTTPException(404, "no such artwork")
     meta, raw = artlib.load(a)
-    img = artlib.render_item(raw, meta, a, int(w), int(h), render.tone_levels(cfg, {}),
+    img = artlib.render_item(raw, meta, a, int(w), int(h), render.tone_levels(cfg),
                              caption=body.get("caption", True))
     if scale < 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))

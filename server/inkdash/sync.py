@@ -1,7 +1,7 @@
 """Everything the X4 can show, ready to download.
 
 The X4 keeps a copy of every dashboard it can reach (the four buttons and the ones on
-the day timeline), with all the items its side buttons step through, on its SD card. It
+the rotations of the day), with all the items its side buttons step through, on its SD card. It
 connects only at the sync times (or when asked to in its menu) and then downloads just
 the frames that changed; in between it follows a plan (see schedule.py).
 
@@ -31,6 +31,7 @@ log = logging.getLogger("inkdash.sync")
 
 FRAMES = DATA_DIR / "frames"
 MAX_ITEMS = 500  # per dashboard
+KEEP_FAILED = 24 * 3600  # how long a dashboard whose data can't be fetched keeps its last screens
 BATTERY = {"header"}  # widgets that draw the X4's battery level
 VOLATILE = ("count", "current")  # data fields that don't change what one item looks like
 
@@ -52,9 +53,9 @@ def mark_dirty() -> None:
 
 
 def device_dashboards(cfg: Config) -> list[str | None]:
-    """Index -> dashboard id: the four buttons, then timeline dashboards without one."""
+    """Index -> dashboard id: the four buttons, then the day's dashboards without one."""
     out: list[str | None] = list(cfg.slot_ids())
-    for did in cfg.timeline_dashboards():
+    for did in cfg.day_dashboards():
         if cfg.visible(did) and did not in out:
             out.append(did)
     return out
@@ -75,7 +76,7 @@ def _stable(data: Any) -> Any:
 
 
 def lead_widget(items):
-    """The widget the side buttons and the timeline go by: the first with items."""
+    """The widget the side buttons and the day go by: the first with items."""
     for _, _, w, e in items:
         if w is not None and e is not None and e.data is not None and w.page_count(e.data):
             return w, e
@@ -155,7 +156,7 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
     t0 = time.time()
     _dirty = False  # changes made while this runs mark it dirty again
     dashboards = []
-    levels = render.tone_levels(cfg, {})
+    levels = render.tone_levels(cfg)
     # first what there is (so progress has a total), then the frames
     plan = []
     for n, did in enumerate(device_dashboards(cfg)):
@@ -192,11 +193,28 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
             progress["done"] += count
             reused += 1
             continue
+        # Its data can't be had at all (Immich or Readwise restarting): the X4 keeps the screens
+        # it has instead of trading them for an error and downloading them again later.
+        layout = _key(dash, "layout", [], ctx0, levels, side)
+        if (lead_e is not None and lead_e.data is None and lead_e.error and old and old.get("layout") == layout
+                and _all_there(old) and time.time() - old.get("drawn", 0) < KEEP_FAILED):
+            for k in _keys_of(old):
+                frame_path(k).touch()
+            dashboards.append(old | {"n": n, "sig": ""})
+            progress["done"] += count
+            log.warning("%s: %s; the X4 keeps its last screens", did, lead_e.error)
+            continue
         keys, ids, variants = [], [], []
         for k in range(count):
             ctx = ctx0 if k == 0 else render.make_context(cfg, http, state, k, dash, absolute=True)
             items = items0 if k == 0 else await render.fetch_all(dash, ctx)
             lw, le = lead_widget(items)
+            if k and le is not None and le.data is None and le.error and old and len(old["keys"]) == count \
+                    and old.get("layout") == layout and frame_path(old["keys"][k]).exists():
+                keys.append(old["keys"][k])  # this one item failed: its last screen
+                ids.append(old["ids"][k])
+                progress["done"] += 1
+                continue
             ref = (lw.item_id(le.data) if lw is not None and le is not None and le.data is not None else "") or ""
             key = _key(dash, ref or str(k), items, ctx, levels, side)
             try:
@@ -235,7 +253,8 @@ async def _build(cfg: Config, http: Http, state: State) -> dict:
         dashboards.append({"n": n, "id": did, "name": dash.get("name", did), "keys": keys, "ids": ids,
                            "current": min(current, max(0, len(keys) - 1)), "side": list(side),
                            "rotates": lead.rotates if lead is not None else None,
-                           "refresh": dash.get("refresh") or "", "variants": variants, "done": done, "sig": sig})
+                           "refresh": dash.get("refresh") or "", "variants": variants, "done": done, "sig": sig,
+                           "layout": layout, "drawn": 0 if lead_e is not None and lead_e.data is None else time.time()})
     manifest = {"built": time.time(), "dashboards": dashboards}
     st = state("sync")
     st["manifest"] = manifest

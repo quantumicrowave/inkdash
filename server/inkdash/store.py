@@ -66,6 +66,8 @@ class Http:
         hit = self._cache.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
+        if len(self._locks) > 1000:  # one per address asked for: the idle ones go
+            self._locks = {k: v for k, v in self._locks.items() if v.locked()}
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
             hit = self._cache.get(key)
@@ -91,11 +93,6 @@ class Http:
         if ttl <= 0:
             return await go()
         return await self._cached(self._key("json", method, url, params, headers, body), ttl, go)
-
-    async def text(self, url: str, params=None, headers=None, method="GET", body=None) -> str:
-        r = await self.client.request(method, url, params=params, headers=headers, json=body)
-        r.raise_for_status()
-        return r.text
 
     async def bytes(self, url: str, headers: dict | None = None, ttl: float = 86400) -> bytes:
         async def go():

@@ -86,11 +86,6 @@ async def books_by_ids(ctx, ids, ttl: int = 900) -> dict[int, dict]:
     return out
 
 
-async def books_on_shelf(ctx, status: str, limit: int = 20, ttl: int = 900) -> list[dict]:
-    r = await ctx.http.json(f"{API}/books", params={"status": status, "limit": limit}, headers=_auth(ctx), ttl=ttl)
-    return r.get("results", [])
-
-
 async def sessions_by_day(ctx, days: int = 366) -> dict[str, dict]:
     to = ctx.now.date()
     frm = to - timedelta(days=min(days, 366) - 1)

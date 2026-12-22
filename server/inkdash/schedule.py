@@ -1,4 +1,4 @@
-"""The day timeline: what the X4 shows by itself, and when it syncs.
+"""The day: what the X4 shows by itself, and when it syncs.
 
 Settings hold rotations and the day:
 
@@ -39,12 +39,11 @@ def hhmm(s: str) -> int:
 
 @dataclass
 class Block:
-    index: int
     start: int  # minutes after midnight
     length: int  # minutes (1440: all day)
     dashboards: list[str]
     minutes: list[int]  # each dashboard's time on screen per turn
-    stay: frozenset = frozenset()  # dashboards the timeline doesn't move on
+    stay: frozenset = frozenset()  # dashboards the day doesn't move on
     rotation: str | None = None
 
     @property
@@ -84,7 +83,7 @@ def blocks(cfg: Config) -> list[Block]:
         if dashes:
             stay = r["stay"] if isinstance(r.get("stay"), list) else [d for d in dashes if stays_by_default(cfg, d)]
             mins = r.get("minutes") if isinstance(r.get("minutes"), dict) else {}
-            out.append(Block(i, a, (z - a) % 1440 or 1440, dashes,
+            out.append(Block(a, (z - a) % 1440 or 1440, dashes,
                              [max(1, int(mins.get(d) or DEFAULT_MINUTES)) for d in dashes], frozenset(stay),
                              p.get("rotation")))
     return out
@@ -94,7 +93,7 @@ DEFAULT_MINUTES = 15
 
 
 def stays_by_default(cfg: Config, did: str) -> bool:
-    """The Daily Review isn't moved on by the timeline unless asked: you go through it."""
+    """The Daily Review isn't moved on by the day unless asked: you go through it."""
     d = cfg.get_dashboard(did) or {}
     return (d.get("_template") or d.get("template")) == "review"
 
@@ -104,8 +103,7 @@ class Turn:
     dashboard: str
     visit: int  # how many times it came round before, in this occurrence of the block
     day_visit: int  # the same counted from a fixed day, for rotations that carry on
-    block: int
-    advance: bool = True  # False: the timeline leaves its item where it is
+    advance: bool = True  # False: the day leaves its item where it is
 
 
 def turn_at(cfg: Config, t: datetime, bl: list[Block] | None = None) -> Turn | None:
@@ -127,7 +125,7 @@ def turn_at(cfg: Config, t: datetime, bl: list[Block] | None = None) -> Turn | N
         per_day = sum(x.visits_per_day for x in mine)
         before = sum(x.visits_per_day for x in mine if x.start < b.start)
         return Turn(did, visit, s.date().toordinal() * per_day + before + min(visit, b.visits_per_day - 1),
-                    b.index, did not in b.stay)
+                    did not in b.stay)
     return None
 
 
@@ -142,7 +140,7 @@ def item_for(rotates: str | None, turn: Turn, count: int, default: int) -> int |
 
 
 def changes(cfg: Config, start: datetime, end: datetime) -> list[datetime]:
-    """Every moment between start and end when the timeline's choice can change."""
+    """Every moment between start and end when the day's choice can change."""
     out: set[datetime] = set()
     for b in blocks(cfg):
         day = (start - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -182,6 +180,6 @@ def next_sync(cfg: Config, now: datetime, after: int = 1) -> datetime:
 
 
 def horizon(cfg: Config, now: datetime) -> datetime:
-    """How far ahead the X4 gets a plan: past the sync after next, so one failed sync
-    leaves it with something to follow."""
-    return min(next_sync(cfg, now, 2) + timedelta(hours=1), now + timedelta(hours=30))
+    """How far ahead the X4 gets a plan: past the third sync from now, so two failed syncs
+    in a row still leave it with something to follow."""
+    return min(next_sync(cfg, now, 3) + timedelta(hours=1), now + timedelta(hours=30))

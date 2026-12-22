@@ -4,7 +4,7 @@
 
 // ------------------------------------------------------------------ dashboards
 const visibleDash = () => S.status.dashboards;
-const onTimeline = id => partSpans().filter(p => ((S.settings.rotations || {})[p.rotation]?.dashboards || []).includes(id));
+const inTheDay = id => partSpans().filter(p => ((S.settings.rotations || {})[p.rotation]?.dashboards || []).includes(id));
 const buttonOf = id => (S.status.slots || []).indexOf(id);
 async function renderDashboards() {
   await loadStatus();
@@ -15,11 +15,11 @@ async function renderDashboards() {
   else { const first = visibleDash()[0]; if (first) await openPane(first.id); }
 }
 function renderDashList() {
-  // on a front button first (in button order), then on the timeline, then the rest
-  const rank = d => buttonOf(d.id) >= 0 ? buttonOf(d.id) : onTimeline(d.id).length ? 10 : 20;
+  // on a front button first (in button order), then in the day, then the rest
+  const rank = d => buttonOf(d.id) >= 0 ? buttonOf(d.id) : inTheDay(d.id).length ? 10 : 20;
   const all = [...visibleDash()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   $("#dash-list").innerHTML = all.map(d => {
-    const b = buttonOf(d.id), tl = onTimeline(d.id);
+    const b = buttonOf(d.id), tl = inTheDay(d.id);
     const tags = (b >= 0 ? `<span class="tag">button ${b + 1}</span>` : "")
       + (tl.length ? `<span class="tag">${tl.length === 1 && tl[0].len === 1440 ? "all day" : tl.map(x => esc(partLabel(x))).join(", ")}</span>` : "");
     const err = S.status.dashboard_errors?.[d.id];
@@ -29,7 +29,6 @@ function renderDashList() {
   $$("[data-open]").forEach(b => b.onclick = async () => { if (dirtyLayout() && !(await ask("Discard unsaved layout changes?", { ok: "Discard", danger: true }))) return; await openPane(b.dataset.open); });
 }
 function dirtyLayout() { return S.cur && S.saved && $("#ed-yaml").value !== S.saved; }
-function closePane() { $("#dash-pane").hidden = true; S.cur = null; S.saved = ""; setPreview(null); }
 async function newDashboard(body) {
   const r = await send("POST", "/api/dashboards", body);
   S.settings = await json("/api/settings"); await loadStatus(); S.templates = await json("/api/templates");
@@ -107,7 +106,11 @@ async function openPane(id) {
 async function renderVars(d) {
   const specs = d.variable_specs || {};
   const box = $("#vars");
-  if (!Object.keys(specs).length) { box.innerHTML = ""; return; }
+  if (!Object.keys(specs).length) {
+    box.innerHTML = d.template === DAY ? `<div class="help"><a href="#" id="to-day">Fit, label and today's photos</a></div>` : "";
+    if (d.template === DAY) $("#to-day").onclick = e => { e.preventDefault(); S.plist = DAY; openTab("photos"); };
+    return;
+  }
   S.vars = JSON.parse(JSON.stringify(d.variables || {}));
   const types = Object.values(specs).map(s => s.type);
   if (types.includes("collection")) await loadArtLib();
@@ -131,7 +134,7 @@ function varInput(k, s) {
     return pickSelect(k, v, Object.entries(S.lists || {}).map(([id, l]) => [id, l.name || id]), "a list")
       + `<div class="help"><a href="#" data-goto="hl">Edit lists</a></div>`;
   if (s.type === "photo_list")
-    return pickSelect(k, v, Object.entries(S.photos?.lists || {}).map(([id, l]) => [id, l.name || id]), "a photo list")
+    return pickSelect(k, v, Object.entries(S.photos?.lists || {}).filter(([id]) => id !== DAY).map(([id, l]) => [id, l.name || id]), "a photo list")
       + `<div class="help"><a href="#" data-goto="photos">Edit photo lists</a></div>`;
   if (s.type === "number") return `<div class="inline" style="max-width:260px"><input type="number" min="0" data-v="${esc(k)}" value="${esc(v)}">${s.unit ? `<span class="muted" style="flex:0">${esc(s.unit)}</span>` : ""}</div>`;
   if (s.type === "place") {

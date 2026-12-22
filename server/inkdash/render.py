@@ -37,7 +37,7 @@ class Context:
     dashboard: dict = field(default_factory=dict)
     device: dict = field(default_factory=dict)  # last telemetry from the X4
     preview: bool = False
-    # Synced to the X4 (inkdash 1.7+): `page` is an item number in a stable order
+    # Synced to the X4 : `page` is an item number in a stable order
     # (0..count-1) instead of an offset from the automatic choice, so a saved frame
     # keeps showing the same item; widgets report which item is current themselves.
     absolute: bool = False
@@ -66,9 +66,6 @@ class Context:
         if missing:
             raise MissingSecret(", ".join(missing))
         return [self.secret(n) for n in names]
-
-    def page_index(self, n: int) -> int:
-        return self.page % n if n > 0 else 0
 
 
 class MissingSecret(Exception):
@@ -112,7 +109,7 @@ class DataCache:
                 data = await asyncio.wait_for(widget.fetch(ctx), FETCH_TIMEOUT)
                 e = CacheEntry(data=data, fetched=time.time(), expires=time.time() + max(5, widget.ttl))
             except MissingSecret as ex:
-                e.error = f"Missing secret: {ex}. Add it on the Data sources tab."
+                e.error = f"Missing secret: {ex}. Add it on the Connections tab."
                 e.expires = time.time() + 30
             except Exception as ex:  # keep stale data, retry soon
                 e.error = f"{type(ex).__name__}: {ex}" if str(ex) else type(ex).__name__
@@ -197,9 +194,8 @@ def page_count(items) -> int | None:
     return max(counts) if counts else None
 
 
-def tone_levels(cfg: Config, dash: dict) -> tuple | None:
-    """The panel tones every dashboard renders with: 4 grays. (Browsing on the X4 uses each
-    frame's quick black-and-white plane, so there is no black-and-white setting any more.)"""
+def tone_levels(cfg: Config) -> tuple:
+    """The panel's 4 grays, which every dashboard is drawn in."""
     lv = cfg.device.get("gray_levels") or GRAY4
     return tuple(int(v) for v in lv)
 
@@ -357,7 +353,7 @@ CACHE = DataCache()
 
 
 async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 0, preview: bool = False,
-                 allow_gray: bool = True, show_side: bool = True):
+                 show_side: bool = True):
     """Returns (logical image snapped to panel tones, panel image, normalised page, page count, levels)."""
     ctx = make_context(cfg, http, state, page, dash, preview, absolute=True)
     items = await fetch_all(dash, ctx)
@@ -366,7 +362,7 @@ async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 
         ctx.page = page % n
         if ctx.page != page:
             items = await fetch_all(dash, ctx)
-    levels = tone_levels(cfg, dash) if allow_gray else None
+    levels = tone_levels(cfg)
     lead = next((w for _, _, w, e in items if w is not None and e is not None and e.data is not None
                  and w.page_count(e.data)), None) or next((w for _, _, w, _ in items if w is not None), None)
     img = draw(dash, items, ctx, levels, side=side_for(dash, lead) if show_side else ())
@@ -375,7 +371,7 @@ async def render(cfg: Config, http: Http, state: State, dash: dict, page: int = 
 
 async def warm(cfg: Config, http: Http, state: State) -> None:
     """Refresh every widget's data in the background so device requests are fast."""
-    used = set(cfg.slot_ids()) | set(cfg.timeline_dashboards())
+    used = set(cfg.slot_ids()) | set(cfg.day_dashboards())
     for did in [d for d in used if d]:
         dash = cfg.get_dashboard(did)
         if not dash:

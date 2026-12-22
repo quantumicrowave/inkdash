@@ -1,8 +1,8 @@
 """The built-in data sources and their templates.
 
 A data source groups what belongs to one service: its settings, its keys, its widgets
-and its templates. There are three: Weather, Readwise and Art. Each is always on; a
-source with no key set just shows what's missing on its dashboards.
+and its templates (SOURCES below). A source with no key set shows what's missing on its
+dashboards.
 
 A template is a dashboard layout that ships with inkdash. It may declare `variables`
 (a collection, a highlight source, a number of days) that appear as `${name}` in its
@@ -20,8 +20,6 @@ import yaml
 
 from .config import TEMPLATE_DIR, ConfigError
 
-CORE_WIDGETS = ("header", "text", "divider")
-
 # What dashboards are made from, for the template gallery: each kind with its colour in
 # the web UI, the connection it needs (keys on the Connections tab) and its templates.
 SOURCES: dict[str, dict[str, Any]] = {
@@ -38,12 +36,8 @@ SOURCES: dict[str, dict[str, Any]] = {
     "art": {"id": "art", "name": "Art", "color": "terracotta", "secrets": [], "widgets": ["art"],
             "templates": ["art"]},
     "immich": {"id": "immich", "name": "Immich", "color": "rose", "secrets": ["immich_url", "immich_key"],
-               "widgets": ["immich"], "templates": ["immich"]},
+               "widgets": ["immich", "on_this_day"], "templates": ["immich", "on-this-day"]},
 }
-
-
-def all_sources() -> list[dict]:
-    return list(SOURCES.values())
 
 
 def source_of_widget(name: str) -> str | None:
@@ -139,21 +133,3 @@ def resolve_dashboard(raw: dict, settings: dict) -> dict:
     base["_template"] = tid
     base["_variables"] = values
     return base
-
-
-# ---- settings paths -----------------------------------------------------------------------
-def get_path(d: dict, path: str, default=None):
-    cur: Any = d
-    for k in path.split("."):
-        if not isinstance(cur, dict) or k not in cur:
-            return default
-        cur = cur[k]
-    return cur
-
-
-def set_path(d: dict, path: str, value) -> None:
-    keys = path.split(".")
-    cur = d
-    for k in keys[:-1]:
-        cur = cur.setdefault(k, {})
-    cur[keys[-1]] = value

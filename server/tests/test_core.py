@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 CFG = tempfile.mkdtemp(prefix="inkdash-core-")
@@ -20,9 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("TZ", "Europe/Madrid")
 Path(CFG, "dashboards").mkdir(parents=True)
 Path(CFG, "settings.yaml").write_text("""slots: [weather, reading, highlights, art]
-timeline:
-  - {from: "07:00", to: "09:00", dashboards: [review], minutes: {review: 60}}
-""")  # converted on load
+rotations: {morning: {name: Morning, dashboards: [review], minutes: {review: 60}}}
+day: [{at: "07:00", rotation: morning}, {at: "09:00", rotation: null}]
+""")
 for name, body in {"weather": "template: weather\nvariables: {place: {name: Madrid, latitude: 40.4, longitude: -3.7}}\n",
                    "reading": "template: reading\n", "highlights": "template: highlights\n", "art": "template: art\n",
                    "review": "template: review\nname: Morning review\n",
@@ -49,7 +49,7 @@ with TestClient(A.app) as c:
     check(A.cfg.get_dashboard("reading")["name"] == "Readwise Books", "template names")
     check(A.cfg.get_dashboard("review")["name"] == "Morning review", "a name of your own")
 
-    # ---- timeline maths: rotations and the parts of the day
+    # ---- the day: rotations and the parts of the day
     def plan(rotations, day, **extra):
         A.cfg.save_settings(A.cfg.settings | {"rotations": rotations, "day": day} | extra)
     MORNING = {"name": "Morning", "dashboards": ["review"], "minutes": {"review": 30}}
@@ -86,14 +86,6 @@ with TestClient(A.app) as c:
     check(a1.dashboard == a2.dashboard == "highlights" and a2.day_visit == a1.day_visit + 1,
           f"the afternoon part picks up where the morning left off: {a1.day_visit} {a2.day_visit}")
     check(schedule.turn_at(A.cfg, day.replace(hour=12)) is None, "a part with nothing leaves the screen be")
-    # the old timeline converts once
-    from inkdash.config import _from_timeline
-    rot, parts = _from_timeline([{"from": "06:00", "to": "09:00", "dashboards": ["weather"]},
-                                 {"from": "12:00", "to": "13:00", "dashboards": ["weather"]},
-                                 {"from": "13:00", "to": "06:00", "dashboards": ["art"]}])
-    check(len(rot) == 2 and [p["at"] for p in parts] == ["06:00", "09:00", "12:00", "13:00"]
-          and parts[1]["rotation"] is None and parts[0]["rotation"] == parts[2]["rotation"], f"converted: {parts}")
-
     # each dashboard its own minutes: art 45, highlights the default 15 (a round is an hour)
     plan({"r": {"name": "R", "dashboards": ["highlights", "art"], "minutes": {"art": 45}}},
          [{"at": "10:00", "rotation": "r"}, {"at": "12:00", "rotation": None}])
@@ -275,7 +267,18 @@ with TestClient(A.app) as c:
     check({"what": "hold", "from": 5, "to": 9} in ns["settings"], f"a setting change shows: {ns['settings']}")
     A.cfg.save_settings(s0)
     m = c.get("/api/device/manifest", params={"fw": "1.9.0"}, headers=H).text
-    check(any(l.startswith("r ") for l in m.splitlines()), "the day's parts go to the X4")
+    parts = [l for l in m.splitlines() if l.startswith("r ")]
+    check(parts and all(l.count("|") == 3 and l.isascii() and len(l) < 320 for l in parts),
+          f"the day's parts go to the X4: {parts[:1]}")
+    check(A._x4_text("Café | Été\n") == "Cafe / Ete", "text the X4 draws is plain ASCII, without its separator")
+    r0 = A._review_done
+    async def _no():
+        return False
+    check(c.post("/api/device/review-done").status_code in (401, 403), "review-done needs the token")
+    check(c.post("/api/device/review-done", headers=H).status_code == 200, "the X4 says the review is done")
+    A._review_done = _no
+    check(c.post("/api/device/review-done", headers=H).status_code == 502, "Readwise down: the next sync tells it")
+    A._review_done = r0
 
     # ---- a rebuild with nothing changed keeps the frames it has
     import asyncio as _aio
@@ -285,6 +288,13 @@ with TestClient(A.app) as c:
     _aio.run(_sync.build(A.cfg, A.http, A.state))
     n = sum(1 for d in A.state("sync")["manifest"]["dashboards"] if d)
     check(_sync.progress.get("reused") == n, f"unchanged dashboards reused: {_sync.progress.get('reused')} of {n}")
+    before = {d["id"]: d["keys"] for d in A.state("sync")["manifest"]["dashboards"] if d}
+    _sync.mark_dirty()
+    _aio.run(_sync.build(A.cfg, A.http, A.state))
+    after = {d["id"]: d["keys"] for d in A.state("sync")["manifest"]["dashboards"] if d}
+    check(before == after, "a full redraw gives unchanged screens the same keys: nothing to download again")
+    d0 = day.replace(hour=18, minute=5)
+    check(schedule.horizon(A.cfg, d0) >= schedule.next_sync(A.cfg, d0, 3), "the plan outlasts two failed syncs")
     _sync.mark_dirty()
 
     # ---- backup and restore
@@ -315,6 +325,10 @@ with TestClient(A.app) as c:
     check(wc["planned"] == 3 and wc["missed"] == 1 and wc["first_missed"] == t0 + 1200 and len(wc["restarts"]) == 1,
           f"missed wakes and restarts found: {wc}")
     check("sent" not in c.get("/api/status").json()["device"], "status stays small")
+    # a log that starts later than the plan says nothing about the wakes before it
+    c.post("/api/device/log", content=f"{t0 + 1790} timer, no WiFi: showed dashboard 1 item 1\n", headers=H)
+    wc = c.get("/api/status").json()["device"]["wake_check"]
+    check(wc["planned"] == 1 and wc["missed"] == 0, f"wakes older than the log aren't missed: {wc}")
 
     # ---- photos: lists of Immich albums (canned Immich 3 API)
     A.cfg.save_secrets({"immich_url": "http://immich:2283", "immich_key": "k"})
@@ -324,7 +338,7 @@ with TestClient(A.app) as c:
     check(r.status_code == 200, r.text)
     g = c.get("/api/photos/assets", params={"list": "lisbon"}).json()
     check(g["count"] == 3 and g["items"][0]["label"]["title"] == "Lisbon, Portugal", f"an album's photos: {g}")
-    c.put("/api/photos/hidden", json={"list": "lisbon", "asset": g["items"][0]["id"], "hidden": True})
+    c.put("/api/photos/item", json={"list": "lisbon", "asset": g["items"][0]["id"], "item": {}, "hidden": True})
     check(c.get("/api/photos/assets", params={"list": "lisbon"}).json()["count"] == 2, "a photo left out")
     r = c.post("/api/dashboards", json={"template": "immich"})
     check(c.get(f"/api/preview/{r.json()['id']}.png").headers.get("X-Page-Count") == "2", "a photos dashboard plays the list")
@@ -344,6 +358,23 @@ with TestClient(A.app) as c:
     check(len(A.cfg.photo_lists["lisbon"].get("hidden") or []) == before + 1 and d["ids"][0] in A.cfg.photo_lists["lisbon"]["hidden"],
           "a photo hidden on the X4 leaves its list")
     check(c.put("/api/photos/lists", json={"lists": {"x": {"order": "sideways"}}}).status_code == 400, "bad list refused")
+    # Immich down for a while: the X4 keeps its photos, not an error page
+    man = _aio.run(_sync.build(A.cfg, A.http, A.state))
+    had = next(x for x in man["dashboards"] if x and x["id"] == pid)["keys"]
+    real_list = A.photos.list_assets
+
+    async def down(*a, **k):
+        raise ValueError("can't reach http://immich")
+    A.photos.list_assets = down
+    A.render.CACHE.entries.clear()
+    _sync.mark_dirty()
+    man = _aio.run(_sync.build(A.cfg, A.http, A.state))
+    check(had and next(x for x in man["dashboards"] if x and x["id"] == pid)["keys"] == had, "Immich down: the photos stay")
+    A.photos.list_assets = real_list
+    A.render.CACHE.entries.clear()
+    _sync.mark_dirty()
+    # the wakes to expect: only when the screen changes
+    check(A._wakes(["c 1 100 0", "w 100 1", "w 200 2", "c 2 300 4"], datetime.fromtimestamp(150)) == [200, 300], "planned wakes")
     # a photo tuned on its own; the rest follow the list's defaults
     lists = c.get("/api/photos").json()["lists"]
     lists["lisbon"]["defaults"] = {"fit": "cover", "caption": "none"}
@@ -357,11 +388,62 @@ with TestClient(A.app) as c:
     check(one["label"]["title"] == "Alfama" and one["changed"], "its own title")
     check(c.post("/api/photos/render.png", json={"list": "lisbon", "asset": aid, "item": {"dither": "none"}}).status_code == 200, "editor render")
 
-    # an "on this day" list: today's photos from earlier years, the whole library
+    # On this day: always there, today's photos from earlier years, the whole library
     lists = c.get("/api/photos").json()["lists"]
-    lists["memories"] = {"name": "On this day", "source": "on-this-day"}
-    check(c.put("/api/photos/lists", json={"lists": lists}).status_code == 200, "on-this-day list saved")
-    g = c.get("/api/photos/assets", params={"list": "memories"}).json()
+    check(list(lists) == ["lisbon", "on-this-day"], f"On this day comes with the lists: {list(lists)}")
+    check(c.put("/api/photos/lists", json={"lists": lists | {"memories": {"name": "M", "source": "on-this-day"}}}).status_code == 400,
+          "only one On this day")
+    c.put("/api/photos/lists", json={"lists": {"lisbon": lists["lisbon"]}})
+    check("on-this-day" in A.cfg.photo_lists and list(A.cfg.album_lists) == ["lisbon"], "it can't be deleted")
+    r = c.post("/api/dashboards", json={"template": "on-this-day"})
+    od = r.json()["id"]
+    r = c.get(f"/api/preview/{od}.png")
+    check(r.status_code == 200 and r.headers.get("X-Page-Count") == "1", f"its own dashboard: {dict(r.headers)}")
+    check(A._photo_list_of(od) == "on-this-day" and A._photo_list_of(pid) == "lisbon", "each hides from its own list")
+
+    class Quiet:  # nothing on the day itself, one photo two days off
+        async def json(self, url, body=None, **kw):
+            one = body["takenAfter"][:10] != body["takenBefore"][:10] and body["takenAfter"] < "2020"
+            return {"assets": {"items": [{"id": "near"}] if one and body["takenAfter"] > "2019" else []}}
+    from inkdash import photos as _ph
+    _ph._days.clear()
+    near = _aio.run(_ph.on_this_day(A.cfg, Quiet(), datetime(2026, 12, 22).date()))
+    _ph._days.clear()
+    check([x["id"] for x in near] == ["near"], f"a day with no photos shows the days around it: {near}")
+
+    # no photos at all: a quiet page, not an error
+    A.render.CACHE.entries.clear()
+    real, _ph.on_this_day = _ph.on_this_day, lambda *a, **k: _aio.sleep(0, [])
+    r = c.get(f"/api/preview/{od}.png")
+    ctx = A.render.make_context(A.cfg, A.http, A.state, 0, A.cfg.get_dashboard(od), absolute=True)
+    entry = _aio.run(A.render.fetch_all(A.cfg.get_dashboard(od), ctx))[0][3]
+    check(r.status_code == 200 and entry.error is None and entry.data["asset"] is None, f"no photos today: {entry.error}")
+    _ph.on_this_day = real
+    A.render.CACHE.entries.clear()
+
+    # lists from before the split: converted once, with what was hidden and edited
+    from inkdash import config as C
+    import yaml as _y
+    keepf, keepd = C.PHOTO_LISTS_FILE.read_text(), C.DASH_DIR / "old-day.yaml"
+    C.PHOTO_LISTS_FILE.write_text(_y.safe_dump({"lists": {"lisbon": {"name": "Lisbon", "albums": ["album-1"]},
+        "memories": {"name": "On this day", "source": "on-this-day", "hidden": ["h1"], "photos": {"p1": {"fit": "cover"}},
+                     "defaults": {"caption": "below"}}}}))
+    keepd.write_text("template: immich\nname: Years ago\nvariables: {list: memories}\n")
+    (C.DASH_DIR / "old-own.yaml").write_text("name: Own\ngrid: [1, 1]\nwidgets: [{type: immich, options: {list: memories}}]\n")
+    (C.DASH_DIR / "old-album.yaml").write_text("template: immich\nvariables: {list: lisbon}\n")
+    A.cfg.split_on_this_day()
+    A.cfg.reload(force=True)
+    day_l = A.cfg.photo_lists["on-this-day"]
+    check(day_l["hidden"] == ["h1"] and day_l["photos"] == {"p1": {"fit": "cover"}} and day_l["defaults"] == {"caption": "below"}
+          and list(A.cfg.album_lists) == ["lisbon"], f"the old list converts: {A.cfg.photo_lists}")
+    check(A.cfg.raw["old-day"]["template"] == "on-this-day" and A.cfg.get_dashboard("old-day")["name"] == "Years ago"
+          and A.cfg.get_dashboard("old-own")["widgets"][0]["type"] == "on_this_day"
+          and A.cfg.raw["old-album"]["template"] == "immich", "and the dashboards that play it")
+    for n in ("old-day", "old-own", "old-album"):
+        (C.DASH_DIR / f"{n}.yaml").unlink()
+    C.PHOTO_LISTS_FILE.write_text(keepf)
+    A.cfg.reload(force=True)
+    g = c.get("/api/photos/assets", params={"list": "on-this-day"}).json()
     check(g["count"] == 1 and g["items"][0]["label"]["title"] == "Porto, Portugal", f"photos from this day in 2019: {g}")
 
     # ---- side buttons chosen per dashboard

@@ -15,7 +15,7 @@ class Art(Widget):
     rotates = "continuous"
     title = "Artwork"
     description = ("One artwork at a time from a collection on the Art tab, with its crop, tones and dithering, "
-                   "and its label beside or under the picture. The day timeline moves it on.")
+                   "and its label beside or under the picture.")
     options = {
         "collection": {"default": "classics", "help": "Collection id from the Art tab, or all."},
         "order": {"default": "shuffle", "help": "shuffle (a fixed shuffle) | sequential"},

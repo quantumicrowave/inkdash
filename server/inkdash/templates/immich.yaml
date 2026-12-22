@@ -1,5 +1,5 @@
-name: Immich photos
-description: "Photos from a photo list, with where and when they were taken."
+name: Photo albums
+description: "Photos from Immich albums, with where and when they were taken."
 grid: [1, 1]
 style: {full_bleed: true}
 variables:

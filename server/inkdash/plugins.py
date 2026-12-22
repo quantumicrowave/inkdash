@@ -28,7 +28,7 @@ class Widget:
                    "previous", "next", "hide" (a highlight never shows again) or "review"
                    (next, and past the last one the review is done); () if they do nothing
       side_help    the same in words, for the web UI
-      rotates      how the day timeline moves its items on: "continuous" (each turn shows the
+      rotates      how the day moves its items on: "continuous" (each turn shows the
                    next item, carrying on from day to day), "daily" (from the first item each
                    day) or None (always its own current item, e.g. today's weather)
     """

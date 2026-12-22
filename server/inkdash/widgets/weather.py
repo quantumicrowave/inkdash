@@ -223,7 +223,7 @@ class Weather(Widget):
         variant = self.opts["variant"]
         if variant == "auto":
             variant = "compact" if c.h < 150 else ("full" if c.h >= 260 else "medium")
-        cur, daily = data["current"], data["daily"]
+        cur = data["current"]
         if ctx.page:
             self._day(c, data, ctx, ctx.page, variant)
             return

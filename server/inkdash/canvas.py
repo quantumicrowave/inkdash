@@ -56,10 +56,6 @@ def _mdi_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT_DIR / "mdi.ttf"), max(6, int(size)))
 
 
-def icon_exists(name: str) -> bool:
-    return name.removeprefix("mdi:") in _mdi_map()
-
-
 @lru_cache(maxsize=17)
 def _gray_tile(level16: int) -> Image.Image:
     tile = Image.new("L", (4, 4), WHITE)

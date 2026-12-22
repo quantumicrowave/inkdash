@@ -1,11 +1,11 @@
 """Configuration on disk, all reloaded automatically when files change:
 
-  /config/settings.yaml        device, sources, buttons (slots), timeline   (Settings / Data sources tabs)
-  /config/dashboards/<id>.yaml one file per dashboard                       (Dashboards tab)
-  /config/art/library.yaml     artworks (picture, label, tuning) and collections   (Art tab)
-  /config/secrets.yaml         keys and tokens                              (Connections tab)
-
-A v1 /config/config.yaml (everything in one file) is split into these on first start.
+  /config/settings.yaml         device, buttons (slots), rotations, the day   (Device and Rotations tabs)
+  /config/dashboards/<id>.yaml  one file per dashboard                        (Dashboards tab)
+  /config/art/library.yaml      artworks (picture, label, tuning), collections   (Art tab)
+  /config/highlight-lists.yaml  the highlight lists                           (Highlights tab)
+  /config/photo-lists.yaml      the photo lists and On this day               (Photos tab)
+  /config/secrets.yaml          keys and tokens                               (Connections tab)
 """
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ DASH_DIR = CONFIG_DIR / "dashboards"
 DATA_DIR = CONFIG_DIR / "data"
 ART_DIR = CONFIG_DIR / "art"
 LIBRARY_FILE = ART_DIR / "library.yaml"
-OLD_COLLECTIONS = ART_DIR / "collections.yaml"
 HIGHLIGHT_LISTS_FILE = CONFIG_DIR / "highlight-lists.yaml"
 PHOTO_LISTS_FILE = CONFIG_DIR / "photo-lists.yaml"
 FIRMWARE_DIR = CONFIG_DIR / "firmware"
@@ -53,7 +52,6 @@ KNOWN_SECRETS = {
 DEVICE_W, DEVICE_H = 800, 480
 SLOTS = 4
 ORIENTATIONS = ("landscape", "landscape_flipped", "portrait", "portrait_flipped")
-DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "device": {
@@ -74,9 +72,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "day": [{"at": "06:00", "rotation": "all-day"}],
 }
 WHOLE_KEYS = ("rotations", "day")  # given as a whole, never merged with the defaults
-# keys from earlier versions that mean nothing now (dropped when settings are saved)
-DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")
-OLD_FIRMWARE_REPOS = ("quantumicrowave/xteink-dashboard",)
+DEFAULT_DASHBOARDS = ("weather", "reading", "highlights", "art")  # on the buttons of a new install
 CUSTOM_KEYS = ("variables", "name", "description", "side")
 
 
@@ -121,7 +117,8 @@ def _backup(path: Path) -> None:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         shutil.copy(path, BACKUP_DIR / f"{path.stem}-{stamp}{path.suffix}")
-        for old in sorted(BACKUP_DIR.glob(f"{path.stem}-*{path.suffix}"))[:-20]:
+        digits = "[0-9]" * 8 + "-" + "[0-9]" * 6  # only this file's: "art" isn't "art-2"
+        for old in sorted(BACKUP_DIR.glob(f"{path.stem}-{digits}{path.suffix}"))[:-20]:
             old.unlink()
 
 
@@ -139,6 +136,7 @@ class Config:
         self.secrets: dict[str, Any] = {}
         self.error: str | None = None
         self.bootstrap()
+        self.split_on_this_day()
         self.reload(force=True)
         self.tidy()
 
@@ -149,7 +147,7 @@ class Config:
         if not SETTINGS_FILE.exists():
             atomic_write(SETTINGS_FILE, (EXAMPLE_DIR / "settings.yaml").read_text(encoding="utf-8"))
         if not any(DASH_DIR.glob("*.yaml")):
-            for t in DEFAULT_DASHBOARDS[:4]:  # the ones on the buttons
+            for t in DEFAULT_DASHBOARDS:
                 d = {"template": t}
                 if t == "weather":  # somewhere to start from; search your own place in its settings
                     d["variables"] = {"place": dict(DEFAULT_SETTINGS["location"]), "units": "metric"}
@@ -182,33 +180,12 @@ class Config:
                                 "year": lines[2], "place": lines[3]}
             classics.append(p.stem)
         cols = {"classics": {"name": "Default", "items": classics}}
-        # pictures in the collections of 1.9 (uploads) become artworks too
-        old = (read_yaml(OLD_COLLECTIONS).get("collections") or {}) if OLD_COLLECTIONS.exists() else {}
-        for cid, c in old.items():
-            ids = []
-            for it in (c or {}).get("items") or []:
-                ref = str(it.get("ref", ""))
-                if not ref.startswith("file:"):
-                    continue
-                f = ref[5:]
-                aid = next((k for k, a in artworks.items() if a["file"] == f), None)
-                if aid is None:
-                    aid = new_art_id(artworks, Path(f).stem)
-                    artworks[aid] = {"file": f}
-                for k_old, k_new in (("title", "title"), ("artist", "artist"), ("date", "year"), ("museum", "place"),
-                                     ("crop", "crop"), ("rotate", "rotate"), ("fit", "fit"), ("dither", "dither"),
-                                     ("adjust", "adjust"), ("caption", "caption")):
-                    if it.get(k_old) not in (None, ""):
-                        artworks[aid][k_new] = it[k_old]
-                ids.append(aid)
-            if ids and cid != "classics":
-                cols[cid] = {"name": c.get("name") or cid, "items": ids}
         atomic_write(LIBRARY_FILE, dump_yaml({"artworks": artworks, "collections": cols}))
 
     def tidy(self) -> None:
         """Dashboards that only follow a template, unchanged, live on the buttons (or the
         schedule): taken off everywhere, they go. Anything you changed stays in the library."""
-        used = set(self.settings.get("slots") or []) | set(self.timeline_dashboards())
+        used = set(self.settings.get("slots") or []) | set(self.day_dashboards())
         gone = False
         for did, raw in list(self.raw.items()):
             if raw.get("template") and did not in used and not any(k in raw for k in CUSTOM_KEYS):
@@ -216,6 +193,63 @@ class Config:
                 gone = True
         if gone:
             self.reload(force=True)
+
+    def split_on_this_day(self) -> None:
+        """Until 1.13 "on this day" was a kind of photo list; now it has a template of its own and
+        its settings a fixed place (ON_THIS_DAY). Converts the lists and the dashboards that
+        play them, once; a list's old `fit` and `caption` move to its defaults."""
+        try:
+            data = read_yaml(PHOTO_LISTS_FILE) if PHOTO_LISTS_FILE.exists() else {}
+        except Exception:
+            return  # reload reports it
+        lists = data.get("lists") or {}
+        if data.get("split") or not lists:
+            return
+        for l in lists.values():
+            if isinstance(l, dict):
+                fit, caption = l.pop("fit", None), l.pop("caption", None)
+                own = l.setdefault("defaults", {})
+                if fit:
+                    own.setdefault("fit", fit)
+                if caption is False:
+                    own.setdefault("caption", "none")
+        old = [lid for lid, l in lists.items() if isinstance(l, dict) and l.get("source") == ON_THIS_DAY]
+        if old:
+            first = next(iter(lists))
+            keep: dict[str, Any] = {"photos": {}, "hidden": []}
+            for lid in old:
+                l = lists.pop(lid)
+                keep["photos"] = (l.get("photos") or {}) | keep["photos"]
+                keep["hidden"] += [x for x in l.get("hidden") or [] if x not in keep["hidden"]]
+                keep.setdefault("defaults", l["defaults"])
+            for p in DASH_DIR.glob("*.yaml"):
+                try:
+                    raw = read_yaml(p)
+                except Exception:
+                    continue
+
+                def plays(lid):  # a list that is gone means the first one
+                    return lid in old or (lid not in lists and first in old)
+
+                changed = False
+                if raw.get("template") == "immich" and plays((raw.get("variables") or {}).get("list")):
+                    raw["template"], changed = ON_THIS_DAY, True
+                    raw.pop("variables", None)
+                for w in raw.get("widgets") or []:
+                    if isinstance(w, dict) and w.get("type") == "immich" and plays((w.get("options") or {}).get("list")):
+                        w["type"], changed = "on_this_day", True
+                        w.pop("options", None)
+                if changed:
+                    _backup(p)
+                    atomic_write(p, dump_yaml(raw))
+            lists[ON_THIS_DAY] = {k: v for k, v in keep.items() if v}
+        _backup(PHOTO_LISTS_FILE)
+        atomic_write(PHOTO_LISTS_FILE, dump_yaml({"split": True, "lists": lists}))
+
+    @property
+    def album_lists(self) -> dict[str, Any]:
+        """The photo lists you make, without On this day."""
+        return {k: v for k, v in (self.photo_lists or {}).items() if k != ON_THIS_DAY}
 
     # ---- reload -----------------------------------------------------------------
     def _signature(self) -> tuple:
@@ -230,8 +264,6 @@ class Config:
             errors = []
             try:
                 s = _whole(read_yaml(SETTINGS_FILE))
-                if s["device"].get("firmware_repo") in OLD_FIRMWARE_REPOS:
-                    s["device"]["firmware_repo"] = DEFAULT_SETTINGS["device"]["firmware_repo"]
                 validate_settings(s)
                 self.settings = s
             except Exception as e:
@@ -265,7 +297,9 @@ class Config:
             except Exception as e:
                 errors.append(f"highlight-lists.yaml: {e}")
             try:
-                self.photo_lists = read_yaml(PHOTO_LISTS_FILE).get("lists") or {} if PHOTO_LISTS_FILE.exists() else {}
+                lists = read_yaml(PHOTO_LISTS_FILE).get("lists") or {} if PHOTO_LISTS_FILE.exists() else {}
+                own = lists.pop(ON_THIS_DAY, None) or {}
+                self.photo_lists = lists | {ON_THIS_DAY: own | {"name": "On this day", "source": ON_THIS_DAY}}
             except Exception as e:
                 errors.append(f"photo-lists.yaml: {e}")
             try:
@@ -339,9 +373,14 @@ class Config:
 
     def save_photo_lists(self, lists: dict) -> None:
         validate_photo_lists(lists)
+        for lid, l in lists.items():
+            if (lid == ON_THIS_DAY) != (l.get("source") == ON_THIS_DAY):
+                raise ConfigError(f"photo list '{lid}': '{ON_THIS_DAY}' is the one list that isn't albums")
+        if ON_THIS_DAY not in lists:  # always there
+            lists = lists | {ON_THIS_DAY: (self.photo_lists or {}).get(ON_THIS_DAY) or {}}
         if PHOTO_LISTS_FILE.exists():
             _backup(PHOTO_LISTS_FILE)
-        atomic_write(PHOTO_LISTS_FILE, dump_yaml({"lists": lists}))
+        atomic_write(PHOTO_LISTS_FILE, dump_yaml({"split": True, "lists": lists}))
         self.reload(force=True)
 
     def save_secrets(self, updates: dict[str, str | None]) -> None:
@@ -427,7 +466,7 @@ class Config:
         parts = [p for p in self.settings.get("day") or [] if isinstance(p, dict)]
         return sorted(parts, key=lambda p: _minutes(p.get("at", "00:00")))
 
-    def timeline_dashboards(self) -> list[str]:
+    def day_dashboards(self) -> list[str]:
         """Dashboards in a rotation the day plays."""
         out: list[str] = []
         rot = self.rotations
@@ -458,39 +497,10 @@ def _minutes(hhmm: str) -> int:
 def _whole(raw: dict) -> dict:
     """Settings with the defaults filled in; rotations and the day are taken as given."""
     raw = dict(raw or {})
-    if "timeline" in raw and "day" not in raw:
-        raw["rotations"], raw["day"] = _from_timeline(raw["timeline"])
-    raw.pop("timeline", None)
     s = deep_merge({k: v for k, v in DEFAULT_SETTINGS.items() if k not in WHOLE_KEYS}, raw)
     for k in WHOLE_KEYS:
         s[k] = copy.deepcopy(raw[k] if k in raw else DEFAULT_SETTINGS[k])
     return s
-
-
-def _from_timeline(tl) -> tuple[dict, list]:
-    """1.10's timeline blocks as rotations and day parts (blocks with the same dashboards
-    become one rotation)."""
-    rot: dict = {}
-    day: list = []
-    blocks = sorted((b for b in tl or [] if isinstance(b, dict) and b.get("dashboards")),
-                    key=lambda b: _minutes(b.get("from", "00:00")))
-    for b in blocks:
-        body = {"dashboards": list(b["dashboards"]), "minutes": dict(b.get("minutes") or {})}
-        if isinstance(b.get("stay"), list):
-            body["stay"] = list(b["stay"])
-        rid = next((k for k, r in rot.items() if {x: r[x] for x in body} == body), None)
-        if not rid:
-            rid = f"rotation-{len(rot) + 1}"
-            rot[rid] = {"name": f"Rotation {len(rot) + 1}"} | body
-        day = [p for p in day if p["at"] != b["from"]] + [{"at": b["from"], "rotation": rid}]
-        if b.get("to") and b["to"] != b["from"] and not any(x.get("from") == b["to"] for x in blocks):
-            day.append({"at": b["to"], "rotation": None})
-    seen, out = set(), []
-    for p in sorted(day, key=lambda p: _minutes(p["at"])):
-        if p["at"] not in seen:
-            seen.add(p["at"])
-            out.append(p)
-    return rot, out
 
 
 def validate_settings(s: dict) -> None:
@@ -592,7 +602,8 @@ DEFAULT_HIGHLIGHT_LISTS = {"favourites": {"name": "Favourites", "source": "favor
 LIST_KEYS = {"name", "source", "categories", "min_words", "max_words", "books", "exclude_books", "authors", "tags"}
 
 
-PHOTO_KEYS = {"name", "albums", "order", "fit", "caption", "hidden", "defaults", "photos", "source"}
+ON_THIS_DAY = "on-this-day"  # the settings of the On this day photos, kept with the photo lists
+PHOTO_KEYS = {"name", "albums", "order", "hidden", "defaults", "photos", "source"}
 
 
 def validate_photo_lists(lists: dict) -> None:
@@ -607,8 +618,6 @@ def validate_photo_lists(lists: dict) -> None:
             raise ConfigError(f"photo list '{lid}': source is albums or on-this-day")
         if l.get("order", "shuffle") not in ("shuffle", "newest", "oldest"):
             raise ConfigError(f"photo list '{lid}': order is shuffle, newest or oldest")
-        if l.get("fit", "contain") not in ("contain", "cover"):
-            raise ConfigError(f"photo list '{lid}': fit is contain or cover")
         unknown = set(l) - PHOTO_KEYS
         if unknown:
             raise ConfigError(f"photo list '{lid}': unknown {', '.join(sorted(unknown))}")

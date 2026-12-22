@@ -13,7 +13,7 @@ import io
 import random
 import re
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 
@@ -268,7 +268,7 @@ class ReadwiseHighlight(Widget):
     name = "readwise_highlight"
     title = "Readwise Highlights"
     description = ("One highlight at a time from your Daily Review, your favourites or everything, optionally only "
-                   "some kinds (books, articles…) and only those up to a length. The day timeline moves it on; "
+                   "some kinds (books, articles…) and only those up to a length. "
                    "on the X4 one side button hides a highlight for good (the Daily Review: previous / next, and "
                    "past the last one the review is marked done in Readwise).")
     options = {

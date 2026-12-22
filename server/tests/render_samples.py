@@ -195,14 +195,12 @@ Http.json, Http.bytes = fake_json, fake_bytes
 
 
 async def main(out: Path):
-    import yaml
-
     from inkdash.config import TEMPLATE_DIR
 
     out.mkdir(parents=True, exist_ok=True)
     cfg = Config()
     cfg.secrets |= {"readwise_token": "x", "immich_url": "http://immich:2283", "immich_key": "k"}
-    cfg.photo_lists = {"lisbon": {"name": "Lisbon", "albums": ["album-1"], "order": "oldest"}}
+    cfg.photo_lists = {"on-this-day": {"source": "on-this-day"}, "lisbon": {"name": "Lisbon", "albums": ["album-1"], "order": "oldest"}}
     http, state = Http(), State()
     plugins.load_builtins()
     from inkdash.sources import resolve_dashboard
@@ -238,13 +236,13 @@ async def main(out: Path):
     ctx = render.make_context(cfg, http, state, 0, dash, absolute=True)
     items = await render.fetch_all(dash, ctx)
     ctx.now = ctx.now + timedelta(hours=5)
-    render.draw(dash, items, ctx, render.tone_levels(cfg, {}), side=("previous", "next")).save(out / "weather-ahead.png")
+    render.draw(dash, items, ctx, render.tone_levels(cfg), side=("previous", "next")).save(out / "weather-ahead.png")
     # the screen after the last Daily Review highlight
     from inkdash.canvas import Canvas
     w = plugins.REGISTRY["readwise_highlight"]({"source": "review"})
     rctx = render.make_context(cfg, http, state, 0, {}, absolute=True)
     data = await w.fetch(rctx)
-    c = Canvas(800, 480, render.tone_levels(cfg, {}))
+    c = Canvas(800, 480, render.tone_levels(cfg))
     w.draw_done(c, data, rctx)
     c.img.save(out / "review-done.png")
     print("weather-ahead, review-done drawn")
@@ -252,4 +250,4 @@ async def main(out: Path):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(Path(sys.argv[1] if len(sys.argv) > 1 else "samples")))
+    asyncio.run(main(Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "samples")))

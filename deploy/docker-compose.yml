@@ -1,5 +1,6 @@
-# Option A: Unraid "Compose Manager" plugin (or any docker host). Builds the
-# image from this repo on the server itself; no registry needed.
+# inkdash on any Docker host (or Unraid's Compose Manager plugin). Builds the image from
+# this repo; to use the published one, replace `build` and `image` with
+#   image: ghcr.io/quantumicrowave/inkdash:latest
 #   docker compose -f deploy/docker-compose.yml up -d --build
 services:
   inkdash:
@@ -14,10 +15,8 @@ services:
       - TZ=Europe/Madrid
       - PUID=99
       - PGID=100
-      # Optional instead of the Data sources tab:
+      # Optional: the Readwise token here instead of on the Connections tab
       # - READWISE_TOKEN=...
-      # - HA_URL=http://192.168.1.10:8123
-      # - HA_TOKEN=...
       # Optional: password for the web UI (any user name)
       # - INKDASH_UI_PASSWORD=...
     volumes:

@@ -8,12 +8,12 @@ from __future__ import annotations
 import asyncio
 import random
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 
 from . import art as artlib
-from .config import DATA_DIR
+from .config import DATA_DIR, ON_THIS_DAY
 
 STORE = DATA_DIR / "immich"
 PAGE = 1000
@@ -114,10 +114,16 @@ def taken(x: dict) -> str:
 _days: dict[str, tuple[float, list[dict]]] = {}  # on-this-day results, per day (a few hours)
 
 
+def forget() -> None:
+    """Look today's photos up again (Refetch all data)."""
+    _days.clear()
+
+
 async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
     """Photos from the whole library taken on this day in earlier years, newest year first.
-    Looked up once every few hours: 30 searches, a few at a time; a year that fails is
-    skipped (and the result not kept, so it's asked again next time)."""
+    A day with none gets the ones from up to three days before or after it. Looked up once
+    every few hours: 30 searches, a few at a time; a year that fails is skipped (and the
+    result not kept, so it's asked again next time)."""
     url, headers = connection(cfg)
     hit = _days.get(today.isoformat())
     if hit and hit[0] > time.time():
@@ -125,7 +131,7 @@ async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
     sem = asyncio.Semaphore(4)
     failed = []
 
-    async def year(y):
+    async def year(y, around):
         try:
             day = today.replace(year=y)
         except ValueError:  # 29 February
@@ -133,15 +139,20 @@ async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
         async with sem:
             try:
                 r = await http.json(f"{url}/search/metadata", method="POST", headers=headers,
-                                    body={"takenAfter": f"{day}T00:00:00.000Z", "takenBefore": f"{day}T23:59:59.999Z",
+                                    body={"takenAfter": f"{day - around}T00:00:00.000Z",
+                                          "takenBefore": f"{day + around}T23:59:59.999Z",
                                           "type": "IMAGE", "withExif": True, "size": 200})
             except Exception as e:
                 failed.append(explain(e, url))
                 return []
         return ((r or {}).get("assets") or {}).get("items") or []
 
-    found = await asyncio.gather(*(year(y) for y in range(today.year - 1, today.year - 1 - years, -1)))
-    out = [x for f in found for x in f]
+    out = []
+    for days in (0, 3):
+        found = await asyncio.gather(*(year(y, timedelta(days=days)) for y in range(today.year - 1, today.year - 1 - years, -1)))
+        out = [x for f in found for x in f]
+        if out or failed:
+            break
     if failed and not out:
         raise ValueError(failed[0])
     if not failed:
@@ -152,9 +163,9 @@ async def on_this_day(cfg, http, today: date, years: int = 30) -> list[dict]:
 
 async def list_assets(cfg, http, lst: dict, include_hidden: bool = False, today: date | None = None) -> list[dict]:
     """A photo list's photos in the order it plays them (hidden ones left out unless asked).
-    An "on this day" list takes today's photos from earlier years, from the whole library."""
+    On this day takes today's photos from earlier years, from the whole library."""
     seen, assets = set(), []
-    if lst.get("source") == "on-this-day":
+    if lst.get("source") == ON_THIS_DAY:
         found = await on_this_day(cfg, http, today or date.today())
         for x in found:
             if x.get("id") and x["id"] not in seen:
@@ -189,12 +200,7 @@ TUNING = ("crop", "rotate", "fit", "caption", "dither", "adjust", "title", "date
 
 def defaults(lst: dict) -> dict:
     """A list's settings for its photos (new ones too)."""
-    d = dict(DEFAULTS) | {k: v for k, v in (lst.get("defaults") or {}).items() if k in DEFAULTS}
-    if lst.get("caption") is False:
-        d["caption"] = "none"
-    if lst.get("fit") in ("contain", "cover") and "fit" not in (lst.get("defaults") or {}):
-        d["fit"] = lst["fit"]
-    return d
+    return DEFAULTS | {k: v for k, v in (lst.get("defaults") or {}).items() if k in DEFAULTS}
 
 
 def item_for(lst: dict, asset_id: str) -> dict:
@@ -218,7 +224,10 @@ async def prefetch(cfg, http) -> None:
     progress.update(done=0, total=0, running=True, failed=0)
     try:
         ids: list[str] = []
-        for lst in (cfg.photo_lists or {}).values():
+        plays_day = any(w.get("type") == "on_this_day" for d in cfg.dashboards.values() for w in d.get("widgets") or [])
+        for lid, lst in (cfg.photo_lists or {}).items():
+            if lid == ON_THIS_DAY and not plays_day:
+                continue
             try:
                 ids += [x["id"] for x in await list_assets(cfg, http, lst)]
             except ValueError:

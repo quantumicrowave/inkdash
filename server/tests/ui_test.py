@@ -30,7 +30,8 @@ def check(cond, what):
 def start_server() -> tuple[subprocess.Popen, str]:
     cfg = Path(tempfile.mkdtemp(prefix="inkdash-ui-"))
     (cfg / "secrets.yaml").write_text("readwise_token: x\nimmich_url: http://immich:2283\nimmich_key: k\n")
-    (cfg / "photo-lists.yaml").write_text("lists:\n  lisbon: {name: Lisbon, albums: [album-1], order: oldest}\n")
+    (cfg / "photo-lists.yaml").write_text("lists:\n  lisbon:\n    name: Lisbon\n    albums: [album-1]\n    order: oldest\n    hidden:\n"
+        + "".join(f"    - 00000000-0000-4000-8000-{i:012d}\n" for i in range(300)))  # too long for a web address
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -150,9 +151,12 @@ async def run(url: str, width: int) -> None:
         await pg.fill("#hl-q", "")
 
         # photos
+        urls = []
+        pg.on("request", lambda r: urls.append(r.url))
         await pg.click('[data-tab="photos"]')
         await pg.wait_for_timeout(3000)
         check(await pg.locator("[data-photo]").count() == 3, "a photo list's photos")
+        check(max(map(len, urls)) < 2000, f"web addresses stay short with 300 hidden photos: {max(map(len, urls))}")
         await pg.click("#pl-albums")
         await pg.wait_for_timeout(800)
         check(await pg.locator("[data-aw]").count() >= 1, "albums are chosen in a window")
@@ -161,6 +165,10 @@ async def run(url: str, width: int) -> None:
         await pg.wait_for_timeout(2000)
         check(await pg.locator("#ae-a").is_hidden(), "the photo editor has no artist field")
         await pg.click("#ae-cancel")
+        await pg.click('[data-pl="on-this-day"]')
+        await pg.wait_for_timeout(2500)
+        check(await pg.locator("[data-photo]").count() == 1 and await pg.locator("#pl-albums").count() == 0
+              and await pg.locator("#pl-delete").is_hidden(), "On this day: its photos, no albums, no delete")
 
         # device and connections
         await pg.click('[data-tab="x4tab"]')
