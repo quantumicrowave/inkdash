@@ -56,7 +56,7 @@
 #include "state.h"
 
 #ifndef FW_VERSION
-#define FW_VERSION "1.15.0"
+#define FW_VERSION "1.15.1"
 #endif
 // The server reads this marker out of an uploaded firmware.bin to learn its
 // version, so OTA never needs a hand-typed version number.
@@ -1548,6 +1548,39 @@ static void checkFirmware(bool crashed) {
 }
 
 // ---- sleep -----------------------------------------------------------------
+// The SD card and the panel share these lines and stay powered in timed sleep: the board
+// can't switch the card off, and the battery has to stay connected for the timer. Left
+// floating, noise can keep the card out of its standby. Held high, both are deselected and
+// nothing on the bus moves. Not for powerOff(): there the power goes, and a high line would
+// feed the card through its data pins.
+static constexpr gpio_num_t SD_SELECT = GPIO_NUM_12;
+static constexpr gpio_num_t BUS_LINES[] = {SD_SELECT, static_cast<gpio_num_t>(EPD_CS),  // the selects first
+                                           static_cast<gpio_num_t>(EPD_SCLK), static_cast<gpio_num_t>(EPD_MOSI),
+                                           static_cast<gpio_num_t>(EPD_DC)};
+
+static void busHigh(gpio_num_t pin) {
+  gpio_reset_pin(pin);  // a plain pin, off the SPI peripheral
+  gpio_set_level(pin, 1);
+  gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+}
+
+static void holdBus() {
+  SPI.end();
+  for (const gpio_num_t pin : BUS_LINES) {
+    busHigh(pin);
+    gpio_hold_en(pin);
+  }
+}
+
+// After a wake the lines are still held, and the bus is dead until they're let go. They're
+// driven high first, so neither chip sees its select drop.
+static void releaseBus() {
+  for (const gpio_num_t pin : BUS_LINES) {
+    busHigh(pin);
+    gpio_hold_dis(pin);
+  }
+}
+
 [[noreturn]] static void goToSleep(uint32_t seconds) {
   at("going to sleep");
   if (syncWorked) firmwareWorks();
@@ -1572,6 +1605,7 @@ static void checkFirmware(bool crashed) {
   }
   display.deepSleep();
   freeink::PowerManager::powerDownRailsForSleep();
+  holdBus();
 
   // Keep the battery MOSFET latched on so the RTC timer can wake us. (CrossPoint
   // drives this LOW on sleep, which is a real power-off.)
@@ -2426,6 +2460,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 void setup() {
   BoardConfig::holdPowerRails();
+  releaseBus();
   Serial.begin(115200);
   Serial.println(INKDASH_FW_MARKER);  // also keeps the marker in the binary
 

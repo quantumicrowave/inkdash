@@ -153,7 +153,7 @@ The **day** is a bar from midnight to midnight, split into parts, and each part 
 
 Changes made anywhere in the web page reach the X4 at its next sync (06:00, 12:00 and 18:00 unless you change them), or at once with *Sync now*.
 
-**Battery:** every change of screen and every sync costs some. Longer turns and fewer syncs make a charge last longer; overnight, one dashboard with long turns is enough.
+**Battery:** the X4 has to stay powered while it sleeps, for the timer to wake it, so a charge runs down overnight too. On top of that, every sync and every change of screen costs some.
 
 ### If a sync fails
 

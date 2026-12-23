@@ -2,6 +2,12 @@
 
 Server (Docker image) and X4 firmware share version numbers. Each `firmware-v*` release on GitHub carries the notes for its version.
 
+## [1.15.1] - 2026-12-23
+
+Server and X4 firmware 1.15.1. The server only changes its version number, so that it offers the firmware.
+
+- X4: the SD card is deselected and its lines are held still while the X4 sleeps, instead of left floating, which can keep the card awake. Meant to slow down the battery's drain during sleep; how much it helps isn't measured yet.
+
 ## [1.15.0] - 2026-12-22
 
 Server and X4 firmware 1.15.0. Update the server first.
